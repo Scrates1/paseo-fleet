@@ -1,0 +1,21 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Exclude development, CI, and test-only files from release archives (`git archive`)
+.editorconfig export-ignore
+.gitattributes export-ignore
+.github export-ignore
+.gitignore export-ignore
+AGENTS.md export-ignore
+CONTRIBUTING.md export-ignore
+release.config.json export-ignore
+scripts export-ignore
+tests export-ignore
+plugin/tests export-ignore
+
+# Exclude GitHub Pages site and showcase media from source release archives
+docs/.nojekyll export-ignore
+docs/index.html export-ignore
+docs/assets export-ignore

@@ -1,0 +1,276 @@
+<div align="center">
+  <h1>Paseo Fleet</h1>
+  <p><strong>装一次，管全网 —— 面向 <a href="https://paseo.sh">Paseo</a> 的主控中枢多机同步与可视化配置工作台。</strong></p>
+  <p>
+    <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="https://scrates1.github.io/paseo-fleet/"><strong>官网与在线体验工作台 ↗</strong></a>
+  </p>
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-2563EB?style=flat-square" alt="Apache 2.0 License"></a>
+    <a href="https://paseo.sh"><img src="https://img.shields.io/badge/Paseo-%3E%3D0.15.2-6366F1?style=flat-square" alt="Paseo >= 0.15.2"></a>
+    <a href="https://github.com/Scrates1/paseo-fleet/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Scrates1/paseo-fleet/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status"></a>
+    <img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20Windows%20%7C%20macOS-0F766E?style=flat-square" alt="Linux, Windows, macOS">
+  </p>
+  <br />
+  <a href="https://scrates1.github.io/paseo-fleet/">
+    <img src="docs/assets/paseo-fleet-demo.webp" alt="Paseo Fleet 产品演示 — Pure Hub-First E2EE 拓扑、异构模型自动适配、分屏 Markdown 技能编辑与两阶段原子发布" width="100%" />
+  </a>
+  <p>
+    <sub>
+      <a href="https://scrates1.github.io/paseo-fleet/#studio">直接在浏览器试用交互式 Studio 工作台</a> ·
+      <a href="https://scrates1.github.io/paseo-fleet/#demo">观看 1080p 高清产品演示片</a>
+    </sub>
+  </p>
+</div>
+
+---
+
+在**你自己的单个私有 Git 仓库**中统一维护 Agent 角色（`profiles.json`）、系统提示词指令与复合技能包（`skills/<name>/`）——或通过声明式 `extends` **直接继承上游工程套件**（默认支持 [`Scrates1/paseo-engineering`](https://github.com/Scrates1/paseo-engineering)），未改动项自动跟随上游更新，任意角色与技能随时可按 Copy-on-Write **转为私有覆写**。只需在 **1 台常驻主控中枢机（Hub）** 安装 **Paseo Fleet**，即可经 Paseo E2EE 通道自动向所有 Linux、Windows、macOS 设备（含无外网 Git 权限的公司内网开发机）推送同步——**目标机零插件、零 Git 凭据、零 Deploy Key、零 `chezmoi`、零本机定时任务**。
+
+> [!TIP]
+> **原生中英双语界面（`简体中文` & `English`）**：已接入 Paseo 官方 `defineTranslations` / `useTranslation` 多语言 API，工作台、侧边栏、命令面板与设置页自动随 Paseo 客户端语言实时切换。
+
+---
+
+## 为什么选择 Paseo Fleet？
+
+- **装 1 台 Hub，管整个多机车队**：只有一台主控机需要装插件并拥有私有仓库 Git 权限；其余目标机仅需执行 `paseo pair --relay` 配对，由中枢打包 Gzip + SHA-256 校验快照流式直推。
+- **声明式上游继承（`extends`）与 Copy-on-Write 私有覆写**：默认可继承 [`paseo-engineering`](https://github.com/Scrates1/paseo-engineering) 的 8 个多 Agent 角色与 3 项工程技能（自动按 Paseo 语言匹配中文或英文版）。未修改项随上游更新自动同步至全机群；编辑或冻结任意角色/技能即自动落盘为**私有覆写**（技能自动完整保留 `scripts/` 与 `references/` 伴生文件），支持一键**隐藏上游项**或**恢复跟随上游**，并内置 `maxDepth = 1` 供应链边界与上游离线缓存兜底。
+- **多运行时技能同步（`skill_targets`）**：支持携带 `SKILL.md`、`references/*.md` 与自动赋可执行权限的 `scripts/*.py` / `*.sh` 复合技能包，一次推送同时同步到 **Paseo**（`~/.paseo/skills`）、**Antigravity**（`~/.gemini/config/skills`）、**Codex**（`~/.codex/skills`）和 **`.agents`**（`~/.agents/skills`），绝不误动用户本地自建技能。
+- **跨机模型自动探测与无损降级**：不同机器登录的模型厂商或模型列表常不一致。中枢通过原生 RPC 自动探测每台设备可用模型，按同厂商模型族与 `fallbackModels` 自动降级适配（绝不静默跨厂商，缺厂商时提供一键应用推荐本机模型），单机覆写严格留在本地 `$HOME/.paseo-shared/host.json`，不污染共享仓库。
+- **桌面 / 移动端全画布双语工作台**：支持角色新建、编辑、冻结为私有、恢复上游、隐藏、一键复制与顺序调整；全高 Markdown 技能编辑器支持桌面端实时分屏预览；通过 Delta-First CAS 乐观锁非强推提交至 Git，一键推送所有在线设备。
+- **事务安全，不打断运行中的 Agent**：仅经 `paseo daemon config set/unset` 配合 OS 进程锁修改配置，技能安装至不可变 `releases/<digest>/` 快照目录，支持中断自动恢复（`--recover`）与冲突保护回滚（`--rollback`）。
+
+### 与传统方案对比
+
+| 能力 | 手工逐台复制 | Dotfiles / `chezmoi` + 定时任务 | **Paseo Fleet** |
+| :--- | :---: | :---: | :---: |
+| 适用无 Git 权限 / 无 Deploy Key 的内网机 | 否 | 否 | **是（E2EE 免 Git 快照直推）** |
+| 各机模型不同自动降级且不污染 Git | 否 | 否 | **是（`fallbackModels` + 本地 `host.json`）** |
+| 一次同步覆盖 Paseo / Antigravity / Codex / `.agents` | 手动 | 自写脚本 | **原生支持（`skill_targets`）** |
+| 桌面与手机端可视化编辑 + CAS 乐观锁发布 | 否 | 否 | **是（全画布工作台）** |
+| 原子回滚 & 不可变技能版本（不打断在跑会话） | 否 | 部分 | **是（`pending.json` + `releases/<digest>`）** |
+
+---
+
+## 工作原理
+
+```mermaid
+flowchart LR
+  REPO["你的私有 Git 配置仓\n(profiles.json + skills/)"]
+  HUB["主控中枢机 Hub\n(唯一安装 paseo-fleet\n+ 内置 sync.py 引擎)"]
+  UI["任意 Paseo 客户端\n(桌面 / 手机可视化工作台)"]
+  T1["Linux / 内网开发机\n(零插件 · 零 Git · 零定时任务)"]
+  T2["Windows / macOS 设备\n(零插件 · 零 Git · 零定时任务)"]
+
+  REPO <-->|"镜像拉取 & 非强推 CAS 提交"| HUB
+  UI <-->|"强类型 RPC"| HUB
+  HUB -->|"E2EE 只读对账 + 压缩快照直推"| T1
+  HUB -->|"E2EE 只读对账 + 压缩快照直推"| T2
+```
+
+深入技术文档：[架构设计](docs/architecture.md) · [配置与接口规范](docs/interfaces.md) · [插件开发说明](plugin/README.md) · [安全边界](SECURITY.md)
+
+---
+
+## 前置条件
+
+| 角色 | 环境要求 |
+| :--- | :--- |
+| **主控中枢机 Hub** *（仅安装 **1** 台）* | **Paseo `>= 0.15.2`**、已配置 SSH Key 或 Git Credential Helper 的 **`git`**（禁止在 HTTPS URL 中内嵌账号密码/Token）；若中枢本机也参与同步同样需 **`Python >= 3.10`**。 |
+| **受管目标机** *（Linux / Windows / macOS）* | 通过 `paseo pair --relay` 配对的 **Paseo `>= 0.15.2`** + **`Python >= 3.10`**（仅用标准库，无需 `pip`）。Windows 请安装标准 Python（官网或 `winget`），不要使用微软商店 `WindowsApps` 空壳别名。 |
+
+> [!IMPORTANT]
+> 仅需在 **一台** 主控中枢机安装 `paseo-fleet`。切勿在多台管理同一批设备的机器上重复安装，以免定时推送互相竞争。
+
+---
+
+## 快速上手
+
+### 1. 选择起步方式（空私有仓库即可，或 5 秒零仓库只读体验！）
+
+- **推荐方式 — 空私有仓库 + 默认继承 `paseo-engineering`**：在 GitHub（`github.com/new`）、GitLab、Gitee 或公司内网 Git 新建一个**空的私有仓库**。完成第 2 步安装插件后，在 **「同步设置」** 粘贴仓库地址并点击 **「一键初始化配置仓库」**——默认选中 **「继承 Paseo Engineering（推荐）」**（自动匹配当前 Paseo 中文/英文语言包），只向你的私有仓写入极简 `profiles.json`（含 `extends`），上游更新自动跟随，任何自定义修改均以 Copy-on-Write 私有覆写保存；纯内网/离线环境也可一键切为 **「极简独立起步」** 或填写内网镜像地址。
+- **零仓库即时体验**：还没建私有仓？直接在欢迎页点 **「一键体验 Paseo Engineering（只读）」**，立刻将全套 8 角色与 3 项工程技能同步到你的设备（并支持每台设备独立配置本机模型），随时再绑定自己的私有仓库开启编辑。
+- **手动模板方式**：也可以复制 [`examples/starter-config/`](examples/starter-config/) 到私有仓并推送至 `main`（详见 [`examples/starter-config/README.md`](examples/starter-config/README.md)）。
+
+```text
+my-paseo-config/
+├── profiles.json
+└── skills/
+    └── auto-dev/
+        └── SKILL.md
+```
+
+> 无需在配置仓库里维护 `sync.py` —— `paseo-fleet` 插件已内置同步引擎（若你的旧仓库自带 `sync.py` 也会自动兼容）。
+
+**最简 `profiles.json`** *（可通过 `paseo provider models <provider>` 查看本机可用模型 ID）*：
+
+```json
+{
+  "version": 1,
+  "enable_paseo_tools": true,
+  "profiles": [
+    {
+      "id": "coder",
+      "name": "编码助手",
+      "provider": "codex",
+      "model": "gpt-5.4",
+      "modeId": "auto-review",
+      "thinkingOptionId": "high",
+      "fallbackModels": ["gpt-5.3-codex", "gpt-5.2"],
+      "notes": "完成明确委派的实现与测试任务，并返回验证证据。"
+    }
+  ]
+}
+```
+
+<details>
+<summary>完整特性 <code>profiles.json</code>（含 <code>append_system_prompt</code> 模板与多运行时 <code>skill_targets</code>）</summary>
+
+```json
+{
+  "version": 1,
+  "enable_paseo_tools": true,
+  "append_system_prompt": "处理复杂工程任务时，先读取 {{SKILL_PATH:paseo-engineering}}（全部技能位于 {{SKILLS_DIR}}）。",
+  "skill_targets": ["paseo", "antigravity", "codex", "agents"],
+  "profiles": [
+    {
+      "id": "coordinator",
+      "name": "总诊·协调官",
+      "provider": "codex",
+      "model": "gpt-5.4",
+      "modeId": "auto-review",
+      "thinkingOptionId": "high",
+      "fallbackModels": ["gpt-5.3-codex", "gpt-5.2"],
+      "notes": "拆分任务、派发子 Agent、回收结果并验证最终交付。"
+    }
+  ]
+}
+```
+
+- `append_system_prompt` 支持 `{{SKILL_PATH:<技能名>}}`、`{{SKILL_PATH}}` 与 `{{SKILLS_DIR}}` 占位符，未提及的其他技能会自动补在下一行；在 UI 中编辑角色或技能时会**原样无损保留**。
+- `skill_targets` 会将受管技能同步挂载到 `$PASEO_HOME/skills`、`~/.gemini/config/skills`、`~/.codex/skills`、`~/.agents/skills`（POSIX 软链，Windows 受管复制），完整保留用户本地自建技能。
+
+</details>
+
+### 2. 在一台主控中枢机安装插件
+
+```sh
+paseo plugin install git:https://github.com/Scrates1/paseo-fleet.git:plugin
+paseo plugin ls
+```
+
+后续升级插件：
+
+```sh
+paseo plugin update paseo-fleet --yes
+```
+
+### 3. 绑定配置仓库并添加设备
+
+1. 在 Paseo 桌面端或手机端点击侧边栏底部 **「共享配置」**（或命令面板搜索 **`Paseo Fleet`**）。
+2. 进入 **「同步设置」**，填入你的私有配置仓库地址（`https://...` 或 `git@...`）和分支（`main`）并保存。后台自动巡检默认每 **15 分钟**一次（可调 `1–1440` 分钟）。
+3. 在每台目标机器执行：
+   ```sh
+   paseo pair --relay
+   ```
+4. 打开 **「同步设备」→「+ 添加设备」** 粘贴配对链接。设备握手上线后，中枢自动探测模型并完成首次同步。
+   - *全新空机器首次推送？* 出于工作区安全保护，中枢绝不会静默打开 `~` 目录；界面会提示点击 **「初始化目录」**，经你确认一次后再推送。
+
+---
+
+## 推荐搭配
+
+想立刻体验多角色 + 复合脚本技能包的全机群分发？**[Paseo Engineering](https://github.com/Scrates1/paseo-engineering)** —— 一套面向根源诊断、独立 Worktree 隔离开发与跨模型异构审查的完整工程技能集（含 `paseo-engineering`、`repo-hardening`、`release-engineering` 及守门员脚本 `scripts/flow.py`）—— 已内置为 Paseo Fleet 默认上游继承模板（`extends`）。连接任意空私有仓库即可一键继承初始化（自动匹配中/英语言包），也支持无需建仓直接一键只读体验；未修改项随上游自动同步升级，个性修改自动以 Copy-on-Write 私有覆写隔离保存。
+
+---
+
+## 安全与本地状态边界
+
+- **进入你的私有 Git 仓库**：`profiles.json`（共享角色、默认/回退模型、说明、可选 `append_system_prompt`、可选 `skill_targets`、MCP 工具开关）与 `skills/<name>/`。
+- **严格保留在各设备本地（永不上传 Git）**：
+  - 各模型厂商登录凭据 / API Key、项目代码与对话记录
+  - `$HOME/.paseo-shared/host.json`（本机 `expected_server_id` 身份固定与单机覆写 `profile_overrides`）
+  - `$HOME/.paseo-shared/last-run.json`（最近一次中枢推送摘要）
+  - `$PASEO_HOME/shared-config/` *（`$PASEO_HOME` 默认 `~/.paseo`）*：`installed.json`、`pending.json` 与不可变快照 `releases/<digest>/skills/`
+- **工作区锚点保护**：远端推送优先复用活跃工作区或创建临时后台工作区并在结束后自动归档；绝不静默打开 `~` 作为工作区，永久拒绝 `/` 与盘符根目录。
+
+完整威胁模型与漏洞反馈通道见 [SECURITY.md](SECURITY.md)。
+
+---
+
+## 常见问题（FAQ）
+
+<details>
+<summary><strong>为什么界面提示「只读模式」？</strong></summary>
+
+Paseo Fleet 会从 Hub 后台服务进程探测 Git 写入权限。只读模式不影响正常拉取与向所有设备同步，仅禁用 UI 在线编辑提交。如需开启在线编辑，请确认 Hub 服务运行用户具备 SSH Key（`git@...`）或 Git Credential Helper 的推送权限（严禁在 HTTPS URL 内嵌 Token），且目标分支未被保护规则禁止直推。
+
+</details>
+
+<details>
+<summary><strong>为什么全新空设备首次推送会暂停并提示初始化目录？</strong></summary>
+
+免 Git 快照推送需要在目标机已有工作区或项目下启动临时受控终端。如果该机器尚无任何工作区与项目，Paseo Fleet 会拦截静默打开家目录 `~` 的行为，直到你在「同步设备」点击 **「初始化目录」** 显式确认。
+
+</details>
+
+<details>
+<summary><strong>不同电脑可用的模型或厂商不一样怎么办？</strong></summary>
+
+可以在角色上配置同厂商的 `fallbackModels` 自动降级适配，也可以进入 **「同步设备」** 点选该设备，原地覆写任意角色的模型/厂商/模式。覆写仅保存在该设备的 `$HOME/.paseo-shared/host.json`，不会修改 Git 仓库默认值。
+
+</details>
+
+<details>
+<summary><strong>目标机报错 <code>PYTHON_MISSING</code> 怎么处理？</strong></summary>
+
+目标机需要 Python 3.10+（Linux/macOS 的 `python3`，Windows 的 `py -3` 或 `python`）。Windows 下微软商店 `WindowsApps\python.exe` 空壳别名会被自动过滤，请通过 python.org 或 `winget install Python.Python.3.12` 安装标准版 Python。
+
+</details>
+
+<details>
+<summary><strong>平时习惯本地编辑后 <code>git push</code>，会和工作台在线编辑冲突吗？</strong></summary>
+
+不会。Paseo Fleet 原生以 Git 为唯一事实源，本地 `git push` 会在下次刷新或定时巡检自动生效；若双方并发修改，CAS 乐观锁会拒绝覆盖、绝不 `push --force`，并 100% 保留当前界面草稿供一键复制备份或重新载入远端最新内容。
+
+</details>
+
+---
+
+## 路线图（Roadmap）
+
+- [x] **原生中英双语界面（`defineTranslations` / `useTranslation`）**：桌面与移动端自动随 Paseo 语言实时切换
+- [x] **声明式上游继承（`extends`）与 Copy-on-Write 私有覆写**：默认继承 `paseo-engineering` 自动跟进更新，支持转私有/冻结/隐藏/恢复与离线缓存兜底
+- [ ] **`skill_targets` 与 `append_system_prompt` 可视化配置项**：无需手改 JSON 即可在「同步设置」调整
+- [ ] **设备分组与标签灰度推送**
+
+---
+
+## 本地开发与验证
+
+```sh
+# 1. 隐私与敏感信息扫描
+python3 scripts/check_privacy.py --repo . --include-untracked
+
+# 2. 校验内置 sync.py 与根目录 sync.py 完全一致
+node scripts/sync-embedded-sync-py.mjs --check
+
+# 3. 运行 Python 目标机适配器测试
+python3 -B -m unittest discover -s tests -p "test_*.py" -v
+
+# 4. 运行 TypeScript 插件全量测试（需 Node >= 22.6）
+#    本机已安装 Paseo runtime 时自动复用；无 Paseo 环境请先执行：
+#    npm --prefix plugin install --no-save zod@^4.0.0
+node --experimental-strip-types --test plugin/tests/*.test.ts
+
+# 5. 格式检查
+git diff --check
+```
+
+贡献规范与架构红线见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [AGENTS.md](AGENTS.md)。
+
+---
+
+## 开源协议
+
+基于 [Apache License 2.0](LICENSE) 开源，Copyright 2026 Scrates1。详见 [NOTICE](NOTICE)。

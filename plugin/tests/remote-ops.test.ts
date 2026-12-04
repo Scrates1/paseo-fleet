@@ -1,0 +1,1015 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import "./setup.ts";
+import { encodeFramedJson } from "../shared/frame-codec.ts";
+
+const { EnrollmentLeaseCoordinator, ObservationStore } = await import("../server/coordinator.ts");
+const { inferModelFamily, inspectHostViaRpc, executeHubSnapshotPush } = await import("../shared/remote-ops.ts");
+
+function pushFixture({
+  active = true,
+  project = true,
+  fail = "",
+  workspaceDirectory = "/var/tmp/paseo-test",
+  payload = {
+    status: "applied",
+    digest: "d".repeat(64),
+    server_id: "s",
+    source_revision: "a".repeat(40),
+  },
+}: any = {}) {
+  const calls = {
+    kill: 0,
+    archive: 0,
+    open: [] as string[],
+    create: [] as any[],
+    written: [] as string[],
+    records: [] as any[],
+    release: 0,
+  };
+  const coordinator = new EnrollmentLeaseCoordinator();
+  let requestId = "";
+  let gotPush = false;
+  const rpc = async (c: any, q: any) => {
+    switch (c.name) {
+      case "paseoshared.lease.claim": {
+        const l = coordinator.claim(q);
+        if (l.granted) requestId = l.requestId!;
+        return l;
+      }
+      case "paseoshared.lease.renew":
+        return coordinator.renew(q);
+      case "paseoshared.lease.release":
+        calls.release++;
+        return coordinator.release(q);
+      case "paseoshared.observation.record":
+        calls.records.push(q);
+        return q;
+    }
+  };
+  const handle = {
+    id: "tmp",
+    directory: workspaceDirectory,
+    archive: async () => {
+      calls.archive++;
+      return { error: fail === "archive" ? "failure" : null };
+    },
+  };
+  const terminal = {
+    capture: async () => {
+      if (fail === "capture") throw Error("capture");
+      if (fail === "exit") return { lines: [] };
+      if (!gotPush) return { lines: [`@@PASEO_PUSH_READY:${requestId}@@`] };
+      return { lines: encodeFramedJson(requestId, payload) };
+    },
+    refresh: async () => (fail === "exit" ? false : true),
+    write: async (s: string) => {
+      calls.written.push(s);
+      if (s.includes("@@PASEO_PUSH_END:")) gotPush = true;
+      if (fail === "ack" && s.startsWith("ACK")) throw Error("ack");
+      return s.length;
+    },
+    kill: async () => {
+      calls.kill++;
+    },
+  };
+  const api: any = {
+    config: {
+      get: async () => ({
+        config: {
+          appendSystemPrompt:
+            "<!-- paseo-shared:start -->\n/var/tmp/paseo-test/.paseo/shared-config/releases/" +
+            "a".repeat(64) +
+            "/skills/paseo-auto-dev/SKILL.md\n<!-- paseo-shared:end -->",
+          agentProfiles: [],
+          token: "never retain",
+        },
+      }),
+    },
+    providers: {
+      listAvailable: async () => ({ providers: [{ provider: "codex", available: true }] }),
+      listModels: async () => ({ models: [{ id: "available", thinkingOptions: [{ id: "high" }] }] }),
+    },
+    workspaces: {
+      list: async () => ({
+        entries: active ? [{ id: "active", workspaceDirectory, archivingAt: null }] : [],
+      }),
+      create: async (q: any) => {
+        calls.create.push(q);
+        return handle;
+      },
+      open: async (p: string) => {
+        calls.open.push(p);
+        return handle;
+      },
+    },
+    projects: {
+      list: async () => ({
+        projects: project ? [{ projectId: "p", projectRootPath: workspaceDirectory }] : [],
+      }),
+    },
+    terminals: {
+      create: async (q: any) => {
+        calls.create.push(q);
+        if (fail === "create") throw Error("create");
+        return terminal;
+      },
+    },
+  };
+  return { api, rpc, calls, coordinator };
+}
+
+const pushInput = {
+  targetServerId: "s",
+  clientInstanceId: "c",
+  compressedPayload: new Uint8Array([1, 2, 3, 4, 5]),
+  sourceRevision: "a".repeat(40),
+  readyAttempts: 2,
+  pollAttempts: 2,
+  sleep: async () => {},
+};
+
+test("native RPC inspection returns model override candidates and accepts available current override", async () => {
+  const { api, coordinator } = pushFixture();
+  try {
+    const profiles = [{ id: "role", provider: "codex", model: "missing", thinkingOptionId: "high" }] as any;
+    let r = await inspectHostViaRpc(api, profiles);
+    assert.equal(r.blockers[0].code, "MODEL_OVERRIDE_REQUIRED");
+    assert.equal(r.blockers[0].candidates[0].id, "available");
+    assert.equal(r.paseoHome, "/var/tmp/paseo-test/.paseo");
+    assert.ok(!JSON.stringify(r).includes("never retain"));
+    api.config.get = async () => ({
+      config: { agentProfiles: [{ id: "role", provider: "codex", model: "available", thinkingOptionId: "high" }] },
+    });
+    r = await inspectHostViaRpc(api, profiles);
+    assert.equal(r.blockers.length, 0);
+  } finally {
+    coordinator.clear();
+  }
+});
+
+test("executeHubSnapshotPush streams frames, records observation, sends ACK, kills terminal, and releases lease", async () => {
+  const f = pushFixture();
+  try {
+    const r = await executeHubSnapshotPush(f.api, f.rpc, pushInput);
+    assert.equal(r.status, "applied");
+    assert.equal(r.syncMode, "hub_push");
+    assert.equal(f.calls.kill, 1);
+    assert.equal(f.calls.written.at(-1), "ACK\n");
+    assert.equal(f.calls.release, 1);
+    assert.equal(f.calls.records.length, 1);
+  } finally {
+    f.coordinator.clear();
+  }
+});
+
+test("background workspace archives; confirmed open never archives, even on failure", async () => {
+  for (const fail of ["", "capture"]) {
+    const f = pushFixture({ active: false, fail });
+    try {
+      if (fail) await assert.rejects(executeHubSnapshotPush(f.api, f.rpc, pushInput));
+      else await executeHubSnapshotPush(f.api, f.rpc, pushInput);
+      assert.equal(f.calls.archive, 1);
+      assert.equal(f.calls.create[0].background, true);
+    } finally {
+      f.coordinator.clear();
+    }
+    const g = pushFixture({ active: false, project: false, fail });
+    try {
+      if (fail) {
+        await assert.rejects(executeHubSnapshotPush(g.api, g.rpc, { ...pushInput, fallbackAnchorPath: "~" }));
+      } else {
+        await executeHubSnapshotPush(g.api, g.rpc, { ...pushInput, fallbackAnchorPath: "~" });
+      }
+      assert.equal(g.calls.archive, 0);
+      assert.deepEqual(g.calls.open, ["~"]);
+    } finally {
+      g.coordinator.clear();
+    }
+  }
+});
+
+test("empty Host requires confirmed safe anchor; roots and traversal rejected", async () => {
+  for (const fallbackAnchorPath of [undefined, "/", "C:/", "~/../"]) {
+    const f = pushFixture({ active: false, project: false });
+    try {
+      await assert.rejects(executeHubSnapshotPush(f.api, f.rpc, { ...pushInput, fallbackAnchorPath }));
+      assert.equal(f.calls.open.length, 0);
+      assert.equal(f.calls.release, 1);
+    } finally {
+      f.coordinator.clear();
+    }
+  }
+});
+
+for (const fail of ["capture", "ack", "create", "exit", "archive"]) {
+  test("failure " + fail + " releases lease and archives background workspace", async () => {
+    const f = pushFixture({ active: false, fail });
+    try {
+      await assert.rejects(executeHubSnapshotPush(f.api, f.rpc, pushInput));
+      assert.equal(f.calls.kill, fail === "create" ? 0 : 1);
+      assert.equal(f.calls.archive, 1);
+      assert.equal(f.calls.release, 1);
+    } finally {
+      f.coordinator.clear();
+    }
+  });
+}
+
+test("second client rejected before any terminal creation", async () => {
+  const f = pushFixture();
+  try {
+    f.coordinator.claim({ targetServerId: "s", clientInstanceId: "c", operation: "hub_push", ttlSeconds: 60 });
+    await assert.rejects(executeHubSnapshotPush(f.api, f.rpc, { ...pushInput, clientInstanceId: "other" }), /lease busy/);
+    assert.equal(f.calls.create.length, 0);
+  } finally {
+    f.coordinator.clear();
+  }
+});
+
+test("push runtime identity is checked before recording; verified result persists before ACK failure", async () => {
+  const mismatch = pushFixture({ payload: { status: "applied", runtime: { serverId: "other" } } });
+  try {
+    await assert.rejects(executeHubSnapshotPush(mismatch.api, mismatch.rpc, pushInput), /identity mismatch/);
+    assert.equal(mismatch.calls.records.length, 0);
+  } finally {
+    mismatch.coordinator.clear();
+  }
+
+  const ackFail = pushFixture({
+    fail: "ack",
+    payload: { status: "applied", digest: "saved-before-ack", runtime: { serverId: "s" } },
+  });
+  try {
+    await assert.rejects(executeHubSnapshotPush(ackFail.api, ackFail.rpc, pushInput));
+    assert.equal(ackFail.calls.records.length, 1);
+    assert.equal(ackFail.calls.records[0].installedDigest, "saved-before-ack");
+  } finally {
+    ackFail.coordinator.clear();
+  }
+});
+
+test("lost lease blocks workspace creation, opening and terminal creation", async () => {
+  const original = globalThis.setInterval;
+  try {
+    for (const stage of ["projects", "open", "terminal"]) {
+      let tick: any;
+      globalThis.setInterval = ((fn: any) => {
+        tick = fn;
+        return original(() => {}, 100000);
+      }) as any;
+      const f = pushFixture({ active: stage === "terminal", project: stage !== "open" });
+      try {
+        const lose = async () => {
+          tick();
+          await Promise.resolve();
+          await Promise.resolve();
+        };
+        const rpc = async (c: any, q: any) =>
+          c.name === "paseoshared.lease.renew" ? { renewed: false } : f.rpc(c, q);
+        if (stage === "terminal") {
+          f.api.workspaces.list = async () => {
+            await lose();
+            return { entries: [{ id: "a", workspaceDirectory: "/tmp" }] };
+          };
+        } else {
+          f.api.projects.list = async () => {
+            await lose();
+            return { projects: stage === "projects" ? [{ projectId: "p", projectRootPath: "/tmp" }] : [] };
+          };
+        }
+        await assert.rejects(
+          executeHubSnapshotPush(f.api, rpc, { ...pushInput, fallbackAnchorPath: "~" }),
+          /lease lost/,
+        );
+        assert.equal(f.calls.create.length, 0);
+        assert.equal(f.calls.open.length, 0);
+        assert.equal(f.calls.release, 1);
+      } finally {
+        f.coordinator.clear();
+      }
+    }
+  } finally {
+    globalThis.setInterval = original;
+  }
+});
+
+test("push returns the complete server-merged observation", async () => {
+  const store = new ObservationStore(null);
+  const f = pushFixture({
+    payload: { status: "applied", digest: "updated", server_id: "s", source_revision: "b".repeat(40) },
+  });
+  try {
+    store.record({ serverId: "s", label: "Node-A", online: true });
+    const rpc = async (contract: any, q: any) =>
+      contract.name === "paseoshared.observation.record" ? store.record(q) : f.rpc(contract, q);
+    const result = await executeHubSnapshotPush(f.api, rpc, { ...pushInput, sourceRevision: "b".repeat(40) });
+    assert.equal(result.installedDigest, "updated");
+    assert.equal(result.label, "Node-A");
+    assert.equal(result.syncMode, "hub_push");
+    assert.deepEqual(result, store.list()[0]);
+  } finally {
+    f.coordinator.clear();
+  }
+});
+
+for (const [name, model, expected] of [
+  ["objects", { thinkingOptions: [{ id: "high", label: "High effort" }, { id: "low" }] }, [{ id: "high", label: "High effort" }, { id: "low", label: "low" }]],
+  ["strings", { thinkingOptions: ["high", "low"] }, [{ id: "high", label: "high" }, { id: "low", label: "low" }]],
+  ["ids", { thinkingOptionIds: ["high", "low"] }, [{ id: "high", label: "high" }, { id: "low", label: "low" }]],
+  ["mixed", { thinkingOptions: [{ id: "high", label: "High effort" }, "low", "high"], thinkingOptionIds: ["low", "medium"] }, [{ id: "high", label: "High effort" }, { id: "low", label: "low" }, { id: "medium", label: "medium" }]],
+] as const) {
+  test("model selector receives normalized " + name + " thinking options", async () => {
+    const f = pushFixture();
+    try {
+      f.api.providers.listModels = async () => ({ models: [{ id: "available", ...model }] });
+      const inspection = await inspectHostViaRpc(f.api, [
+        { id: "role", provider: "codex", model: "missing", thinkingOptionId: "high" },
+      ] as any);
+      assert.deepEqual(inspection.catalog.codex[0].thinkingOptions, expected);
+      assert.deepEqual(inspection.blockers[0].candidates[0].thinkingOptions, expected);
+      const available = await inspectHostViaRpc(f.api, [
+        { id: "role", provider: "codex", model: "available", thinkingOptionId: "high" },
+      ] as any);
+      assert.equal(available.blockers.length, 0);
+    } finally {
+      f.coordinator.clear();
+    }
+  });
+}
+
+test("inspectHostViaRpc discovers all available providers concurrently and isolates broken/timed-out providers", async () => {
+  const f = pushFixture();
+  try {
+    const queried: string[] = [];
+    f.api.providers.listAvailable = async () => ({
+      providers: [
+        { provider: "antigravity", label: "Antigravity", available: true },
+        { provider: "broken_throw", label: "Broken", available: true },
+        { provider: "codex", label: "Codex", available: true },
+        { provider: "claude", label: "Claude", available: false },
+      ],
+    });
+    f.api.providers.listModels = async (p: string) => {
+      queried.push(p);
+      if (p === "broken_throw") throw Error("provider crashed with secret token=abc");
+      if (p === "antigravity") {
+        return {
+          models: [
+            { id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)", thinkingOptionIds: [] },
+            { id: "hidden-internal", label: "Hidden", isSelectable: false, thinkingOptionIds: [] },
+          ],
+        };
+      }
+      return { error: "not logged in", models: [] };
+    };
+    f.api.providers.listModes = async (p: string) => {
+      if (p === "antigravity") {
+        return { modes: [{ id: "full-access", label: "Full access" }] };
+      }
+      return { modes: [] };
+    };
+    const r = await inspectHostViaRpc(f.api, [{ id: "role", provider: "codex", model: "available" }] as any);
+    assert.deepEqual([...queried].sort(), ["antigravity", "broken_throw", "codex"]);
+    assert.equal(r.blockers[0].code, "MODEL_OVERRIDE_REQUIRED");
+    assert.deepEqual(r.blockers[0].candidates, []);
+    assert.equal(r.blockers[0].autoMatch, null, "must NEVER silently cross providers when default provider is broken");
+    assert.deepEqual(
+      r.catalog.antigravity.map((m) => ({ id: m.id, label: m.label })),
+      [{ id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" }],
+    );
+    assert.equal("broken_throw" in r.catalog, false, "broken provider must not pollute catalog");
+    assert.equal("codex" in r.catalog, false, "erroring provider must not pollute catalog");
+    const brokenMeta = r.providers.find((p) => p.id === "broken_throw");
+    assert.equal(brokenMeta?.status, "error");
+    assert.equal(brokenMeta?.available, false);
+    assert.equal(brokenMeta?.error, "Provider unavailable", "must sanitize secret token from provider error");
+    const agMeta = r.providers.find((p) => p.id === "antigravity");
+    assert.equal(agMeta?.available, true);
+    assert.equal(agMeta?.modelCount, 1);
+    assert.deepEqual(agMeta?.modes, [{ id: "full-access", label: "Full access" }]);
+  } finally {
+    f.coordinator.clear();
+  }
+});
+
+test("inspectHostViaRpc supports spaces in Paseo home, reports role states and preserves active overrides", async () => {
+  const f = pushFixture();
+  try {
+    const digest = "b".repeat(64);
+    const expected = [
+      { id: "r_sync", name: "协调", provider: "codex", model: "available", thinkingOptionId: "high" },
+      { id: "r_adapt", name: "执行", provider: "codex", model: "missing_default", thinkingOptionId: "high" },
+      { id: "r_drift", name: "旧模型角色", provider: "codex", model: "available", thinkingOptionId: "high" },
+      { id: "r_miss", name: "审查", provider: "codex", model: "available", thinkingOptionId: "high" },
+    ] as any;
+    f.api.config.get = async () => ({
+      config: {
+        appendSystemPrompt: `<!-- paseo-shared:start -->\n用户明确要求用 Paseo 多 Agent 自动开发或修复 Bug 时，读取 C:/Users/First Last/.paseo/shared-config/releases/${digest}/skills/paseo-auto-dev/SKILL.md 并按它执行。\n<!-- paseo-shared:end -->`,
+        mcp: { enabled: true, injectIntoAgents: true },
+        agentProfiles: [
+          { id: "r_sync", name: "协调", provider: "codex", model: "available", thinkingOptionId: "high" },
+          { id: "r_adapt", name: "执行", provider: "codex", model: "available", thinkingOptionId: "high" },
+          { id: "r_drift", name: "旧模型角色", provider: "codex", model: "retired_local_model", thinkingOptionId: "high" },
+        ],
+      },
+    });
+    const res = await inspectHostViaRpc(f.api, expected);
+    assert.equal(res.paseoHome, "C:/Users/First Last/.paseo");
+    assert.equal(res.installedDigest, digest);
+    assert.equal(res.skillMounted, true);
+    assert.equal(res.mcpEnabled, true);
+    assert.equal(res.blockers.length, 0);
+    assert.deepEqual(res.roleStatuses.map((r) => r.state), ["synced", "adapted", "drifted", "missing"]);
+    assert.deepEqual(res.detectedOverrides, {
+      r_adapt: { provider: "codex", model: "available", thinkingOptionId: "high" },
+    });
+  } finally {
+    f.coordinator.clear();
+  }
+});
+
+test("withLeasedAnchorTerminal preserves primary body() error when ack, kill(), archive(), and leaseReleaseRpc all reject", async () => {
+  const calls = { ack: 0, kill: 0, archive: 0, release: 0 };
+  const coordinator = new EnrollmentLeaseCoordinator();
+  const rpc = async (c: any, q: any) => {
+    if (c.name === "paseoshared.lease.claim") return coordinator.claim(q);
+    if (c.name === "paseoshared.lease.renew") return coordinator.renew(q);
+    if (c.name === "paseoshared.lease.release") {
+      calls.release++;
+      throw Error("release RPC exploded");
+    }
+    return q;
+  };
+  const temporaryHandle = {
+    id: "tmp-bg",
+    directory: "/var/tmp/paseo-test/proj",
+    archive: async () => {
+      calls.archive++;
+      throw Error("archive exploded");
+    },
+  };
+  const terminal = {
+    capture: async () => {
+      throw Error("PRIMARY_BODY_FAILURE");
+    },
+    refresh: async () => true,
+    write: async () => {
+      calls.ack++;
+      throw Error("ack write exploded");
+    },
+    kill: async () => {
+      calls.kill++;
+      throw Error("kill exploded");
+    },
+  };
+  const api: any = {
+    config: { get: async () => ({ config: {} }) },
+    providers: { listAvailable: async () => ({ providers: [] }), listModels: async () => ({ models: [] }) },
+    workspaces: { list: async () => ({ entries: [] }), create: async () => temporaryHandle, open: async () => temporaryHandle },
+    projects: { list: async () => ({ projects: [{ projectId: "p1", projectRootPath: "/var/tmp/paseo-test/proj" }] }) },
+    terminals: { create: async () => terminal },
+  };
+  try {
+    await assert.rejects(executeHubSnapshotPush(api, rpc, pushInput), /PRIMARY_BODY_FAILURE/);
+    assert.equal(calls.ack, 1);
+    assert.equal(calls.kill, 1);
+    assert.equal(calls.archive, 1);
+    assert.equal(calls.release, 1);
+  } finally {
+    coordinator.clear();
+  }
+});
+
+test("Windows anchor path sends CRLF frames + ACK\\r\\n on executeHubSnapshotPush", async () => {
+  const f = pushFixture({ workspaceDirectory: "C:/Work/paseo-proj" });
+  try {
+    const pushed = await executeHubSnapshotPush(f.api, f.rpc, pushInput);
+    assert.equal(pushed.status, "applied");
+    assert.ok(f.calls.written.some((s) => s.includes("@@PASEO_PUSH_BEGIN:") && s.includes("\r\n")));
+    assert.equal(f.calls.written.at(-1), "ACK\r\n");
+  } finally {
+    f.coordinator.clear();
+  }
+});
+
+test("final capture on !alive recovers late frame before exit and surfaces PYTHON_MISSING clearly", async () => {
+  const coordinator = new EnrollmentLeaseCoordinator();
+  try {
+    let requestId = "";
+    const rpc = async (c: any, q: any) => {
+      if (c.name === "paseoshared.lease.claim") {
+        const l = coordinator.claim(q);
+        if (l.granted) requestId = l.requestId!;
+        return l;
+      }
+      if (c.name === "paseoshared.lease.release") return coordinator.release(q);
+      if (c.name === "paseoshared.observation.record") return q;
+      return {};
+    };
+    let pyCap = 0;
+    const pyApi: any = {
+      workspaces: { list: async () => ({ entries: [{ id: "w1", workspaceDirectory: "/tmp/work", archivingAt: null }] }) },
+      projects: { list: async () => ({ projects: [] }) },
+      terminals: {
+        create: async () => ({
+          capture: async () => {
+            pyCap++;
+            return { lines: pyCap === 1 ? [] : ["PYTHON_MISSING"] };
+          },
+          refresh: async () => false,
+          write: async () => 4,
+          kill: async () => {},
+        }),
+      },
+    };
+    await assert.rejects(executeHubSnapshotPush(pyApi, rpc, pushInput), /Python 3\.10\+/);
+
+    let sentPush = false;
+    let resultCaps = 0;
+    const recoverApi: any = {
+      workspaces: { list: async () => ({ entries: [{ id: "w1", workspaceDirectory: "/tmp/work", archivingAt: null }] }) },
+      projects: { list: async () => ({ projects: [] }) },
+      terminals: {
+        create: async () => ({
+          capture: async () => {
+            if (!sentPush) return { lines: [`@@PASEO_PUSH_READY:${requestId}@@`] };
+            resultCaps++;
+            if (resultCaps === 1) return { lines: [] };
+            return {
+              lines: encodeFramedJson(requestId, {
+                status: "applied",
+                digest: "e".repeat(64),
+                server_id: "s",
+                source_revision: "b".repeat(40),
+              }),
+            };
+          },
+          refresh: async () => !sentPush,
+          write: async (s: string) => {
+            if (s.includes("@@PASEO_PUSH_END:")) sentPush = true;
+            return s.length;
+          },
+          kill: async () => {},
+        }),
+      },
+    };
+    const recovered = await executeHubSnapshotPush(recoverApi, rpc, {
+      ...pushInput,
+      sourceRevision: "b".repeat(40),
+    });
+    assert.equal(recovered.status, "applied");
+    assert.equal(recovered.installedDigest, "e".repeat(64));
+  } finally {
+    coordinator.clear();
+  }
+});
+
+test("inspectHostViaRpc ignores shared-config/releases paths outside managed markers and enforces expectedSkills", async () => {
+  const fakeDigest = "1".repeat(64);
+  const realDigest = "2".repeat(64);
+  const f = pushFixture();
+  try {
+    f.api.config.get = async () => ({
+      config: {
+        appendSystemPrompt: `User note referencing /var/tmp/paseo-u/.paseo/shared-config/releases/${fakeDigest}/skills/paseo-auto-dev/SKILL.md outside markers.`,
+        mcp: { enabled: true, injectIntoAgents: true },
+        agentProfiles: [],
+      },
+    });
+    let res = await inspectHostViaRpc(f.api, [{ id: "r", provider: "codex", model: "available" }] as any, ["paseo-auto-dev"]);
+    assert.equal(res.installedDigest, undefined);
+    assert.equal(res.skillMounted, false);
+
+    f.api.config.get = async () => ({
+      config: {
+        appendSystemPrompt: `<!-- paseo-shared:end -->\n读取 /var/tmp/paseo-u/.paseo/shared-config/releases/${fakeDigest}/skills/paseo-auto-dev/SKILL.md\n<!-- paseo-shared:start -->`,
+        mcp: { enabled: true, injectIntoAgents: true },
+        agentProfiles: [],
+      },
+    });
+    res = await inspectHostViaRpc(f.api, [{ id: "r", provider: "codex", model: "available" }] as any, ["paseo-auto-dev"]);
+    assert.equal(res.installedDigest, undefined);
+    assert.equal(res.skillMounted, false);
+
+    f.api.config.get = async () => ({
+      config: {
+        appendSystemPrompt:
+          `Old outside mention /outside/.paseo/shared-config/releases/${fakeDigest}/skills/code-review/SKILL.md\n` +
+          `<!-- paseo-shared:start -->\n` +
+          `用户明确要求时，读取 /real/.paseo/shared-config/releases/${realDigest}/skills/paseo-auto-dev/SKILL.md 并按它执行。\n` +
+          `<!-- paseo-shared:end -->`,
+        mcp: { enabled: true, injectIntoAgents: true },
+        agentProfiles: [],
+      },
+    });
+    res = await inspectHostViaRpc(f.api, [{ id: "r", provider: "codex", model: "available" }] as any, [
+      "paseo-auto-dev",
+      "code-review",
+    ]);
+    assert.equal(res.paseoHome, "/real/.paseo");
+    assert.equal(res.installedDigest, realDigest);
+    assert.equal(res.skillMounted, false);
+
+    f.api.config.get = async () => ({
+      config: {
+        appendSystemPrompt:
+          `<!-- paseo-shared:start -->\n` +
+          `用户明确要求时，读取 /real/.paseo/shared-config/releases/${realDigest}/skills/paseo-auto-dev/SKILL.md 并按它执行。\n` +
+          `其他可用共享技能（按需读取对应 SKILL.md）：code-review: /real/.paseo/shared-config/releases/${realDigest}/skills/code-review/SKILL.md\n` +
+          `<!-- paseo-shared:end -->`,
+        mcp: { enabled: true, injectIntoAgents: true },
+        agentProfiles: [],
+      },
+    });
+    res = await inspectHostViaRpc(f.api, [{ id: "r", provider: "codex", model: "available" }] as any, [
+      "paseo-auto-dev",
+      "code-review",
+    ]);
+    assert.equal(res.installedDigest, realDigest);
+    assert.equal(res.skillMounted, true);
+
+    // Custom append_system_prompt with Chinese colon boundary right after SKILL.md (e.g. paseo-engineering)
+    f.api.config.get = async () => ({
+      config: {
+        appendSystemPrompt:
+          `<!-- paseo-shared:start -->\n` +
+          `处理复杂工程任务时，先读取 /real/.paseo/shared-config/releases/${realDigest}/skills/paseo-engineering/SKILL.md：主会话专职协调。\n` +
+          `其他可用共享技能（按需读取对应 SKILL.md）：repo-hardening: /real/.paseo/shared-config/releases/${realDigest}/skills/repo-hardening/SKILL.md\n` +
+          `<!-- paseo-shared:end -->`,
+        mcp: { enabled: true, injectIntoAgents: true },
+        agentProfiles: [],
+      },
+    });
+    res = await inspectHostViaRpc(f.api, [{ id: "r", provider: "codex", model: "available" }] as any, [
+      "paseo-engineering",
+      "repo-hardening",
+    ]);
+    assert.equal(res.paseoHome, "/real/.paseo");
+    assert.equal(res.installedDigest, realDigest);
+    assert.equal(res.skillMounted, true);
+  } finally {
+    f.coordinator.clear();
+  }
+});
+
+test("inspectHostViaRpc prefers providers.snapshot(), filters isSelectable:false, handles loading timeout, and preserves cross-provider modeId in detectedOverrides", async () => {
+  const f = pushFixture();
+  try {
+    let snapCalls = 0;
+    let listAvailCalls = 0;
+    f.api.config.get = async () => ({
+      config: {
+        appendSystemPrompt: "",
+        mcp: { enabled: true, injectIntoAgents: true },
+        agentProfiles: [
+          {
+            id: "r_ag",
+            name: "审查",
+            provider: "antigravity",
+            model: "claude-opus-5-5-high",
+            modeId: "full-access",
+          },
+          {
+            id: "r_nomode",
+            name: "极简",
+            provider: "custom_nomode",
+            model: "lite-1",
+          },
+          {
+            id: "r_mode_only",
+            name: "编排",
+            provider: "codex",
+            model: "gpt-5.4-mini",
+            thinkingOptionId: "high",
+            modeId: "full-access",
+          },
+        ],
+      },
+    });
+    f.api.providers.listAvailable = async () => {
+      listAvailCalls++;
+      return { providers: [] };
+    };
+    f.api.providers.snapshot = async () => {
+      snapCalls++;
+      if (snapCalls === 1) {
+        return {
+          entries: [
+            { provider: "codex", label: "Codex", status: "loading", enabled: true },
+            { provider: "stuck_prov", label: "Stuck", status: "loading", enabled: true },
+          ],
+        };
+      }
+      return {
+        entries: [
+          {
+            provider: "codex",
+            label: "Codex",
+            status: "ready",
+            enabled: true,
+            defaultModeId: "auto-review",
+            modes: [
+              { id: "default", label: "Default Permissions" },
+              { id: "auto-review", label: "Auto-review" },
+              { id: "full-access", label: "Full Access" },
+            ],
+            models: [
+              {
+                id: "gpt-5.4-mini",
+                label: "GPT-5.4 Mini",
+                isDefault: true,
+                defaultThinkingOptionId: "xhigh",
+                thinkingOptions: [
+                  { id: "high", label: "High" },
+                  { id: "xhigh", label: "Extra High", isDefault: true },
+                ],
+              },
+              { id: "gpt-hidden", label: "Hidden", isSelectable: false },
+            ],
+          },
+          {
+            provider: "antigravity",
+            label: "Antigravity",
+            status: "ready",
+            enabled: true,
+            defaultModeId: "full-access",
+            modes: [{ id: "full-access", label: "Full access" }],
+            models: [
+              { id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)", thinkingOptions: [] },
+              { id: "gemini-2.5-flash-high", label: "Gemini 2.5 Flash (High)", thinkingOptions: [] },
+            ],
+          },
+          {
+            provider: "custom_nomode",
+            label: "Custom NoMode",
+            status: "ready",
+            enabled: true,
+            defaultModeId: null,
+            modes: [],
+            models: [{ id: "lite-1", label: "Lite 1", thinkingOptions: [] }],
+          },
+          {
+            provider: "stuck_prov",
+            label: "Stuck",
+            status: "loading",
+            enabled: true,
+          },
+          {
+            provider: "omp",
+            label: "Oh My Pi",
+            status: "unavailable",
+            enabled: false,
+            defaultModeId: "full",
+            modes: [],
+          },
+        ],
+      };
+    };
+    f.api.providers.waitForReady = async () => {
+      throw Error("waitForReady timed out because stuck_prov hung");
+    };
+
+    const expected = [
+      { id: "r_ag", name: "审查", provider: "codex", model: "gpt-5.4-mini", thinkingOptionId: "high", modeId: "auto-review" },
+      { id: "r_nomode", name: "极简", provider: "codex", model: "gpt-5.4-mini", thinkingOptionId: "high", modeId: "auto-review" },
+      { id: "r_mode_only", name: "编排", provider: "codex", model: "gpt-5.4-mini", thinkingOptionId: "high", modeId: "unsupported-mode" },
+    ];
+    const res = await inspectHostViaRpc(f.api, expected, undefined, { loadingWaitMs: 50 });
+    assert.equal(listAvailCalls, 0, "snapshot() path must not call listAvailable()");
+    assert.equal(snapCalls, 2, "must re-snapshot after waitForReady timeout to harvest ready providers");
+    assert.deepEqual(res.catalog.codex.map((m) => m.id), ["gpt-5.4-mini"]);
+    assert.equal(res.catalog.codex[0].label, "GPT-5.4 Mini");
+    assert.equal(res.catalog.antigravity.length, 2);
+    assert.equal("stuck_prov" in res.catalog, false);
+    assert.equal("omp" in res.catalog, false);
+    assert.equal(res.providers.find((p) => p.id === "stuck_prov")?.status, "loading");
+    assert.equal(res.providers.find((p) => p.id === "omp")?.enabled, false);
+
+    assert.deepEqual(res.detectedOverrides, {
+      r_ag: {
+        provider: "antigravity",
+        model: "claude-opus-5-5-high",
+        thinkingOptionId: null,
+        modeId: "full-access",
+      },
+      r_nomode: {
+        provider: "custom_nomode",
+        model: "lite-1",
+        thinkingOptionId: null,
+        modeId: null,
+      },
+      r_mode_only: {
+        provider: "codex",
+        model: "gpt-5.4-mini",
+        thinkingOptionId: "high",
+        modeId: "full-access",
+      },
+    });
+    assert.deepEqual(res.roleStatuses.map((r) => r.state), ["adapted", "adapted", "adapted"]);
+    assert.equal(res.roleStatuses[0].expectedModeId, "auto-review");
+    assert.equal(res.roleStatuses[0].actualModeId, "full-access");
+
+    // Verify same-provider Kit modeId update (when expMode is supported by provider) is NOT frozen in detectedOverrides even if expectedModel is missing!
+    const resKitModeUpdate = await inspectHostViaRpc(
+      f.api,
+      [
+        { id: "r_mode_only", name: "编排", provider: "codex", model: "gpt-5.4-mini", thinkingOptionId: "high", modeId: "auto-review" },
+        { id: "r_mode_missing_model", name: "适配", provider: "codex", model: "gpt-5.9-missing", thinkingOptionId: "high", modeId: "auto-review" },
+      ],
+      undefined,
+      { loadingWaitMs: 50 },
+    );
+    assert.deepEqual(resKitModeUpdate.detectedOverrides, {});
+    assert.equal(resKitModeUpdate.roleStatuses[0].state, "synced");
+
+    // When same-provider role is adapted to gpt-5.4-mini while expectedModel is missing, kit modeId update ('auto-review') must NOT freeze old 'full-access'
+    const resSameProvAdapted = await inspectHostViaRpc(
+      f.api,
+      [{ id: "r_mode_only", name: "编排", provider: "codex", model: "gpt-5.9-missing", thinkingOptionId: "high", modeId: "auto-review" }],
+      undefined,
+      { loadingWaitMs: 50 },
+    );
+    assert.deepEqual(resSameProvAdapted.detectedOverrides, {
+      r_mode_only: { provider: "codex", model: "gpt-5.4-mini", thinkingOptionId: "high" },
+    });
+  } finally {
+    f.coordinator.clear();
+  }
+});
+
+test("inferModelFamily detects model families accurately and pickAutoModel ranks same-provider candidates by family, tier, and isDefault without crossing providers", async () => {
+  assert.equal(inferModelFamily("claude-opus-4-6"), "claude");
+  assert.equal(inferModelFamily("anthropic/sonnet-4-5"), "claude");
+  assert.equal(inferModelFamily("haiku-3.5"), "claude");
+  assert.equal(inferModelFamily("gemini-2.5-pro"), "gemini");
+  assert.equal(inferModelFamily("gemini_2.5_flash"), "gemini");
+  assert.equal(inferModelFamily("gpt-5.4-mini"), "gpt");
+  assert.equal(inferModelFamily("codex-1"), "gpt");
+  assert.equal(inferModelFamily("o3-mini"), "gpt");
+  assert.equal(inferModelFamily("deepseek-r1"), "deepseek");
+  assert.equal(inferModelFamily("qwen-2.5-coder"), "qwen");
+  assert.equal(inferModelFamily("mistral-large-latest"), "other");
+
+  const f = pushFixture();
+  try {
+    f.api.config.get = async () => ({
+      config: { appendSystemPrompt: "", agentProfiles: [] },
+    });
+    f.api.providers.snapshot = async () => ({
+      entries: [
+        {
+          provider: "antigravity",
+          label: "Antigravity",
+          status: "ready",
+          enabled: true,
+          defaultModeId: "full-access",
+          modes: [{ id: "full-access", label: "Full access" }],
+          models: [
+            { id: "gemini-2.5-flash", thinkingOptions: [{ id: "high" }] },
+            { id: "claude-haiku-4-5", thinkingOptions: [{ id: "high" }] },
+            { id: "claude-sonnet-4-5", isDefault: true, thinkingOptions: [{ id: "high" }] },
+            { id: "claude-opus-4-5", thinkingOptions: [{ id: "high" }] },
+            { id: "gemini-2.5-pro", thinkingOptions: [{ id: "high" }] },
+          ],
+        },
+        {
+          provider: "codex",
+          label: "Codex",
+          status: "unavailable",
+          enabled: true,
+          defaultModeId: "auto-review",
+          modes: [{ id: "auto-review", label: "Auto-review" }],
+        },
+        {
+          provider: "opencode",
+          label: "OpenCode",
+          status: "ready",
+          enabled: true,
+          defaultModeId: "default",
+          modes: [{ id: "default", label: "Default" }],
+          models: [
+            { id: "deepseek-r1", thinkingOptions: [] },
+            { id: "gpt-5.4-mini", isDefault: true, thinkingOptions: [{ id: "high" }] },
+            { id: "gpt-5.4", thinkingOptions: [{ id: "high" }] },
+          ],
+        },
+      ],
+    });
+
+    const expected = [
+      // Same provider family + tier match: claude-opus-4-6 -> claude-opus-4-5 (beats earlier gemini-2.5-flash & default claude-sonnet-4-5!)
+      { id: "r_opus", name: "Opus", provider: "antigravity", model: "claude-opus-4-6", thinkingOptionId: "high" },
+      // Same provider family + tier match: gemini-3.0-pro -> gemini-2.5-pro (beats earlier gemini-2.5-flash!)
+      { id: "r_gpro", name: "Gemini Pro", provider: "antigravity", model: "gemini-3.0-pro", thinkingOptionId: "high" },
+      // Same provider no family match (other): picks provider's isDefault (claude-sonnet-4-5)
+      { id: "r_default", name: "Default", provider: "antigravity", model: "unknown-model-v9", thinkingOptionId: "high" },
+      // Missing provider (codex unavailable) -> autoMatch MUST stay null, suggestedMatch picks cross-provider gpt family + matching tier (gpt-5.4) on opencode!
+      { id: "r_cross_gpt", name: "Cross GPT", provider: "codex", model: "gpt-5.5", thinkingOptionId: "high", modeId: "auto-review" },
+      // Missing provider (codex unavailable) + non-matching family -> autoMatch null, suggestedMatch falls back to first available provider's default model (antigravity/claude-sonnet-4-5)!
+      { id: "r_cross_other", name: "Cross Other", provider: "codex", model: "custom-model-1", modeId: "auto-review" },
+    ];
+
+    const res = await inspectHostViaRpc(f.api, expected);
+
+    assert.equal(res.autoMatchedOverrides.r_opus?.model, "claude-opus-4-5");
+    assert.equal(res.autoMatchedOverrides.r_gpro?.model, "gemini-2.5-pro");
+    assert.equal(res.autoMatchedOverrides.r_default?.model, "claude-sonnet-4-5");
+
+    // HARD INVARIANT: cross-provider suggestions MUST NEVER enter autoMatchedOverrides!
+    assert.equal(res.autoMatchedOverrides.r_cross_gpt, undefined);
+    assert.equal(res.autoMatchedOverrides.r_cross_other, undefined);
+
+    const crossGptRole = res.roleStatuses.find((r) => r.id === "r_cross_gpt");
+    const crossGptBlocker = res.blockers.find((b) => b.profileId === "r_cross_gpt");
+    assert.equal(crossGptRole?.autoMatch, null);
+    assert.equal(crossGptBlocker?.autoMatch, null);
+    assert.deepEqual(crossGptRole?.suggestedMatch, {
+      provider: "opencode",
+      model: "gpt-5.4",
+      modeId: "default",
+      thinkingOptionId: "high",
+    });
+    assert.deepEqual(crossGptBlocker?.suggestedMatch, crossGptRole?.suggestedMatch);
+
+    const crossOtherRole = res.roleStatuses.find((r) => r.id === "r_cross_other");
+    assert.equal(crossOtherRole?.autoMatch, null);
+    assert.deepEqual(crossOtherRole?.suggestedMatch, {
+      provider: "antigravity",
+      model: "claude-sonnet-4-5",
+      modeId: "full-access",
+      thinkingOptionId: null,
+    });
+  } finally {
+    f.coordinator.clear();
+  }
+});
+
+test("inspectHostViaRpc detects skillMounted:true for English default/companion prompts, punctuation boundaries, spaced paths, and Chinese prompts", async () => {
+  const digest = "c".repeat(64);
+  const f = pushFixture();
+  try {
+    // 1. English default prompt (no custom append_system_prompt)
+    f.api.config.get = async () => ({
+      config: {
+        appendSystemPrompt:
+          `<!-- paseo-shared:start -->\n` +
+          `Available shared skills (read the corresponding SKILL.md as needed): code-review: /var/tmp/paseo-dev/.paseo/shared-config/releases/${digest}/skills/code-review/SKILL.md; paseo-engineering: /var/tmp/paseo-dev/.paseo/shared-config/releases/${digest}/skills/paseo-engineering/SKILL.md\n` +
+          `<!-- paseo-shared:end -->`,
+        mcp: { enabled: true, injectIntoAgents: true },
+        agentProfiles: [],
+      },
+    });
+    let res = await inspectHostViaRpc(f.api, [{ id: "r", provider: "codex", model: "available" }] as any, [
+      "code-review",
+      "paseo-engineering",
+    ]);
+    assert.equal(res.paseoHome, "/var/tmp/paseo-dev/.paseo");
+    assert.equal(res.installedDigest, digest);
+    assert.equal(res.skillMounted, true);
+
+    // 2. English custom prompt ending in period + companion skills with spaced Windows path
+    f.api.config.get = async () => ({
+      config: {
+        appendSystemPrompt:
+          `<!-- paseo-shared:start -->\n` +
+          `For multi-agent tasks, read C:/Users/First Last/.paseo/shared-config/releases/${digest}/skills/paseo-engineering/SKILL.md.\n` +
+          `Additional available shared skills (read the corresponding SKILL.md as needed): release-engineering: C:/Users/First Last/.paseo/shared-config/releases/${digest}/skills/release-engineering/SKILL.md; repo-hardening: C:/Users/First Last/.paseo/shared-config/releases/${digest}/skills/repo-hardening/SKILL.md\n` +
+          `<!-- paseo-shared:end -->`,
+        mcp: { enabled: true, injectIntoAgents: true },
+        agentProfiles: [],
+      },
+    });
+    res = await inspectHostViaRpc(f.api, [{ id: "r", provider: "codex", model: "available" }] as any, [
+      "paseo-engineering",
+      "release-engineering",
+      "repo-hardening",
+    ]);
+    assert.equal(res.paseoHome, "C:/Users/First Last/.paseo");
+    assert.equal(res.installedDigest, digest);
+    assert.equal(res.skillMounted, true);
+
+    // 3. Parenthesized English reference works; SKILL.md.bak must NOT false-match
+    f.api.config.get = async () => ({
+      config: {
+        appendSystemPrompt:
+          `<!-- paseo-shared:start -->\n` +
+          `See (/real/.paseo/shared-config/releases/${digest}/skills/paseo-engineering/SKILL.md) and ignore /real/.paseo/shared-config/releases/${digest}/skills/fake-skill/SKILL.md.bak\n` +
+          `<!-- paseo-shared:end -->`,
+        mcp: { enabled: true, injectIntoAgents: true },
+        agentProfiles: [],
+      },
+    });
+    res = await inspectHostViaRpc(f.api, [{ id: "r", provider: "codex", model: "available" }] as any, [
+      "paseo-engineering",
+    ]);
+    assert.equal(res.skillMounted, true);
+    res = await inspectHostViaRpc(f.api, [{ id: "r", provider: "codex", model: "available" }] as any, [
+      "paseo-engineering",
+      "fake-skill",
+    ]);
+    assert.equal(res.skillMounted, false);
+  } finally {
+    f.coordinator.clear();
+  }
+});

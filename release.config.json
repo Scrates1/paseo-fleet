@@ -1,0 +1,10 @@
+{
+  "projectName": "Paseo Fleet",
+  "repoSlug": "Scrates1/paseo-fleet",
+  "archivePrefix": "paseo-fleet",
+  "changelog": "CHANGELOG.md",
+  "versionFiles": [
+    { "path": "VERSION", "type": "raw" },
+    { "path": "plugin/package.json", "type": "json", "keys": ["version"] }
+  ]
+}

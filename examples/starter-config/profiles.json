@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "enable_paseo_tools": true,
+  "profiles": [
+    {
+      "id": "auto_dev_coordinator",
+      "name": "Auto Dev · Coordinator",
+      "provider": "codex",
+      "model": "gpt-5.4",
+      "modeId": "auto-review",
+      "thinkingOptionId": "high",
+      "fallbackModels": ["gpt-5.3-codex", "gpt-5.2"],
+      "notes": "Understand requirements, break down work, delegate to Paseo agents, integrate results, and verify delivery. Read the auto-dev skill when orchestrating multi-agent tasks."
+    },
+    {
+      "id": "auto_dev_worker",
+      "name": "Auto Dev · Worker",
+      "provider": "codex",
+      "model": "gpt-5.4",
+      "modeId": "auto-review",
+      "thinkingOptionId": "medium",
+      "fallbackModels": ["gpt-5.3-codex", "gpt-5.2"],
+      "notes": "Execute the delegated implementation, investigation, or testing task and report concrete changes with verification evidence."
+    },
+    {
+      "id": "auto_dev_reviewer",
+      "name": "Auto Dev · Reviewer",
+      "provider": "codex",
+      "model": "gpt-5.4",
+      "modeId": "read-only",
+      "thinkingOptionId": "high",
+      "fallbackModels": ["gpt-5.3-codex", "gpt-5.2"],
+      "notes": "Independently review diffs for correctness, regressions, edge cases, and missing tests. Report evidence-backed findings without modifying code."
+    }
+  ]
+}

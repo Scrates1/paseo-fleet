@@ -1,0 +1,151 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify Release Tag & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Verify release metadata & CHANGELOG.md against tag
+        run: python3 scripts/release_tool.py verify --repo . --tag "${GITHUB_REF_NAME}"
+
+      - name: Privacy & secret leak scan
+        run: python3 scripts/check_privacy.py --repo .
+
+      - name: Verify embedded sync.py parity
+        run: node scripts/sync-embedded-sync-py.mjs --check
+
+      - name: Run Python tests
+        run: python3 -B -m unittest discover -s tests -p "test_*.py"
+
+      - name: Install Zod and run TypeScript plugin tests
+        run: |
+          npm --prefix plugin install --no-save --no-audit --no-fund zod@^4.0.0
+          node --experimental-strip-types --test plugin/tests/*.test.ts
+
+  verify-windows:
+    name: Verify Sync Adapter (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Run Python tests on Windows
+        run: python -B -m unittest discover -s tests -p "test_*.py"
+
+  publish:
+    name: Package, Attest & Publish Release
+    needs: [verify, verify-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Extract release metadata & notes
+        run: >-
+          python3 scripts/release_tool.py verify
+          --repo .
+          --tag "${GITHUB_REF_NAME}"
+          --write-notes "${RUNNER_TEMP}/release-notes.md"
+          --github-env "${GITHUB_ENV}"
+
+      - name: Build clean release archive & verify purity
+        run: |
+          archive="paseo-fleet-${RELEASE_VERSION}.zip"
+          prefix="paseo-fleet-${RELEASE_VERSION}"
+          git archive --format=zip --prefix="${prefix}/" --output="${archive}" HEAD
+          python3 - "${archive}" "${prefix}" <<'PY'
+          import sys, zipfile
+          archive, prefix = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(archive) as zf:
+              names = set(zf.namelist())
+          required = [
+              f"{prefix}/LICENSE",
+              f"{prefix}/NOTICE",
+              f"{prefix}/README.md",
+              f"{prefix}/sync.py",
+              f"{prefix}/plugin/paseo-plugin.json",
+              f"{prefix}/plugin/index.server.ts",
+              f"{prefix}/plugin/index.client.tsx",
+              f"{prefix}/plugin/server/embedded-sync-py.ts",
+          ]
+          for item in required:
+              assert item in names, f"Missing required archive entry: {item}"
+          forbidden_prefixes = [
+              f"{prefix}/.github/",
+              f"{prefix}/tests/",
+              f"{prefix}/plugin/tests/",
+              f"{prefix}/scripts/",
+          ]
+          for name in names:
+              for bad in forbidden_prefixes:
+                  assert not name.startswith(bad), f"Forbidden dev entry in release archive: {name}"
+          print(f"Archive verified cleanly ({len(names)} files).")
+          PY
+          sha256sum "${archive}" > "${archive}.sha256"
+          sha256sum -c "${archive}.sha256"
+          echo "RELEASE_ARCHIVE=${archive}" >> "${GITHUB_ENV}"
+
+      - name: Generate SLSA build provenance attestation
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ env.RELEASE_ARCHIVE }}
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=(
+            "${GITHUB_REF_NAME}"
+            "${RELEASE_ARCHIVE}"
+            "${RELEASE_ARCHIVE}.sha256"
+            --verify-tag
+            --notes-file "${RUNNER_TEMP}/release-notes.md"
+            --title "${RELEASE_TITLE}"
+          )
+          if [[ "${IS_PRERELEASE}" == "true" ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "${args[@]}"
+
+      - name: Verify published release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "${GITHUB_REF_NAME}" --json tagName,isPrerelease,assets

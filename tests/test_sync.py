@@ -1,0 +1,945 @@
+import copy
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import sync
+
+
+class SyncTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.home = self.root / "paseo"
+        self.home.mkdir()
+        self.skills = self.root / "skills"
+        self.host = {"paseo_home": str(self.home), "skills_dir": str(self.skills),
+                     "paseo_cli": "fake-paseo", "expected_server_id": "test-server"}
+        self.current = {"version": 1, "daemon": {"listen": "127.0.0.1:6767",
+                        "auth": {"password": "test-secret-do-not-print"},
+                        "appendSystemPrompt": "Keep my existing instructions.",
+                        "mcp": {"customSetting": "preserve"},
+                        "agentProfiles": [{"id": "custom", "name": "My own reviewer"}]},
+                        "agents": {"providers": {"codex": {"command": ["local-cli"]}}}}
+        self.config = self.home / "config.json"
+        self.config.write_bytes(sync.json_bytes(self.current))
+        self.bundle = {"profiles": [{"id": "shared", "name": "执行", "provider": "codex",
+                                      "model": "test-model", "thinkingOptionId": "high"}],
+                       "enable_paseo_tools": True,
+                       "files": {"paseo-auto-dev/SKILL.md": "new skill\n"}}
+        self.reload_count = 0
+        self.fail_first_reload = False
+        self.fail_verification = False
+
+    def fake_cli(self, cli, home, *args):
+        if args == ("daemon", "status"):
+            return {"connectedDaemon": "reachable", "home": str(self.home),
+                    "serverId": "test-server", "daemonVersion": "0.16.1",
+                    "providers": [{"provider": "codex", "available": True}]}
+        if args == ("provider", "models", "codex"):
+            return [{"id": "test-model", "thinkingOptionIds": ["high", "low"]}]
+        if args == ("provider", "ls"):
+            return [{"provider": "codex", "status": "available", "enabled": "Enabled"}]
+        if args == ("reload",):
+            self.reload_count += 1
+            if self.fail_first_reload and self.reload_count == 1:
+                raise RuntimeError("simulated validation failure")
+            return {"appliedPaths": [], "restartRequiredPaths": [], "overrideControlledPaths": []}
+        if args == ("daemon", "config", "get", "daemon.agentProfiles"):
+            return {"value": [] if self.fail_verification else sync.read_json(self.config)["daemon"]["agentProfiles"]}
+        if args[:3] in (("daemon", "config", "set"), ("daemon", "config", "unset")):
+            current = sync.read_json(self.config)
+            parts = args[3].split(".")
+            target = current
+            for part in parts[:-1]:
+                target = target.setdefault(part, {})
+            if args[2] == "set":
+                target[parts[-1]] = json.loads(args[4])
+            else:
+                target.pop(parts[-1], None)
+            self.config.write_bytes(sync.json_bytes(current))
+            return {"action": "saved", "appliedPaths": [args[3]],
+                    "restartRequiredPaths": [], "overrideControlledPaths": []}
+        self.fail(f"Unexpected CLI invocation: {args}")
+
+    def snapshot(self):
+        return {p.relative_to(self.root).as_posix(): p.read_bytes()
+                for p in self.root.rglob("*") if p.is_file() and p.name != "apply.lock"}
+
+    def test_preview_does_not_write_or_expose_credentials(self):
+        before = self.snapshot()
+        with patch.object(sync, "call_cli", self.fake_cli):
+            report = sync.install(self.bundle, self.host)
+        self.assertEqual(report["status"], "preview")
+        self.assertEqual(self.snapshot(), before)
+        self.assertNotIn("test-secret", json.dumps(report))
+        self.assertEqual(self.reload_count, 0)
+
+    def test_partial_daemon_status_uses_provider_discovery(self):
+        def partial_status(cli, home, *args):
+            result = self.fake_cli(cli, home, *args)
+            if args == ("daemon", "status"):
+                result.pop("providers")
+                result["note"] = "Status details unavailable (DAEMON_REQUEST_TIMEOUT)"
+            return result
+
+        with patch.object(sync, "call_cli", partial_status):
+            report = sync.install(self.bundle, self.host, apply=True)
+        self.assertEqual(report["status"], "applied")
+        self.assertTrue((self.home / "shared-config/installed.json").is_file())
+
+    def test_provider_discovery_failure_does_not_change_config(self):
+        before = self.snapshot()
+
+        def unavailable_provider(cli, home, *args):
+            if args == ("provider", "ls"):
+                return [{"provider": "codex", "status": "unavailable", "enabled": "Enabled"}]
+            return self.fake_cli(cli, home, *args)
+
+        with patch.object(sync, "call_cli", unavailable_provider):
+            with self.assertRaisesRegex(RuntimeError, "Provider unavailable: codex"):
+                sync.install(self.bundle, self.host, apply=True)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_unrelated_plugin_restart_does_not_block_shared_profiles(self):
+        def plugin_restart(cli, home, *args):
+            result = self.fake_cli(cli, home, *args)
+            if args == ("reload",) or args[:3] == ("daemon", "config", "set"):
+                result["restartRequiredPaths"] = ["plugins.open-in-terminal.enabled"]
+            return result
+
+        with patch.object(sync, "call_cli", plugin_restart):
+            report = sync.install(self.bundle, self.host, apply=True)
+        self.assertEqual(report["status"], "applied")
+        self.assertFalse((self.home / "shared-config/pending.json").exists())
+
+    def test_parent_override_keeps_shared_transaction_pending(self):
+        def parent_override(cli, home, *args):
+            result = self.fake_cli(cli, home, *args)
+            if args[:3] == ("daemon", "config", "set"):
+                result["overrideControlledPaths"] = ["daemon"]
+            return result
+
+        with patch.object(sync, "call_cli", parent_override):
+            with self.assertRaisesRegex(RuntimeError, "deployment overrides"):
+                sync.install(self.bundle, self.host, apply=True)
+        self.assertTrue((self.home / "shared-config/pending.json").exists())
+        self.assertFalse((self.home / "shared-config/installed.json").exists())
+
+    def test_apply_preserves_existing_settings_and_is_idempotent(self):
+        with patch.object(sync, "call_cli", self.fake_cli):
+            first = sync.install(self.bundle, self.host, apply=True)
+            before = self.snapshot()
+            second = sync.install(self.bundle, self.host, apply=True)
+        self.assertEqual(first["status"], "applied")
+        self.assertEqual(second["status"], "unchanged")
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.reload_count, 1)
+        actual = sync.read_json(self.config)
+        self.assertEqual(actual["agents"], self.current["agents"])
+        self.assertEqual(actual["daemon"]["auth"], self.current["daemon"]["auth"])
+        self.assertEqual(actual["daemon"]["listen"], self.current["daemon"]["listen"])
+        self.assertEqual(actual["daemon"]["agentProfiles"][0], self.current["daemon"]["agentProfiles"][0])
+        self.assertTrue(actual["daemon"]["mcp"]["injectIntoAgents"])
+        self.assertEqual(actual["daemon"]["mcp"]["customSetting"], "preserve")
+        self.assertEqual(actual["daemon"]["appendSystemPrompt"].count(sync.START), 1)
+
+    def test_failed_reload_is_pending_and_retry_completes_without_overwriting_old_skill(self):
+        skill = self.skills / "paseo-auto-dev/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_bytes(b"old skill")
+        old_config = self.config.read_bytes()
+        self.fail_first_reload = True
+        with patch.object(sync, "call_cli", self.fake_cli), self.assertRaisesRegex(RuntimeError, "validation failure"):
+            sync.install(self.bundle, self.host, apply=True)
+        self.assertNotEqual(self.config.read_bytes(), old_config)
+        self.assertEqual(skill.read_bytes(), b"old skill")
+        self.assertFalse((self.home / "shared-config/installed.json").exists())
+        self.assertTrue((self.home / "shared-config/pending.json").exists())
+        with patch.object(sync, "call_cli", self.fake_cli):
+            result = sync.install(self.bundle, self.host, apply=True)
+        self.assertEqual(result["status"], "recovered")
+        self.assertFalse((self.home / "shared-config/pending.json").exists())
+        self.assertEqual(self.reload_count, 2)
+
+    def test_explicit_rollback_restores_fields_after_failed_verification(self):
+        before = self.config.read_bytes()
+        self.fail_verification = True
+        with patch.object(sync, "call_cli", self.fake_cli), self.assertRaisesRegex(RuntimeError, "verification failed"):
+            sync.install(self.bundle, self.host, apply=True)
+        current = sync.read_json(self.config)
+        current["user-added-after-failure"] = "keep"
+        self.config.write_bytes(sync.json_bytes(current))
+        with patch.object(sync, "call_cli", self.fake_cli):
+            result = sync.recover(self.host, rollback=True)
+        expected = json.loads(before)
+        expected["user-added-after-failure"] = "keep"
+        self.assertEqual(sync.read_json(self.config), expected)
+        self.assertEqual(result["status"], "rolled_back")
+        self.assertFalse((self.home / "shared-config/installed.json").exists())
+
+    def test_missing_model_prevents_all_writes(self):
+        before = self.snapshot()
+        self.bundle["profiles"][0]["model"] = "not-installed"
+        with patch.object(sync, "call_cli", self.fake_cli), self.assertRaisesRegex(RuntimeError, "Model unavailable"):
+            sync.install(self.bundle, self.host, apply=True)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_wrong_host_prevents_all_writes(self):
+        before = self.snapshot()
+        self.host["expected_server_id"] = "another-machine"
+        with patch.object(sync, "call_cli", self.fake_cli), self.assertRaisesRegex(RuntimeError, "server ID"):
+            sync.install(self.bundle, self.host, apply=True)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_unknown_override_is_rejected(self):
+        self.host["profile_overrides"] = {"typo": {"model": "test-model"}}
+        with self.assertRaisesRegex(ValueError, "unknown profile"):
+            sync.effective_profiles(self.bundle, self.host)
+
+    def test_override_changes_only_requested_profile_values(self):
+        original = copy.deepcopy(self.bundle)
+        self.host["profile_overrides"] = {"shared": {"thinkingOptionId": "low"}}
+        profiles = sync.effective_profiles(self.bundle, self.host)
+        self.assertEqual(profiles[0]["thinkingOptionId"], "low")
+        self.assertEqual(profiles[0]["model"], "test-model")
+        self.assertEqual(self.bundle, original)
+
+    def test_managed_prompt_moves_to_new_machine_path(self):
+        first = sync.merge_prompt("Unrelated rule", Path("old/skills/SKILL.md"))
+        second = sync.merge_prompt(first, Path("new/skills/SKILL.md"))
+        self.assertIn("Unrelated rule", second)
+        self.assertNotIn("old/skills", second)
+        self.assertEqual(second.count(sync.START), 1)
+
+    def test_skill_path_cannot_escape(self):
+        self.bundle["files"] = {"paseo-auto-dev/../../outside": "bad"}
+        with self.assertRaisesRegex(ValueError, "Skill path"):
+            sync.plan_install(self.bundle, self.host)
+
+    def test_disabled_tool_sync_preserves_existing_mcp(self):
+        merged = sync.merge_config(self.current, self.bundle["profiles"], Path("skill"), False)
+        self.assertEqual(merged["daemon"]["mcp"], self.current["daemon"]["mcp"])
+
+    def test_unrelated_configuration_changed_during_checks_is_preserved(self):
+        original = self.fake_cli
+        changed = sync.json_bytes({**self.current, "new-user-setting": "keep"})
+
+        def concurrent(cli, home, *args):
+            if args == ("provider", "models", "codex"):
+                self.config.write_bytes(changed)
+            return original(cli, home, *args)
+
+        with patch.object(sync, "call_cli", concurrent):
+            sync.install(self.bundle, self.host, apply=True)
+        self.assertEqual(sync.read_json(self.config)["new-user-setting"], "keep")
+
+    def test_reload_rejects_restart_and_unknown_response(self):
+        for result in ({}, {"appliedPaths": [], "restartRequiredPaths": ["daemon.listen"], "overrideControlledPaths": []}):
+            with self.subTest(result=result), patch.object(sync, "call_cli", return_value=result), self.assertRaises(RuntimeError):
+                sync.reload_checked("fake", self.home)
+
+    def test_cli_selection_is_required(self):
+        result = subprocess.run([sys.executable, str(Path(sync.__file__)), "--dry-run"], capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_process_death_before_reload_is_recovered_on_next_apply(self):
+        payload = self.root / "payload.json"
+        payload.write_bytes(sync.json_bytes({"bundle": self.bundle, "host": self.host}))
+        worker = r'''
+import json, os, sys
+from pathlib import Path
+import sync
+p = sync.read_json(sys.argv[1])
+home = Path(p["host"]["paseo_home"])
+def cli(executable, target, *args):
+    if args == ("daemon", "status"):
+        return {"connectedDaemon": "reachable", "home": str(home), "serverId": "test-server",
+                "providers": [{"provider": "codex", "available": True}]}
+    if args == ("provider", "models", "codex"):
+        return [{"id": "test-model", "thinkingOptionIds": ["high", "low"]}]
+    if args == ("provider", "ls"):
+        return [{"provider": "codex", "status": "available", "enabled": "Enabled"}]
+    if args[:3] == ("daemon", "config", "set"):
+        config = sync.read_json(home / "config.json")
+        target = config
+        parts = args[3].split(".")
+        for part in parts[:-1]: target = target.setdefault(part, {})
+        target[parts[-1]] = json.loads(args[4])
+        (home / "config.json").write_bytes(sync.json_bytes(config))
+        return {"appliedPaths": [], "restartRequiredPaths": [], "overrideControlledPaths": []}
+    if args == ("reload",): os._exit(23)
+    raise AssertionError(args)
+sync.call_cli = cli
+sync.install(**p, apply=True)
+'''
+        result = subprocess.run([sys.executable, "-c", worker, str(payload)],
+                                cwd=Path(sync.__file__).parent, capture_output=True)
+        self.assertEqual(result.returncode, 23, result.stderr.decode())
+        with patch.object(sync, "call_cli", self.fake_cli):
+            recovered = sync.install(self.bundle, self.host, apply=True)
+        self.assertGreater(self.reload_count, 0, "matching files do not prove reload completed")
+        self.assertIn(recovered["status"], ("applied", "recovered"))
+        self.bundle["profiles"][0]["name"] = "Next release"
+        with patch.object(sync, "call_cli", self.fake_cli):
+            self.assertEqual(sync.install(self.bundle, self.host, apply=True)["status"], "applied")
+
+    def test_unrelated_ui_edit_after_journal_is_preserved(self):
+        original_write = sync.atomic_write
+        injected = []
+
+        def write(path, content, mode=None):
+            original_write(path, content, mode)
+            if path.name in ("manifest.json", "pending.json") and not injected:
+                current = sync.read_json(self.config)
+                current["new-user-setting"] = "keep"
+                self.config.write_bytes(sync.json_bytes(current))
+                injected.append(True)
+
+        with patch.object(sync, "atomic_write", write), patch.object(sync, "call_cli", self.fake_cli):
+            result = sync.install(self.bundle, self.host, apply=True)
+        self.assertTrue(injected)
+        self.assertEqual(result["status"], "applied")
+        self.assertEqual(sync.read_json(self.config).get("new-user-setting"), "keep")
+
+    def test_same_field_conflict_prevents_recovery_and_rollback(self):
+        self.fail_first_reload = True
+        with patch.object(sync, "call_cli", self.fake_cli), self.assertRaises(RuntimeError):
+            sync.install(self.bundle, self.host, apply=True)
+        changed = sync.read_json(self.config)
+        changed["daemon"]["appendSystemPrompt"] = "User edited this field after failure"
+        self.config.write_bytes(sync.json_bytes(changed))
+        for rollback in (False, True):
+            with patch.object(sync, "call_cli", self.fake_cli), self.assertRaisesRegex(RuntimeError, "conflict"):
+                sync.recover(self.host, rollback=rollback)
+            self.assertEqual(sync.read_json(self.config), changed)
+        self.assertEqual(sync.install(self.bundle, self.host)["status"], "recovery_required")
+
+    def test_os_lock_rejects_second_process_without_deleting_lock_file(self):
+        lock = self.home / "shared-config/apply.lock"
+        with sync.process_lock(lock):
+            result = subprocess.run([sys.executable, "-c",
+                                     "import sync,sys; from pathlib import Path; "
+                                     "sync.process_lock(Path(sys.argv[1])).__enter__()", str(lock)],
+                                    cwd=Path(sync.__file__).parent, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Another configuration update", result.stderr)
+        with sync.process_lock(lock):
+            self.assertTrue(lock.exists())
+
+    def test_death_after_installed_marker_replays_pending_before_unchanged(self):
+        write = sync.atomic_write
+
+        def interrupt(path, content, mode=None):
+            write(path, content, mode)
+            if path.name == "installed.json":
+                raise SystemExit("crash after durable marker")
+
+        with patch.object(sync, "call_cli", self.fake_cli), patch.object(sync, "atomic_write", interrupt):
+            with self.assertRaises(SystemExit):
+                sync.install(self.bundle, self.host, apply=True)
+        self.assertTrue((self.home / "shared-config/pending.json").exists())
+        with patch.object(sync, "call_cli", self.fake_cli):
+            self.assertEqual(sync.install(self.bundle, self.host, apply=True)["status"], "recovered")
+        self.assertEqual(self.reload_count, 2)
+
+    def test_skill_update_keeps_previous_version_readable(self):
+        with patch.object(sync, "call_cli", self.fake_cli):
+            sync.install(self.bundle, self.host, apply=True)
+            first = sync.installation_status(self.host)["installed"]
+            self.bundle["files"]["paseo-auto-dev/SKILL.md"] = "version two"
+            sync.install(self.bundle, self.host, apply=True)
+            second = sync.installation_status(self.host)["installed"]
+        self.assertNotEqual(first["skill_path"], second["skill_path"])
+        self.assertEqual(Path(first["skill_path"]).read_text(), "new skill\n")
+        self.assertEqual(Path(second["skill_path"]).read_text(), "version two")
+
+    def test_digest_is_identical_when_json_keys_are_reordered(self):
+        reordered = json.loads(json.dumps(self.bundle, sort_keys=True))
+        original = sync.plan_install(self.bundle, self.host)
+        rendered = sync.plan_install(reordered, self.host)
+        self.assertEqual(original["record"]["digest"], rendered["record"]["digest"])
+
+    def test_manual_preview_preserves_known_revision_for_identical_content(self):
+        self.bundle["source_revision"] = "a" * 40
+        with patch.object(sync, "call_cli", self.fake_cli):
+            sync.install(self.bundle, self.host, apply=True)
+            self.bundle.pop("source_revision")
+            result = sync.install(self.bundle, self.host)
+        self.assertEqual(result["status"], "unchanged")
+        self.assertEqual(result["source_revision"], "a" * 40)
+
+    def test_rollback_reports_restored_previous_digest(self):
+        with patch.object(sync, "call_cli", self.fake_cli):
+            first = sync.install(self.bundle, self.host, apply=True)
+        self.bundle["profiles"][0]["name"] = "Broken next release"
+        self.reload_count = 0
+        self.fail_first_reload = True
+        with patch.object(sync, "call_cli", self.fake_cli), self.assertRaises(RuntimeError):
+            sync.install(self.bundle, self.host, apply=True)
+        with patch.object(sync, "call_cli", self.fake_cli):
+            rolled = sync.recover(self.host, rollback=True)
+        self.assertEqual(rolled["status"], "rolled_back")
+        self.assertEqual(rolled["digest"], first["digest"])
+
+    def test_multi_skill_bundle_and_load_bundle_install_all_skills(self):
+        repo = self.root / "multi-repo"
+        (repo / "skills/paseo-auto-dev/references").mkdir(parents=True)
+        (repo / "skills/code-review/references").mkdir(parents=True)
+        (repo / "profiles.json").write_bytes(sync.json_bytes({
+            "version": 1,
+            "enable_paseo_tools": True,
+            "profiles": self.bundle["profiles"],
+        }))
+        (repo / "skills/paseo-auto-dev/SKILL.md").write_text("primary skill\n", encoding="utf-8")
+        (repo / "skills/paseo-auto-dev/references/guide.md").write_text("primary guide\n", encoding="utf-8")
+        (repo / "skills/code-review/SKILL.md").write_text("review skill\n", encoding="utf-8")
+        (repo / "skills/code-review/references/checklist.md").write_text("review checklist\n", encoding="utf-8")
+
+        loaded = sync.load_bundle(repo)
+        self.assertEqual(
+            sorted(loaded["files"].keys()),
+            [
+                "code-review/SKILL.md",
+                "code-review/references/checklist.md",
+                "paseo-auto-dev/SKILL.md",
+                "paseo-auto-dev/references/guide.md",
+            ],
+        )
+        with patch.object(sync, "call_cli", self.fake_cli):
+            result = sync.install(loaded, self.host, apply=True)
+        self.assertEqual(result["status"], "applied")
+        installed = sync.installation_status(self.host)["installed"]
+        self.assertEqual(installed["skills"], ["code-review", "paseo-auto-dev"])
+        release_dir = Path(installed["skill_path"]).parent.parent
+        self.assertEqual((release_dir / "code-review/SKILL.md").read_text(encoding="utf-8"), "review skill\n")
+        self.assertEqual(
+            (release_dir / "code-review/references/checklist.md").read_text(encoding="utf-8"),
+            "review checklist\n",
+        )
+        prompt = sync.read_json(self.config)["daemon"]["appendSystemPrompt"]
+        self.assertIn("paseo-auto-dev/SKILL.md", prompt)
+        self.assertIn("可用共享技能", prompt)
+        self.assertIn("code-review/SKILL.md", prompt)
+        self.assertNotIn("用户明确要求用 Paseo 多 Agent 自动开发", prompt)
+
+        # Invalid skill directory names (leading dot or traversal) must be rejected.
+        bad_bundle = {**loaded, "files": {".hidden/SKILL.md": "bad"}}
+        with self.assertRaisesRegex(ValueError, "Skill path"):
+            sync.plan_install(bad_bundle, self.host)
+
+    def test_null_config_and_override_fields_succeed_cleanly(self):
+        def null_safe_cli(cli, home, *args):
+            if args[:3] == ("daemon", "config", "set"):
+                current = sync.read_json(self.config)
+                parts = args[3].split(".")
+                target = current
+                for part in parts[:-1]:
+                    if not isinstance(target.get(part), dict):
+                        target[part] = {}
+                    target = target[part]
+                target[parts[-1]] = json.loads(args[4])
+                self.config.write_bytes(sync.json_bytes(current))
+                return {"action": "saved", "appliedPaths": [args[3]],
+                        "restartRequiredPaths": [], "overrideControlledPaths": []}
+            return self.fake_cli(cli, home, *args)
+
+        # Case 1: daemon is explicit JSON null, profile_overrides is explicit JSON null
+        null_daemon_cfg = {"version": 1, "daemon": None}
+        self.config.write_bytes(sync.json_bytes(null_daemon_cfg))
+        host_null_ov = {**self.host, "profile_overrides": None}
+        merged_null_daemon = sync.merge_config(
+            null_daemon_cfg, self.bundle["profiles"], Path("skills/paseo-auto-dev/SKILL.md"), True
+        )
+        self.assertEqual(len(merged_null_daemon["daemon"]["agentProfiles"]), 1)
+        self.assertTrue(merged_null_daemon["daemon"]["mcp"]["enabled"])
+        with patch.object(sync, "call_cli", null_safe_cli):
+            res1 = sync.install(self.bundle, host_null_ov, apply=True)
+        self.assertEqual(res1["status"], "applied")
+
+        # Case 2: daemon sub-fields (agentProfiles, appendSystemPrompt, mcp) and per-profile override are explicit null
+        null_fields_cfg = {
+            "version": 1,
+            "daemon": {
+                "agentProfiles": None,
+                "appendSystemPrompt": None,
+                "mcp": None,
+            },
+        }
+        self.config.write_bytes(sync.json_bytes(null_fields_cfg))
+        (self.home / "shared-config/installed.json").unlink(missing_ok=True)
+        host_null_role_ov = {**self.host, "profile_overrides": {"shared": None}}
+        merged_null_fields = sync.merge_config(
+            null_fields_cfg, self.bundle["profiles"], Path("skills/paseo-auto-dev/SKILL.md"), True
+        )
+        self.assertEqual(len(merged_null_fields["daemon"]["agentProfiles"]), 1)
+        self.assertIn(sync.START, merged_null_fields["daemon"]["appendSystemPrompt"])
+        self.assertTrue(merged_null_fields["daemon"]["mcp"]["injectIntoAgents"])
+        with patch.object(sync, "call_cli", null_safe_cli):
+            res2 = sync.install(self.bundle, host_null_role_ov, apply=True)
+        self.assertEqual(res2["status"], "applied")
+        actual = sync.read_json(self.config)
+        self.assertEqual(actual["daemon"]["agentProfiles"][0]["id"], "shared")
+        self.assertTrue(actual["daemon"]["mcp"]["enabled"])
+        self.assertTrue(actual["daemon"]["mcp"]["injectIntoAgents"])
+
+    def test_interrupted_rollback_recovered_during_install_returns_recovered(self):
+        # 1. Install v1 cleanly
+        bundle_v1 = copy.deepcopy(self.bundle)
+        with patch.object(sync, "call_cli", self.fake_cli):
+            first = sync.install(bundle_v1, self.host, apply=True)
+        self.assertEqual(first["status"], "applied")
+
+        # 2. Start installing v2 and fail reload -> leaves pending.json (direction="apply")
+        bundle_v2 = copy.deepcopy(self.bundle)
+        bundle_v2["profiles"][0]["name"] = "Version 2"
+        self.reload_count = 0
+        self.fail_first_reload = True
+        with patch.object(sync, "call_cli", self.fake_cli), self.assertRaisesRegex(RuntimeError, "validation failure"):
+            sync.install(bundle_v2, self.host, apply=True)
+        pending_path = self.home / "shared-config/pending.json"
+        self.assertTrue(pending_path.exists())
+        self.assertEqual(sync.read_json(pending_path)["direction"], "apply")
+
+        # 3. Start explicit --rollback and interrupt its reload -> pending.json now has direction="rollback"
+        self.reload_count = 0
+        self.fail_first_reload = True
+        with patch.object(sync, "call_cli", self.fake_cli), self.assertRaisesRegex(RuntimeError, "validation failure"):
+            sync.recover(self.host, rollback=True)
+        self.assertTrue(pending_path.exists())
+        self.assertEqual(sync.read_json(pending_path)["direction"], "rollback")
+
+        # 4. Subsequent install(bundle_v1, apply=True) finishes the interrupted rollback and MUST return status=="recovered"
+        self.fail_first_reload = False
+        with patch.object(sync, "call_cli", self.fake_cli):
+            res = sync.install(bundle_v1, self.host, apply=True)
+        self.assertEqual(res["status"], "recovered")
+        self.assertEqual(res.get("recovery"), "rolled_back")
+        self.assertEqual(res["digest"], first["digest"])
+        self.assertFalse(pending_path.exists())
+        self.assertEqual(sync.installation_status(self.host)["installed"]["digest"], first["digest"])
+        # Verify status is within the accepted --apply status set
+        self.assertIn(res["status"], {"applied", "recovered", "unchanged"})
+
+    def test_concurrent_managed_field_edit_during_check_runtime_is_preserved_without_wedging_pending(self):
+        original = self.fake_cli
+        mutated = []
+
+        def concurrent_ui_edit(cli, home, *args):
+            if args == ("provider", "models", "codex") and not mutated:
+                cfg = sync.read_json(self.config)
+                cfg["daemon"]["agentProfiles"].append({"id": "user-added-mid-check", "name": "My UI Role"})
+                cfg["daemon"]["appendSystemPrompt"] = "User updated instructions during slow check."
+                self.config.write_bytes(sync.json_bytes(cfg))
+                mutated.append(True)
+            return original(cli, home, *args)
+
+        with patch.object(sync, "call_cli", concurrent_ui_edit):
+            res = sync.install(self.bundle, self.host, apply=True)
+        self.assertTrue(mutated)
+        self.assertEqual(res["status"], "applied")
+        self.assertFalse((self.home / "shared-config/pending.json").exists())
+        final_cfg = sync.read_json(self.config)
+        ids = [p["id"] for p in final_cfg["daemon"]["agentProfiles"]]
+        self.assertIn("user-added-mid-check", ids)
+        self.assertIn("shared", ids)
+        self.assertIn("User updated instructions during slow check.", final_cfg["daemon"]["appendSystemPrompt"])
+
+    def test_deleting_managed_role_removes_it_preserves_custom_verifies_readback_and_supports_rollback(self):
+        bundle_two = copy.deepcopy(self.bundle)
+        bundle_two["profiles"].append({
+            "id": "shared_extra",
+            "name": "审查",
+            "provider": "codex",
+            "model": "test-model",
+            "thinkingOptionId": "low",
+        })
+        with patch.object(sync, "call_cli", self.fake_cli):
+            first = sync.install(bundle_two, self.host, apply=True)
+        self.assertEqual(first["status"], "applied")
+        installed_v1 = sync.installation_status(self.host)["installed"]
+        self.assertEqual(installed_v1["managed_profile_ids"], ["shared", "shared_extra"])
+        self.assertEqual(
+            [p["id"] for p in sync.read_json(self.config)["daemon"]["agentProfiles"]],
+            ["custom", "shared", "shared_extra"],
+        )
+
+        # Delete shared_extra from bundle, simulate daemon read-back still returning lingering shared_extra
+        bundle_one = copy.deepcopy(self.bundle)
+
+        def lingering_readback_cli(cli, home, *args):
+            res = self.fake_cli(cli, home, *args)
+            if args == ("daemon", "config", "get", "daemon.agentProfiles"):
+                return {
+                    "value": [
+                        *res["value"],
+                        {"id": "shared_extra", "name": "审查", "provider": "codex", "model": "test-model"},
+                    ]
+                }
+            return res
+
+        with patch.object(sync, "call_cli", lingering_readback_cli), \
+             self.assertRaisesRegex(RuntimeError, "Profile removal read-back verification failed"):
+            sync.install(bundle_one, self.host, apply=True)
+        pending_path = self.home / "shared-config/pending.json"
+        self.assertTrue(pending_path.exists())
+        self.assertEqual(sync.read_json(pending_path)["removed_profile_ids"], ["shared_extra"])
+
+        # Explicit --rollback must restore deleted shared_extra AND previous installed.json while preserving custom
+        with patch.object(sync, "call_cli", self.fake_cli):
+            rolled = sync.recover(self.host, rollback=True)
+        self.assertEqual(rolled["status"], "rolled_back")
+        self.assertEqual(rolled["digest"], first["digest"])
+        self.assertFalse(pending_path.exists())
+        self.assertEqual(
+            [p["id"] for p in sync.read_json(self.config)["daemon"]["agentProfiles"]],
+            ["custom", "shared", "shared_extra"],
+        )
+        self.assertEqual(
+            sync.installation_status(self.host)["installed"]["managed_profile_ids"],
+            ["shared", "shared_extra"],
+        )
+
+        # Normal apply deletes shared_extra, preserves custom + shared, updates managed_profile_ids, and is idempotent
+        with patch.object(sync, "call_cli", self.fake_cli):
+            deleted = sync.install(bundle_one, self.host, apply=True)
+            noop = sync.install(bundle_one, self.host, apply=True)
+        self.assertEqual(deleted["status"], "applied")
+        self.assertEqual(noop["status"], "unchanged")
+        self.assertEqual(
+            [p["id"] for p in sync.read_json(self.config)["daemon"]["agentProfiles"]],
+            ["custom", "shared"],
+        )
+        self.assertEqual(sync.installation_status(self.host)["installed"]["managed_profile_ids"], ["shared"])
+
+    def test_legacy_installed_json_without_managed_profile_ids_upgrades_safely_then_tracks_future_deletions(self):
+        bundle_two = copy.deepcopy(self.bundle)
+        bundle_two["profiles"].append({
+            "id": "shared_extra",
+            "name": "审查",
+            "provider": "codex",
+            "model": "test-model",
+            "thinkingOptionId": "low",
+        })
+        # Seed existing config with local custom + unknown legacy profile + both shared profiles
+        cfg = sync.read_json(self.config)
+        cfg["daemon"]["agentProfiles"].append({"id": "legacy_unknown", "name": "Keep unknown"})
+        self.config.write_bytes(sync.json_bytes(cfg))
+
+        # Apply once, then strip managed_profile_ids from installed.json to simulate pre-upgrade host
+        with patch.object(sync, "call_cli", self.fake_cli):
+            sync.install(bundle_two, self.host, apply=True)
+        marker = self.home / "shared-config/installed.json"
+        legacy_marker = sync.read_json(marker)
+        legacy_marker.pop("managed_profile_ids", None)
+        marker.write_bytes(sync.json_bytes(legacy_marker))
+
+        # Upgrade install with bundle_two must keep legacy_unknown & custom, and write managed_profile_ids
+        with patch.object(sync, "call_cli", self.fake_cli):
+            upgraded = sync.install(bundle_two, self.host, apply=True)
+        self.assertEqual(upgraded["status"], "applied")
+        self.assertEqual(
+            sync.read_json(marker)["managed_profile_ids"],
+            ["shared", "shared_extra"],
+        )
+        self.assertEqual(
+            [p["id"] for p in sync.read_json(self.config)["daemon"]["agentProfiles"]],
+            ["custom", "legacy_unknown", "shared", "shared_extra"],
+        )
+
+        # Future deletion of shared_extra removes ONLY shared_extra, keeping custom and legacy_unknown intact
+        with patch.object(sync, "call_cli", self.fake_cli):
+            deleted = sync.install(self.bundle, self.host, apply=True)
+        self.assertEqual(deleted["status"], "applied")
+        self.assertEqual(
+            [p["id"] for p in sync.read_json(self.config)["daemon"]["agentProfiles"]],
+            ["custom", "legacy_unknown", "shared"],
+        )
+        self.assertEqual(sync.read_json(marker)["managed_profile_ids"], ["shared"])
+
+    def test_get_cli_falls_back_to_paseo_cli_env_var(self):
+        fake_cli = self.root / "custom-bin" / "paseo.cmd"
+        fake_cli.parent.mkdir(parents=True, exist_ok=True)
+        fake_cli.write_text("@echo off\n", encoding="utf-8")
+        with patch.dict(os.environ, {"PASEO_CLI": str(fake_cli)}, clear=False), patch.object(
+            sync.shutil, "which", return_value=None
+        ):
+            self.assertEqual(sync.get_cli({}), str(fake_cli))
+
+    def test_cross_provider_override_clears_feature_values_and_validates_multivendor_runtime(self):
+        bundle = copy.deepcopy(self.bundle)
+        bundle["profiles"][0]["modeId"] = "auto-review"
+        bundle["profiles"][0]["featureValues"] = {"codexOnlyFlag": True}
+        host = copy.deepcopy(self.host)
+        host["profile_overrides"] = {
+            "shared": {
+                "provider": "antigravity",
+                "model": "claude-opus-5-5-high",
+                "thinkingOptionId": None,
+                "modeId": "full-access",
+            }
+        }
+        profiles = sync.effective_profiles(bundle, host)
+        self.assertEqual(profiles[0]["provider"], "antigravity")
+        self.assertEqual(profiles[0]["model"], "claude-opus-5-5-high")
+        self.assertEqual(profiles[0]["modeId"], "full-access")
+        self.assertNotIn("thinkingOptionId", profiles[0])
+        self.assertNotIn("featureValues", profiles[0])
+
+        def multivendor_cli(cli, home, *args):
+            if args == ("provider", "ls"):
+                return [
+                    {"provider": "codex", "status": "available", "enabled": "Enabled"},
+                    {"provider": "antigravity", "status": "loading", "enabled": "Enabled"},
+                    {"provider": "omp", "status": "available", "enabled": "Disabled"},
+                ]
+            if args == ("provider", "models", "antigravity"):
+                return [{"id": "claude-opus-5-5-high", "thinkingOptionIds": []}]
+            return self.fake_cli(cli, home, *args)
+
+        with patch.object(sync, "call_cli", multivendor_cli):
+            report = sync.install(bundle, host, apply=True)
+        self.assertEqual(report["status"], "applied")
+        installed_profile = [
+            p for p in sync.read_json(self.config)["daemon"]["agentProfiles"] if p["id"] == "shared"
+        ][0]
+        self.assertEqual(installed_profile["provider"], "antigravity")
+        self.assertEqual(installed_profile["model"], "claude-opus-5-5-high")
+        self.assertEqual(installed_profile["modeId"], "full-access")
+        self.assertNotIn("thinkingOptionId", installed_profile)
+        self.assertNotIn("featureValues", installed_profile)
+
+        # Disabled provider must be rejected even if status says available
+        disabled_host = copy.deepcopy(self.host)
+        disabled_host["profile_overrides"] = {
+            "shared": {"provider": "omp", "model": "omp-1", "thinkingOptionId": None}
+        }
+        with patch.object(sync, "call_cli", multivendor_cli), self.assertRaisesRegex(
+            RuntimeError, "Provider unavailable: omp"
+        ):
+            sync.install(bundle, disabled_host, apply=True)
+
+    def test_custom_append_system_prompt_expands_placeholders_and_lists_remaining_skills(self):
+        bundle = {
+            "version": 1,
+            "enable_paseo_tools": True,
+            "append_system_prompt": "处理任务先读取 {{SKILL_PATH:paseo-engineering}}：主会话专职协调。目录={{SKILLS_DIR}}",
+            "profiles": self.bundle["profiles"],
+            "files": {
+                "paseo-engineering/SKILL.md": "# Paseo Engineering\n",
+                "repo-hardening/SKILL.md": "# Repo Hardening\n",
+                "release-engineering/SKILL.md": "# Release Engineering\n",
+            },
+        }
+        with patch.object(sync, "call_cli", self.fake_cli):
+            report = sync.install(bundle, self.host, apply=True)
+        self.assertEqual(report["status"], "applied")
+        prompt = sync.read_json(self.config)["daemon"]["appendSystemPrompt"]
+        self.assertIn("处理任务先读取 ", prompt)
+        self.assertIn("/skills/paseo-engineering/SKILL.md：主会话专职协调。", prompt)
+        self.assertIn("目录=", prompt)
+        self.assertIn("其他可用共享技能", prompt)
+        self.assertIn("repo-hardening/SKILL.md", prompt)
+        self.assertIn("release-engineering/SKILL.md", prompt)
+        self.assertNotIn("{{SKILL_PATH", prompt)
+        self.assertNotIn("{{SKILLS_DIR}}", prompt)
+
+        # Reject unknown skill placeholder and embedded markers
+        bad_skill_bundle = {**bundle, "append_system_prompt": "Read {{SKILL_PATH:missing-skill}}"}
+        with self.assertRaisesRegex(ValueError, "Unknown skill"):
+            sync.plan_install(bad_skill_bundle, self.host)
+        bad_marker_bundle = {**bundle, "append_system_prompt": f"bad {sync.START} marker"}
+        with self.assertRaisesRegex(ValueError, "markers"):
+            sync.plan_install(bad_marker_bundle, self.host)
+
+    def test_skill_targets_sync_preserves_local_skills_prunes_removed_and_rolls_back(self):
+        fake_user_home = self.root / "user-home"
+        fake_user_home.mkdir()
+        host = {**self.host, "user_home": str(fake_user_home)}
+
+        # Seed a user-created local skill in codex that must NEVER be touched
+        user_codex_skill = fake_user_home / ".codex/skills/my-local-skill"
+        user_codex_skill.mkdir(parents=True)
+        (user_codex_skill / "SKILL.md").write_text("# Keep me\n", encoding="utf-8")
+
+        bundle_v1 = {
+            "version": 1,
+            "enable_paseo_tools": True,
+            "skill_targets": ["paseo", "antigravity", "codex", "agents"],
+            "profiles": self.bundle["profiles"],
+            "files": {
+                "paseo-engineering/SKILL.md": "# Eng v1\n",
+                "repo-hardening/SKILL.md": "# Hardening v1\n",
+            },
+        }
+        with patch.object(sync, "call_cli", self.fake_cli):
+            res1 = sync.install(bundle_v1, host, apply=True)
+        self.assertEqual(res1["status"], "applied")
+
+        target_dirs = [
+            self.home / "skills",
+            fake_user_home / ".gemini/config/skills",
+            fake_user_home / ".codex/skills",
+            fake_user_home / ".agents/skills",
+        ]
+        for tdir in target_dirs:
+            self.assertTrue((tdir / "paseo-engineering/SKILL.md").is_file())
+            self.assertEqual((tdir / "paseo-engineering/SKILL.md").read_text(encoding="utf-8"), "# Eng v1\n")
+            self.assertTrue((tdir / "repo-hardening/SKILL.md").is_file())
+        self.assertEqual((user_codex_skill / "SKILL.md").read_text(encoding="utf-8"), "# Keep me\n")
+
+        # Removing a skill & target prunes only managed entries and leaves local skills intact
+        bundle_v2 = {
+            "version": 1,
+            "enable_paseo_tools": True,
+            "skill_targets": ["paseo", "codex"],
+            "profiles": self.bundle["profiles"],
+            "files": {
+                "paseo-engineering/SKILL.md": "# Eng v2\n",
+            },
+        }
+        with patch.object(sync, "call_cli", self.fake_cli):
+            res2 = sync.install(bundle_v2, host, apply=True)
+        self.assertEqual(res2["status"], "applied")
+        self.assertEqual((self.home / "skills/paseo-engineering/SKILL.md").read_text(encoding="utf-8"), "# Eng v2\n")
+        self.assertFalse((self.home / "skills/repo-hardening").exists())
+        self.assertFalse((fake_user_home / ".codex/skills/repo-hardening").exists())
+        self.assertFalse((fake_user_home / ".gemini/config/skills/paseo-engineering").exists())
+        self.assertFalse((fake_user_home / ".agents/skills/paseo-engineering").exists())
+        self.assertTrue((user_codex_skill / "SKILL.md").is_file())
+
+        # Deleting a target symlink triggers drift detection and re-syncs cleanly
+        codex_eng = fake_user_home / ".codex/skills/paseo-engineering"
+        if codex_eng.is_symlink():
+            codex_eng.unlink()
+        else:
+            shutil.rmtree(codex_eng)
+        with patch.object(sync, "call_cli", self.fake_cli):
+            preview = sync.install(bundle_v2, host, apply=False)
+            self.assertEqual(preview["status"], "preview")
+            repaired = sync.install(bundle_v2, host, apply=True)
+            self.assertEqual(repaired["status"], "applied")
+        self.assertTrue((fake_user_home / ".codex/skills/paseo-engineering/SKILL.md").is_file())
+
+        # Reject invalid skill target names
+        with self.assertRaisesRegex(ValueError, "Unsupported skill target"):
+            sync.plan_install({**bundle_v2, "skill_targets": ["unknown"]}, host)
+
+    def test_executable_skill_scripts_and_ignored_pycache_artifacts(self):
+        repo = self.root / "script-repo"
+        (repo / "skills/paseo-engineering/scripts/__pycache__").mkdir(parents=True)
+        (repo / "skills/paseo-engineering/SKILL.md").write_text("# Eng\n", encoding="utf-8")
+        (repo / "skills/paseo-engineering/scripts/flow.py").write_text("#!/usr/bin/env python3\nprint('ok')\n", encoding="utf-8")
+        (repo / "skills/paseo-engineering/scripts/__pycache__/flow.cpython-312.pyc").write_bytes(b"\x00\xff\xfe\xfd")
+        (repo / "skills/paseo-engineering/.DS_Store").write_bytes(b"\x00\xff\x00")
+        (repo / "profiles.json").write_text(
+            json.dumps({"version": 1, "enable_paseo_tools": True, "profiles": self.bundle["profiles"]}),
+            encoding="utf-8",
+        )
+        loaded = sync.load_bundle(repo)
+        self.assertEqual(
+            sorted(loaded["files"].keys()),
+            ["paseo-engineering/SKILL.md", "paseo-engineering/scripts/flow.py"],
+        )
+        with patch.object(sync, "call_cli", self.fake_cli):
+            report = sync.install(loaded, self.host, apply=True)
+        self.assertEqual(report["status"], "applied")
+        flow_path = self.home / "shared-config/releases" / report["digest"] / "skills/paseo-engineering/scripts/flow.py"
+        skill_path = self.home / "shared-config/releases" / report["digest"] / "skills/paseo-engineering/SKILL.md"
+        self.assertTrue(flow_path.is_file())
+        if os.name != "nt":
+            self.assertTrue(os.access(flow_path, os.X_OK))
+            self.assertFalse(os.access(skill_path, os.X_OK))
+
+    def test_prompt_locale_en_and_zh_localize_default_and_companion_skill_prompts(self):
+        # 1. Explicit prompt_locale="en" without custom prompt -> English default skill list
+        en_default_bundle = {
+            "version": 1,
+            "enable_paseo_tools": True,
+            "prompt_locale": "en",
+            "profiles": [{"id": "coord", "name": "Coordinator", "provider": "codex", "model": "test-model"}],
+            "files": {
+                "paseo-engineering/SKILL.md": "# Paseo Engineering\n",
+                "repo-hardening/SKILL.md": "# Repo Hardening\n",
+            },
+        }
+        with patch.object(sync, "call_cli", self.fake_cli):
+            res = sync.install(en_default_bundle, self.host, apply=True)
+        self.assertEqual(res["status"], "applied")
+        prompt_en_default = sync.read_json(self.config)["daemon"]["appendSystemPrompt"]
+        block_start = prompt_en_default.index(sync.START)
+        managed_en_default = prompt_en_default[block_start:]
+        self.assertIn(
+            "Available shared skills (read the corresponding SKILL.md as needed): ",
+            managed_en_default,
+        )
+        self.assertIn("paseo-engineering: ", managed_en_default)
+        self.assertIn("; repo-hardening: ", managed_en_default)
+        self.assertIsNone(sync.CJK_RE.search(managed_en_default))
+
+        # 2. Explicit prompt_locale="en" with custom prompt -> English companion skill line
+        en_custom_bundle = {
+            **en_default_bundle,
+            "append_system_prompt": "For complex tasks, read {{SKILL_PATH:paseo-engineering}} first.",
+            "files": {
+                "paseo-engineering/SKILL.md": "# Paseo Engineering\n",
+                "repo-hardening/SKILL.md": "# Repo Hardening\n",
+                "release-engineering/SKILL.md": "# Release Engineering\n",
+            },
+        }
+        with patch.object(sync, "call_cli", self.fake_cli):
+            res2 = sync.install(en_custom_bundle, self.host, apply=True)
+        self.assertEqual(res2["status"], "applied")
+        prompt_en_custom = sync.read_json(self.config)["daemon"]["appendSystemPrompt"]
+        managed_en_custom = prompt_en_custom[prompt_en_custom.index(sync.START):]
+        self.assertIn("For complex tasks, read ", managed_en_custom)
+        self.assertIn(
+            "Additional available shared skills (read the corresponding SKILL.md as needed): ",
+            managed_en_custom,
+        )
+        self.assertIn("release-engineering: ", managed_en_custom)
+        self.assertIn("; repo-hardening: ", managed_en_custom)
+        self.assertIsNone(sync.CJK_RE.search(managed_en_custom))
+
+        # 3. Legacy bundle without prompt_locale and English custom_prompt infers English
+        inferred_en = sync.merge_prompt(
+            "",
+            None,
+            [
+                ("paseo-engineering", Path("/h/skills/paseo-engineering/SKILL.md")),
+                ("repo-hardening", Path("/h/skills/repo-hardening/SKILL.md")),
+            ],
+            custom_prompt="Read /h/skills/paseo-engineering/SKILL.md before editing.",
+        )
+        self.assertIn("Additional available shared skills (read the corresponding SKILL.md as needed): ", inferred_en)
+        self.assertIsNone(sync.CJK_RE.search(inferred_en))
+
+        # 4. Explicit prompt_locale="zh-CN" preserves Chinese strings even with ASCII custom prompt
+        explicit_zh = sync.merge_prompt(
+            "",
+            None,
+            [
+                ("paseo-engineering", Path("/h/skills/paseo-engineering/SKILL.md")),
+                ("repo-hardening", Path("/h/skills/repo-hardening/SKILL.md")),
+            ],
+            custom_prompt="Read /h/skills/paseo-engineering/SKILL.md.",
+            prompt_locale="zh-CN",
+        )
+        self.assertIn("其他可用共享技能（按需读取对应 SKILL.md）：", explicit_zh)
+
+        # 5. Switching prompt_locale produces distinct release digest; unsupported locale rejected
+        plan_en = sync.plan_install(en_default_bundle, self.host)
+        plan_zh = sync.plan_install({**en_default_bundle, "prompt_locale": "zh-CN"}, self.host)
+        self.assertNotEqual(plan_en["record"]["digest"], plan_zh["record"]["digest"])
+        with self.assertRaisesRegex(ValueError, "Unsupported prompt_locale"):
+            sync.plan_install({**en_default_bundle, "prompt_locale": "fr"}, self.host)
+
+
+if __name__ == "__main__":
+    unittest.main()

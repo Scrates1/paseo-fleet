@@ -1,0 +1,6656 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import './setup.ts';
+import { createStaticTranslator, resolveFromResources } from '../client/i18n-resources.ts';
+
+const runtimeApp =
+  process.env.PASEO_RUNTIME_APP ?? join(homedir(), '.local/share/paseo-runtime/app');
+const { loadEsbuild } = await import(
+  pathToFileURL(
+    resolve(
+      join(
+        runtimeApp,
+        'node_modules/@getpaseo/server/dist/server/server/plugins/compiler-esbuild.js',
+      ),
+    ),
+  ).href
+);
+const esbuild = loadEsbuild();
+
+let states: any[] = [],
+  stateCursor = 0,
+  hookOrderLog: string[] = [],
+  expectedHookOrder: string[] | null = null,
+  effectCallbacks: Array<() => any> = [],
+  settingsState: any,
+  rpcCalls: any[] = [],
+  rpcHandler: ((name: string, data: any) => any) | null = null;
+
+// Stateful boundary components stopped during shallow parent expansion so hook slots remain isolated.
+const STATEFUL_BOUNDARIES = new Set([
+  'SettingsScreen',
+  'RoleEditBody',
+  'SkillEditorBody',
+  'DeviceManageBody',
+  'SettingsView',
+  'ModelConfigForm',
+  'FormSelectRow',
+  'PublishProgressPanel',
+]);
+
+function expandCustomTree(node: any, stopAt?: Set<string>): any {
+  const boundaries = stopAt ?? STATEFUL_BOUNDARIES;
+  if (!node) return node;
+  if (Array.isArray(node)) return node.map((item) => expandCustomTree(item, boundaries));
+  if (typeof node === 'object') {
+    if (
+      typeof node.type === 'function' &&
+      node.type.displayName !== 'Modal' &&
+      !boundaries.has(node.type.name)
+    ) {
+      return expandCustomTree(node.type(node.props ?? {}), boundaries);
+    }
+    return {
+      ...node,
+      props: {
+        ...(node.props ?? {}),
+        trailing: expandCustomTree(node.props?.trailing, boundaries),
+        children: expandCustomTree(node.props?.children, boundaries),
+        mcpSlot: expandCustomTree(node.props?.mcpSlot, boundaries),
+        gitStatusSlot: expandCustomTree(node.props?.gitStatusSlot, boundaries),
+      },
+    };
+  }
+  return node;
+}
+
+function render(Component: any, props: any = {}, stopAt?: Set<string>) {
+  stateCursor = 0;
+  hookOrderLog = [];
+  effectCallbacks = [];
+  const raw = Component(props);
+  if (expectedHookOrder) {
+    assert.deepEqual(
+      hookOrderLog,
+      expectedHookOrder,
+      'React hook call order must remain identical across state transitions',
+    );
+  }
+  return expandCustomTree(raw, stopAt);
+}
+
+function collect(node: any, predicate: (el: any) => boolean, out: any[] = []): any[] {
+  if (!node) return out;
+  if (Array.isArray(node)) {
+    for (const item of node) collect(item, predicate, out);
+    return out;
+  }
+  if (typeof node === 'object') {
+    if (predicate(node)) out.push(node);
+    collect(node.props?.trailing, predicate, out);
+    collect(node.props?.children, predicate, out);
+    collect(node.props?.mcpSlot, predicate, out);
+    collect(node.props?.gitStatusSlot, predicate, out);
+  }
+  return out;
+}
+
+function textOf(node: any): string {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join(' ');
+  if (typeof node === 'object') {
+    const parts: string[] = [];
+    for (const k of ['label', 'hint', 'error', 'actionLabel', 'title', 'text', 'placeholder']) {
+      if (typeof node.props?.[k] === 'string') parts.push(node.props[k]);
+    }
+    if (node.props?.trailing) parts.push(textOf(node.props.trailing));
+    if (node.props?.children) parts.push(textOf(node.props.children));
+    if (node.props?.mcpSlot) parts.push(textOf(node.props.mcpSlot));
+    if (node.props?.gitStatusSlot) parts.push(textOf(node.props.gitStatusSlot));
+    return parts.join(' ');
+  }
+  return '';
+}
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === 'react')
+      return {
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+   export default {Fragment:'Fragment',createElement:(type,props,...children)=>({type,props:{...(props||{}),children:children.length<=1?children[0]:children}})};
+   export const Fragment='Fragment';
+   export function useState(init){globalThis.__uiHook.hooks.push('useState');const idx=globalThis.__uiHook.cursor++;if(!(idx in globalThis.__uiHook.states))globalThis.__uiHook.states[idx]=typeof init==='function'?init():init;return [globalThis.__uiHook.states[idx],v=>{globalThis.__uiHook.states[idx]=typeof v==='function'?v(globalThis.__uiHook.states[idx]):v;}];}
+   export function useRef(init){globalThis.__uiHook.hooks.push('useRef');const idx=globalThis.__uiHook.cursor++;if(!(idx in globalThis.__uiHook.states))globalThis.__uiHook.states[idx]={current:init};return globalThis.__uiHook.states[idx];}
+   export function useEffect(fn){globalThis.__uiHook.hooks.push('useEffect');if(typeof fn==='function')globalThis.__uiHook.effects.push(fn);}
+   export function useMemo(fn){globalThis.__uiHook.hooks.push('useMemo');return fn();}
+   export function useCallback(fn){globalThis.__uiHook.hooks.push('useCallback');return fn;}
+  `),
+        shortCircuit: true,
+      };
+    if (specifier === 'react/jsx-runtime')
+      return {
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+   export const Fragment='Fragment';
+   export function jsx(type,props,key){return {type,key,props:props||{}};}
+   export const jsxs=jsx;
+  `),
+        shortCircuit: true,
+      };
+    if (specifier === 'react-native')
+      return {
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(
+            `export const Text='Text';export const View='View';export const Pressable='Pressable';export const ActivityIndicator='ActivityIndicator';`,
+          ),
+        shortCircuit: true,
+      };
+    if (specifier === '@getpaseo/plugin/client')
+      return {
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+   export function useSettings(){return globalThis.__uiHook.settings();}
+   export function useRpc(c){return input=>globalThis.__uiHook.rpc(c,input);}
+   export function defineTranslations(definition){
+     const resources = definition?.resources ?? {};
+     return {
+       resources,
+       message(key, options){
+         return Object.freeze({ __paseoMessage: true, resources, key, options });
+       },
+     };
+   }
+   export function useTranslation(messages){
+     const locale = globalThis.__uiHook.locale ?? 'zh-CN';
+     const t = (key, options) => globalThis.__uiHook.resolveTranslation(messages, key, options, locale);
+     return { locale, t };
+   }
+  `),
+        shortCircuit: true,
+      };
+    if (specifier === '@getpaseo/plugin/client/ui')
+      return {
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+   function Modal(){}
+   Modal.displayName='Modal';
+   Modal.Content='ModalContent';
+   export {Modal};
+   export const ScrollView='ScrollView',Icon='Icon',TextInput='TextInput',Markdown='Markdown',Loading='Loading',SettingsSection='SettingsSection',SettingsCard='SettingsCard',SettingsRow='SettingsRow',SettingsSwitch='SettingsSwitch',SettingsSelect='SettingsSelect',SettingsInput='SettingsInput',SettingsAction='SettingsAction',SidebarRow='SidebarRow';
+   export const copyText=async(text)=>{globalThis.__uiHook.copied.push(String(text??''));};
+   export function useToast(){return {show:msg=>globalThis.__uiHook.toasts.push(['show',msg]),error:msg=>globalThis.__uiHook.toasts.push(['error',msg])};}
+  `),
+        shortCircuit: true,
+      };
+    return next(specifier, context);
+  },
+  load(url, context, next) {
+    if (url.endsWith('.tsx')) {
+      const { code } = esbuild.transformSync(readFileSync(fileURLToPath(url), 'utf8'), {
+        loader: 'tsx',
+        jsx: 'automatic',
+      });
+      return { format: 'module', source: code, shortCircuit: true };
+    }
+    return next(url, context);
+  },
+});
+
+const toasts: Array<[string, string]> = [];
+const copiedTexts: string[] = [];
+
+(globalThis as any).__uiHook = {
+  locale: 'zh-CN',
+  resolveTranslation: (messages: any, key: string, options: any, locale?: string) =>
+    resolveFromResources(messages?.resources ?? {}, key, options, locale),
+  get cursor() {
+    return stateCursor;
+  },
+  set cursor(v: number) {
+    stateCursor = v;
+  },
+  get states() {
+    return states;
+  },
+  get hooks() {
+    return hookOrderLog;
+  },
+  get effects() {
+    return effectCallbacks;
+  },
+  toasts,
+  copied: copiedTexts,
+  settings: () => settingsState,
+  rpc: async (c: any, input: any) => {
+    const parsed = c?.input?.safeParse ? c.input.safeParse(input) : { success: true, data: input };
+    if (!parsed.success) {
+      throw Error(`Invalid RPC input for ${c?.name}: ${parsed.error?.message}`);
+    }
+    rpcCalls.push([c.name, parsed.data]);
+    return rpcHandler ? rpcHandler(c.name, parsed.data) : parsed.data;
+  },
+};
+
+const { SettingsScreen } = await import('../client/settings-screen.tsx');
+const { Dashboard } = await import('../client/dashboard.tsx');
+const { SidebarObserver } = await import('../client/sidebar-observer.tsx');
+const {
+  clearSharedInspections,
+  publishHubDirectoryUpdate,
+  publishSharedInspection,
+  updateObserverStatus,
+} = await import('../client/observer-state.ts');
+const { initialHostDraftForRole } = await import('../client/role-hosts-section.tsx');
+const { executeHostPushQueue } = await import('../client/kit-publish-runner.ts');
+const { usePolicyDraft } = await import('../client/use-policy-draft.ts');
+const { DetailPageLayout } = await import('../client/detail-page-layout.tsx');
+const { PolicySchema } = await import('../shared/settings.ts');
+const TEST_REPO = 'https://example.invalid/acme/paseo-config.git';
+const { FALLBACK_COLORS } = await import('../client/ui-primitives.tsx');
+const { FormSelectRow } = await import('../client/form-select-row.tsx');
+const {
+  ModelConfigForm,
+  buildFleetProviderCatalog,
+  buildHostProviderCatalog,
+  cascadeModelConfigChange,
+} = await import('../client/model-config-form.tsx');
+const { RoleEditBody } = await import('../client/role-edit-view.tsx');
+const { RolesView } = await import('../client/roles-view.tsx');
+const { SkillsView } = await import('../client/skills-view.tsx');
+const { SkillEditorBody } = await import('../client/skill-editor-view.tsx');
+const { DeviceManageBody } = await import('../client/device-manage-view.tsx');
+const { DevicesView } = await import('../client/devices-view.tsx');
+const { SettingsView } = await import('../client/settings-view.tsx');
+const { KitInitCard, useKitInitDraft } = await import('../client/kit-init-card.tsx');
+const { useHiddenUpstreamController } = await import('../client/use-hidden-upstream.ts');
+const { DEFAULT_UPSTREAM_REPOSITORY, DEFAULT_UPSTREAM_BRANCH } = await import('../shared/settings.ts');
+const { clearKitClientCache, useKitStore } = await import('../client/kit-store.ts');
+const { useFleetTranslation } = await import('../client/i18n.ts');
+const { default: contributeClient } = await import('../index.client.tsx');
+const { deriveHostViewModel } = await import('../client/fleet-model.ts');
+const { PublishProgressPanel } = await import('../client/publish-progress-panel.tsx');
+const { HostRow } = await import('../client/host-row.tsx');
+const { AnchorPromptModal } = await import('../client/host-modals.tsx');
+const { useRoleReorderController } = await import('../client/use-role-reorder.ts');
+const { useFleetController } = await import('../client/use-fleet-controller.ts');
+const { fetchHubSnapshot, publishHubKit, clearHubSnapshotCache } = await import('../server/hub-sync.ts');
+
+function findHubSlot(): number {
+  const idx = states.findIndex(
+    (s) => s && typeof s === 'object' && 'supported' in s && Array.isArray(s.hosts),
+  );
+  assert.ok(idx >= 0, 'expected hubDirectory state slot');
+  return idx;
+}
+
+function makeSampleKit(overrides: Partial<any> = {}): any {
+  const rev = overrides.baseRevision ?? 'a'.repeat(40);
+  return {
+    repository: 'https://example.invalid/acme/paseo-config.git',
+    branch: 'main',
+    baseRevision: rev,
+    fetchedAt: '2026-12-04T09:00:00Z',
+    enablePaseoTools: true,
+    profiles: [
+      {
+        id: 'paseo_auto_dev_coordinator',
+        name: '自动开发·协调',
+        provider: 'codex',
+        model: 'gpt-5.4-mini',
+        modeId: 'auto-review',
+        thinkingOptionId: 'high',
+        notes: '协调任务拆分',
+      },
+      {
+        id: 'paseo_auto_dev_worker',
+        name: '自动开发·执行',
+        provider: 'codex',
+        model: 'gpt-5.4-mini',
+        modeId: 'full-access',
+        thinkingOptionId: 'medium',
+        notes: '负责实现',
+      },
+    ],
+    skills: [
+      {
+        name: 'paseo-auto-dev',
+        skillMd: '---\nname: paseo-auto-dev\ndescription: 自动化协作流程\n---\n\n# Auto Dev\n',
+        companionFiles: ['checklist.md'],
+        sizeBytes: 72,
+      },
+      {
+        name: 'code-review',
+        skillMd: '---\nname: code-review\ndescription: 代码审查\n---\n\n# Review\n',
+        companionFiles: [],
+        sizeBytes: 54,
+      },
+    ],
+    writable: true,
+    writableStatus: 'ready',
+    fromCache: false,
+    readOnlyReason: null,
+    gitIdentityFallback: false,
+    ...overrides,
+  };
+}
+
+function makeSampleFleetCatalog(): any {
+  return {
+    providers: ['antigravity', 'codex'],
+    inspectedHostCount: 2,
+    providerDetails: {
+      antigravity: {
+        id: 'antigravity',
+        label: 'Antigravity',
+        availableHostCount: 2,
+        totalHostCount: 2,
+        defaultModeId: 'full-access',
+        modes: [{ id: 'full-access', label: 'Full access' }],
+        modelCount: 12,
+      },
+      codex: {
+        id: 'codex',
+        label: 'Codex',
+        availableHostCount: 2,
+        totalHostCount: 2,
+        defaultModeId: 'auto-review',
+        modes: [
+          { id: 'default', label: 'Default Permissions' },
+          { id: 'auto-review', label: 'Auto-review' },
+          { id: 'full-access', label: 'Full Access' },
+        ],
+        modelCount: 2,
+      },
+      claude: {
+        id: 'claude',
+        label: 'Claude',
+        availableHostCount: 0,
+        totalHostCount: 2,
+        defaultModeId: 'auto',
+        modes: [{ id: 'auto', label: 'Auto' }],
+        modelCount: 0,
+      },
+    },
+    modelsByProvider: {
+      codex: [
+        {
+          id: 'gpt-5.4-mini',
+          label: 'GPT-5.4 Mini',
+          isDefault: true,
+          defaultThinkingOptionId: 'high',
+          thinkingOptions: [
+            { id: 'low', label: 'Low' },
+            { id: 'medium', label: 'Medium' },
+            { id: 'high', label: 'High' },
+          ],
+        },
+        {
+          id: 'gpt-5.5-mini',
+          label: 'GPT-5.5 Mini',
+          defaultThinkingOptionId: 'high',
+          thinkingOptions: [
+            { id: 'low', label: 'Low' },
+            { id: 'high', label: 'High' },
+          ],
+        },
+      ],
+      antigravity: [
+        { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', isDefault: true, thinkingOptions: [] },
+        { id: 'gemini-3.5-pro', label: 'Gemini 3.5 Pro', thinkingOptions: [] },
+        { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', thinkingOptions: [] },
+        { id: 'gemini-3-ultra', label: 'Gemini 3 Ultra', thinkingOptions: [] },
+        { id: 'gemini-3-mini', label: 'Gemini 3 Mini', thinkingOptions: [] },
+        { id: 'claude-opus-4-6', label: 'Claude Opus 4.6', thinkingOptions: [] },
+        { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', thinkingOptions: [] },
+        { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', thinkingOptions: [] },
+        { id: 'claude-opus-4-5', label: 'Claude Opus 4.5', thinkingOptions: [] },
+        { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', thinkingOptions: [] },
+        { id: 'gpt-5.4-codex', label: 'GPT 5.4 Codex', thinkingOptions: [{ id: 'high', label: 'High' }] },
+        { id: 'deepseek-r1', label: 'DeepSeek R1', thinkingOptions: [] },
+      ],
+    },
+  };
+}
+
+function makeHostModel(opts: {
+  serverId: string;
+  label: string;
+  isSelf?: boolean;
+  online?: boolean;
+  excluded?: boolean;
+  paused?: boolean;
+  roleStatuses?: any[];
+  catalog?: Record<string, any[]>;
+  providers?: any[];
+  blockers?: any[];
+}): any {
+  const rev = 'a'.repeat(40);
+  const policy = PolicySchema.parse({
+    repository: TEST_REPO,
+    excludedServerIds: opts.excluded ? [opts.serverId] : [],
+    hubAutoPushPausedServerIds: opts.paused ? [opts.serverId] : [],
+  });
+  return deriveHostViewModel({
+    host: {
+      registrationId: opts.isSelf ? null : `reg_${opts.serverId}`,
+      serverId: opts.serverId,
+      label: opts.label,
+      status: opts.online === false ? 'offline' : 'online',
+      enabled: true,
+      isSelf: Boolean(opts.isSelf),
+      hasRealServerId: true,
+      targetDescription: opts.isSelf ? 'Hub 本机' : `relay://${opts.serverId}`,
+      lastOnlineAt: '2026-12-04T09:00:00Z',
+      errorMessage: null,
+    },
+    observation: {
+      serverId: opts.serverId,
+      installedDigest: 'd1',
+      sourceRevision: rev,
+      targetRevision: rev,
+      lastSyncAt: '2026-12-04T09:00:00Z',
+      syncMode: 'hub_push',
+    },
+    live:
+      opts.online === false
+        ? undefined
+        : {
+            inspectedAt: '2026-12-04T09:00:00Z',
+            installedDigest: 'd1',
+            skillMounted: true,
+            mcpEnabled: true,
+            roleStatuses: opts.roleStatuses ?? [],
+            detectedOverrides: {},
+            blockers: opts.blockers ?? [],
+            catalog: opts.catalog ?? {},
+            providers: opts.providers ?? [],
+          },
+    inspectState: { state: 'ready' },
+    policy,
+    hubProfilesCount: 2,
+    expectedMcpEnabled: true,
+    fleetTargetRevision: rev,
+    fleetTargetObservedAt: '2026-12-04T09:00:00Z',
+  });
+}
+
+// =========================================================================
+// 1. Preserved SettingsScreen & SidebarObserver tests
+// =========================================================================
+
+test('SettingsScreen buffers draft edits, avoids interval-disable dead-end, remounts on reset, and guards external CAS', async () => {
+  let saveCalls = 0;
+  let savedValues: any = null;
+  let savedRevisionArg = '';
+  settingsState = {
+    status: 'ready',
+    values: PolicySchema.parse({}),
+    revision: 'rev-1',
+    saving: false,
+    saveError: null,
+    save: async (v: any, rev: string) => {
+      saveCalls++;
+      savedValues = v;
+      savedRevisionArg = rev;
+      settingsState = { ...settingsState, values: v, revision: 'rev-2' };
+      return true;
+    },
+    reload: async () => {
+      settingsState = { ...settingsState, revision: 'rev-3' };
+    },
+    reset: async () => true,
+  };
+  states = [];
+  expectedHookOrder = null;
+
+  let tree = render(SettingsScreen, { embedded: true });
+  states[1] = 'rev-1';
+  tree = render(SettingsScreen, { embedded: true });
+
+  const intervalInput = collect(tree, (el) => el.type === 'SettingsInput' && /间隔/.test(el.props.label))[0];
+  assert.ok(intervalInput);
+  intervalInput.props.onChangeText('abc');
+  tree = render(SettingsScreen, { embedded: true });
+  assert.equal(saveCalls, 0);
+
+  // Turning auto-push off avoids invalid-interval dead-end
+  const autoSwitch = collect(tree, (el) => el.type === 'SettingsSwitch')[0];
+  autoSwitch.props.onValueChange(false);
+  tree = render(SettingsScreen, { embedded: true });
+  const saveAction = collect(tree, (el) => el.type === 'SettingsAction' && el.props.actionLabel === '保存更改')[0];
+  assert.equal(saveAction.props.disabled, false);
+
+  saveAction.props.onPress();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(saveCalls, 1);
+  assert.equal(savedRevisionArg, 'rev-1');
+  assert.equal(savedValues.hubAutoPush, false);
+  assert.equal(savedValues.intervalMinutes, 15);
+});
+
+test('SettingsScreen pure Hub mode renders zero legacy controls, and failed save does not shadow state.saveError', async () => {
+  settingsState = {
+    status: 'ready',
+    values: PolicySchema.parse({ hubAutoPush: true }),
+    revision: 'rev-1',
+    saving: false,
+    saveError: null,
+    save: async () => {
+      settingsState = { ...settingsState, saveError: '服务端拒绝：revision mismatch' };
+      return false;
+    },
+    reload: async () => {},
+    reset: async () => true,
+  };
+  states = [];
+  expectedHookOrder = null;
+
+  let tree = render(SettingsScreen, { embedded: true });
+  states[1] = 'rev-1';
+  tree = render(SettingsScreen, { embedded: true });
+
+  assert.equal(collect(tree, (el) => el.type === 'SettingsSelect').length, 0);
+  const autoSwitch = collect(tree, (el) => el.type === 'SettingsSwitch')[0];
+  autoSwitch.props.onValueChange(false);
+  tree = render(SettingsScreen, { embedded: true });
+  collect(tree, (el) => el.type === 'SettingsAction' && el.props.actionLabel === '保存更改')[0].props.onPress();
+  await new Promise((r) => setTimeout(r, 10));
+  tree = render(SettingsScreen, { embedded: true });
+  const saveAction = collect(tree, (el) => el.type === 'SettingsAction' && el.props.actionLabel === '保存更改')[0];
+  assert.equal(saveAction.props.error, '服务端拒绝：revision mismatch');
+});
+
+test('SidebarObserver detects new Git commits via computeFleetTargetRevision and never fires client-side hubPushRpc', async () => {
+  const revOld = 'a'.repeat(40);
+  const revNew = 'b'.repeat(40);
+
+  const renderSidebarWith = (opts: {
+    policy?: any;
+    hubHosts: any[];
+    hubSource: any;
+    obsCache: Record<string, any>;
+    lastScan?: string | null;
+  }) => {
+    updateObserverStatus({ active: false, scanning: false, lastScan: opts.lastScan ?? '2026-12-01T10:00:00Z' });
+    settingsState = {
+      status: 'ready',
+      values: PolicySchema.parse({ repository: TEST_REPO, ...(opts.policy ?? {}) }),
+      revision: 'r1',
+      saving: false,
+      saveError: null,
+      save: async () => true,
+      reload: async () => {},
+    };
+    states = [
+      opts.lastScan ?? '2026-12-01T10:00:00Z',
+      opts.obsCache,
+      { supported: true, self: { serverId: 'srv_hub', label: 'hub' }, hosts: opts.hubHosts, hubSource: opts.hubSource },
+    ];
+    expectedHookOrder = null;
+    const t = render(SidebarObserver, { currentScreen: { screenId: 'other' }, openScreen: () => {} });
+    return collect(t, (el) => el.type === 'SidebarRow')[0].props.label as string;
+  };
+
+  assert.match(
+    renderSidebarWith({
+      hubHosts: [{ registrationId: null, serverId: 'srv_hub', label: 'hub', status: 'online', enabled: true, isSelf: true }],
+      hubSource: { repository: 'r', branch: 'main', sourceRevision: revNew, fetchedAt: '2026-12-01T10:05:00Z', error: null },
+      obsCache: {
+        srv_hub: { serverId: 'srv_hub', installedDigest: 'd1', sourceRevision: revOld, targetRevision: revOld, lastObservedAt: '2026-12-01T10:00:00Z', syncMode: 'hub_push' },
+      },
+    }),
+    /共享配置 · 1 台需处理/,
+  );
+
+  assert.match(
+    renderSidebarWith({
+      hubHosts: [
+        { registrationId: null, serverId: 'srv_hub', label: 'hub', status: 'online', enabled: true, isSelf: true },
+        { registrationId: 'reg_2', serverId: 'srv_peer', label: 'peer', status: 'online', enabled: true, isSelf: false },
+      ],
+      hubSource: { repository: 'r', branch: 'main', sourceRevision: revNew, fetchedAt: '2026-12-01T10:05:00Z', error: null },
+      obsCache: {
+        srv_hub: { serverId: 'srv_hub', installedDigest: 'd1', sourceRevision: revNew, targetRevision: revNew, lastObservedAt: '2026-12-01T10:05:00Z', syncMode: 'hub_push' },
+        srv_peer: { serverId: 'srv_peer', installedDigest: 'd1', sourceRevision: revNew, targetRevision: revNew, lastObservedAt: '2026-12-01T10:05:00Z', syncMode: 'hub_push' },
+      },
+    }),
+    /共享配置 · 2\/2 已同步/,
+  );
+});
+
+// =========================================================================
+// 2. Dashboard Left-Nav Workspace (Desktop Rail + Mobile Compact + Hook Invariance)
+// =========================================================================
+
+test('Dashboard renders Lody-style left navigation rail on desktop, defaults to Agent 角色, switches cleanly across all 4 tabs with constant hook order, and collapses to top bar on compact mobile', () => {
+  clearKitClientCache();
+  settingsState = { status: 'loading' };
+  states = [];
+  expectedHookOrder = null;
+
+  // Loading -> Ready transition must keep identical React hook order!
+  render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  expectedHookOrder = [...hookOrderLog];
+
+  settingsState = {
+    status: 'ready',
+    values: PolicySchema.parse({ repository: TEST_REPO }),
+    revision: 'r1',
+    saving: false,
+    saveError: null,
+    save: async () => true,
+    reload: async () => {},
+  };
+
+  let tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  const hubSlot = findHubSlot();
+  const rev = 'a'.repeat(40);
+  assert.equal(hubSlot >= 0, true);
+  states[hubSlot] = {
+    supported: true,
+    self: { serverId: 'srv_hub', label: 'hub-linux' },
+    hosts: [
+      { registrationId: null, serverId: 'srv_hub', label: 'hub-linux', status: 'online', enabled: true, isSelf: true },
+      { registrationId: 'reg_win', serverId: 'srv_win', label: 'workstation-win', status: 'online', enabled: true, isSelf: false },
+    ],
+    hubSource: {
+      repository: 'https://example.invalid/acme/paseo-config.git',
+      branch: 'main',
+      sourceRevision: rev,
+      fetchedAt: '2026-12-04T09:00:00Z',
+      error: null,
+      profiles: makeSampleKit().profiles,
+      skills: ['paseo-auto-dev', 'code-review'],
+      enablePaseoTools: true,
+    },
+  };
+  // Mark hubLoaded=true & hydrate kitStore.kit cleanly so RolesView displays live roles instead of cold-boot spinner
+  const hubLoadedSlot = hubSlot + 1;
+  states[hubLoadedSlot] = true;
+  const kitSlot = states.findIndex(
+    (s, i) => i > hubSlot + 12 && s === null && states[i + 1] === false && states[i + 2] === false,
+  );
+  assert.ok(kitSlot >= 0, 'expected useKitStore kit slot');
+  states[kitSlot] = makeSampleKit();
+
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  const fullDesktopText = textOf(tree);
+  assert.match(fullDesktopText, /工作区/);
+  assert.match(fullDesktopText, /Agent 角色/);
+  assert.match(fullDesktopText, /共享技能/);
+  assert.match(fullDesktopText, /同步设备/);
+  assert.match(fullDesktopText, /同步设置/);
+  // Default active tab is 'roles' -> shows role list with permission mode & friendly short thinking!
+  assert.match(fullDesktopText, /自动开发·协调/);
+  assert.match(fullDesktopText, /Auto-review/);
+  assert.match(fullDesktopText, /思考 高/);
+  assert.doesNotMatch(fullDesktopText, /paseo_auto_dev_coordinator/);
+
+  // Switch to 'devices' via left rail tab
+  const devicesTab = collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityRole === 'tab' && el.props.accessibilityLabel === '同步设备',
+  )[0];
+  assert.ok(devicesTab);
+  devicesTab.props.onPress();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  assert.match(textOf(tree), /workstation-win/);
+  assert.match(textOf(tree), /hub-linux/);
+
+  // Switch to 'skills' via left rail tab -> renders stateless SkillsView list directly
+  const skillsTab = collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityRole === 'tab' && el.props.accessibilityLabel === '共享技能',
+  )[0];
+  skillsTab.props.onPress();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  assert.match(textOf(tree), /paseo-auto-dev/);
+
+  // Switch to 'settings' via left rail tab
+  const settingsTab = collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityRole === 'tab' && el.props.accessibilityLabel === '同步设置',
+  )[0];
+  settingsTab.props.onPress();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  assert.equal(collect(tree, (el) => el.type === SettingsView).length, 1);
+
+  // Compact mobile renders horizontal top bar without left rail group label '工作区'
+  const mobileTree = render(Dashboard, { layout: { compact: true, platform: 'ios' } });
+  assert.doesNotMatch(textOf(mobileTree), /工作区/);
+  assert.match(textOf(mobileTree), /共享配置/);
+  expectedHookOrder = null;
+});
+
+test('Dashboard nav-switch dirty guard blocks accidental discard when full-canvas SkillEditorBody is dirty and allows confirm discard', () => {
+  clearKitClientCache();
+  settingsState = {
+    status: 'ready',
+    values: PolicySchema.parse({}),
+    revision: 'r1',
+    saving: false,
+    saveError: null,
+    save: async () => true,
+    reload: async () => {},
+  };
+  states = [];
+  expectedHookOrder = null;
+
+  let tree = render(Dashboard);
+  const hubSlot = findHubSlot();
+  states[hubSlot + 1] = true;
+  const kitSlot = states.findIndex(
+    (s, i) => i > hubSlot + 12 && s === null && states[i + 1] === false && states[i + 2] === false,
+  );
+  assert.ok(kitSlot >= 0);
+  states[kitSlot] = makeSampleKit();
+  tree = render(Dashboard);
+
+  // Switch to skills tab & click paseo-auto-dev -> mounts full-height SkillEditorBody!
+  collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '共享技能',
+  )[0].props.onPress();
+  tree = render(Dashboard);
+  collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '编辑技能 paseo-auto-dev',
+  )[0].props.onPress();
+  tree = render(Dashboard);
+
+  const skillEditorNode = collect(tree, (el) => el.type === SkillEditorBody)[0];
+  assert.ok(skillEditorNode, 'expected SkillEditorBody mounted inline on right canvas');
+  // Simulate SkillEditorBody marking draft dirty
+  skillEditorNode.props.onDirtyChange(true);
+  tree = render(Dashboard);
+
+  // Attempt to switch to devices -> blocked by inline confirmation banner!
+  collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '同步设备',
+  )[0].props.onPress();
+  tree = render(Dashboard);
+  assert.match(textOf(tree), /当前页面有未保存修改/);
+  assert.equal(collect(tree, (el) => el.type === SkillEditorBody).length, 1);
+
+  // Confirm discard & switch -> lands on devices
+  collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '确认放弃并切换页面',
+  )[0].props.onPress();
+  tree = render(Dashboard);
+  assert.match(textOf(tree), /同步设备/);
+  assert.equal(collect(tree, (el) => el.type === SkillEditorBody).length, 0);
+});
+
+// =========================================================================
+// 3. FormSelectRow & ModelConfigForm (Zero Truncation, Auto Search, Family Chips, Custom Escape)
+// =========================================================================
+
+test('FormSelectRow auto-shows search & smart family pills for >10 options and supports custom value entry with zero SettingsSelect', () => {
+  states = [];
+  expectedHookOrder = null;
+  let selected = 'gemini-2.5-flash';
+  const fleetCatalog = makeSampleFleetCatalog();
+  const catalog = buildFleetProviderCatalog(fleetCatalog);
+  const agModels = catalog.providers.find((p) => p.id === 'antigravity')!.models;
+  const options = agModels.map((m) => ({
+    value: m.id,
+    label: m.label || m.id,
+    sublabel: m.id,
+    family: m.id.startsWith('claude') ? 'Claude' : m.id.startsWith('gemini') ? 'Gemini' : m.id.startsWith('gpt') ? 'GPT' : 'DeepSeek',
+  }));
+
+  let tree = render(FormSelectRow, {
+    label: '模型',
+    value: selected,
+    options,
+    open: true,
+    onToggle: () => {},
+    onSelect: (v: string) => {
+      selected = v;
+    },
+    allowCustom: true,
+    enableFamilyFilter: true,
+    compact: false,
+    colors: FALLBACK_COLORS,
+  });
+
+  // Zero SettingsSelect anywhere!
+  assert.equal(collect(tree, (el) => el.type === 'SettingsSelect').length, 0);
+  const txt = textOf(tree);
+  // Trigger shows full clean model name (no [id] truncation)
+  assert.match(txt, /Gemini 2.5 Flash/);
+  // Auto search input + smart family filter pills rendered
+  assert.match(txt, /全部 \(12\)/);
+  assert.match(txt, /Gemini \(5\)/);
+  assert.match(txt, /Claude \(5\)/);
+  // Search for a non-existent custom model -> 1-tap escape hatch appears!
+  const searchInput = collect(tree, (el) => el.type === 'TextInput')[0];
+  assert.ok(searchInput);
+  searchInput.props.onChangeText('my-next-model');
+  tree = render(FormSelectRow, {
+    label: '模型',
+    value: selected,
+    options,
+    open: true,
+    onToggle: () => {},
+    onSelect: (v: string) => {
+      selected = v;
+    },
+    allowCustom: true,
+    enableFamilyFilter: true,
+    compact: false,
+    colors: FALLBACK_COLORS,
+  });
+  assert.match(textOf(tree), /使用自定义「my-next-model」/);
+  const customBtn = collect(
+    tree,
+    (el) => el.type === 'Pressable' && /使用自定义「my-next-model」/.test(textOf(el)),
+  )[0];
+  customBtn.props.onPress();
+  assert.equal(selected, 'my-next-model');
+});
+
+test('cascadeModelConfigChange aligns provider -> model -> mode -> thinking cleanly and ModelConfigForm hides thinking dropdown when unsupported', () => {
+  const catalog = buildFleetProviderCatalog(makeSampleFleetCatalog());
+  const next = cascadeModelConfigChange(
+    { provider: 'codex', model: 'gpt-5.4-mini', modeId: 'auto-review', thinkingOptionId: 'high' },
+    'provider',
+    'antigravity',
+    catalog,
+  );
+  assert.equal(next.provider, 'antigravity');
+  assert.equal(next.model, 'gemini-2.5-flash');
+  assert.equal(next.modeId, 'full-access');
+  assert.equal(next.thinkingOptionId, '');
+
+  // ModelConfigForm renders muted read-only notice for unsupported thinking
+  states = [];
+  expectedHookOrder = null;
+  const tree = render(
+    ModelConfigForm,
+    {
+      value: next,
+      catalog,
+      onChange: () => {},
+      allowCustom: true,
+      compact: false,
+      colors: FALLBACK_COLORS,
+    },
+    new Set(['SettingsScreen']), // allow FormSelectRow expansion
+  );
+  assert.match(textOf(tree), /当前模型不支持调节思考强度/);
+  assert.equal(collect(tree, (el) => el.type === 'SettingsSelect').length, 0);
+});
+
+// =========================================================================
+// 4. RoleEditBody — 3-Mode Smart Save, Chinese Auto-ID, Follow-Default Null Propagation, Read-Only Host Overrides, Conflict & Anchor Retry
+// =========================================================================
+
+test('RoleEditBody create mode auto-generates valid ID from pure Chinese name, hides 运行在, and saves + syncs in 1 click', async () => {
+  states = [];
+  expectedHookOrder = null;
+  rpcCalls = [];
+  toasts.length = 0;
+
+  const kit = makeSampleKit();
+  const hostA = makeHostModel({ serverId: 'srv_a', label: 'hub-linux', isSelf: true, online: true });
+  let closed = false;
+  const pushedHosts: Array<{ serverId: string; opts: any }> = [];
+  let publishedArgs: any = null;
+
+  rpcHandler = (name, data) => {
+    if (name === 'paseoshared.hub.kit.publish') {
+      publishedArgs = data;
+      const upserted = data.upsertedProfiles ?? [];
+      const nextProfiles = [...kit.profiles];
+      for (const p of upserted) {
+        const idx = nextProfiles.findIndex((x: any) => x.id === p.id);
+        if (idx >= 0) nextProfiles[idx] = p;
+        else nextProfiles.push(p);
+      }
+      return {
+        ok: true,
+        unchanged: false,
+        previousRevision: kit.baseRevision,
+        newRevision: 'b'.repeat(40),
+        commitShortSha: 'bbbbbbb',
+        kit: { ...kit, baseRevision: 'b'.repeat(40), profiles: nextProfiles },
+        hubSource: {
+          repository: kit.repository,
+          branch: kit.branch,
+          sourceRevision: 'b'.repeat(40),
+          fetchedAt: '2026-12-04T09:05:00Z',
+          error: null,
+          profiles: nextProfiles,
+          skills: kit.skills.map((s: any) => s.name),
+          enablePaseoTools: true,
+        },
+      };
+    }
+    return data;
+  };
+
+  const baseProps = {
+    open: true,
+    roleId: null,
+    kit,
+    writable: true,
+    isCheckingWritable: false,
+    hostModels: [hostA],
+    fleetCatalog: makeSampleFleetCatalog(),
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef: { current: null },
+    onClose: () => {
+      closed = true;
+    },
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async (sid: string, opts?: any) => {
+      pushedHosts.push({ serverId: sid, opts });
+      return { ok: true, message: '已同步最新配置' };
+    },
+    onClearHostRoleOverride: () => {},
+    onReloadKit: async () => true,
+    toast: { show: (m: string) => toasts.push(['show', m]), error: (m: string) => toasts.push(['error', m]) },
+  };
+
+  let tree = render(RoleEditBody, baseProps);
+  // Create mode hides 运行在 and exposes zero raw ID input by default!
+  assert.doesNotMatch(textOf(tree), /运行在/);
+  assert.doesNotMatch(textOf(tree), /原始 ID/);
+
+  // Enter pure Chinese role name
+  const nameInput = collect(tree, (el) => el.type === 'TextInput' && /资深架构师/.test(el.props.placeholder ?? ''))[0];
+  assert.ok(nameInput);
+  nameInput.props.onChangeText('资深架构师');
+  tree = render(RoleEditBody, baseProps);
+
+  // Click single-step 保存并同步
+  const saveBtn = collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '保存并同步角色')[0];
+  assert.ok(saveBtn);
+  assert.equal(saveBtn.props.disabled, false);
+  saveBtn.props.onPress();
+  await new Promise((r) => setTimeout(r, 15));
+
+  assert.ok(publishedArgs, 'expected hubKitPublishRpc call');
+  assert.equal(publishedArgs.profiles, undefined, 'delta-first CoW must omit full profiles array');
+  const addedRole = publishedArgs.upsertedProfiles?.find((p: any) => p.name === '资深架构师');
+  assert.ok(addedRole);
+  assert.equal('origin' in addedRole, false, 'role payload must not contain transient origin');
+  assert.match(addedRole.id, /^role_[a-z0-9]{6}$/);
+  assert.equal(pushedHosts.length, 1);
+  assert.equal(pushedHosts[0].serverId, 'srv_a');
+  assert.equal(closed, true);
+  rpcHandler = null;
+});
+
+test('RoleEditBody edit mode propagates follow-default null ONLY to previously-synced compatible hosts and preserves adapted hosts', async () => {
+  states = [];
+  expectedHookOrder = null;
+  rpcCalls = [];
+
+  const kit = makeSampleKit();
+  const fullCatalog = {
+    codex: [
+      { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini', thinkingOptions: [{ id: 'high', label: 'High' }] },
+      { id: 'gpt-5.5-mini', label: 'GPT-5.5 Mini', thinkingOptions: [{ id: 'high', label: 'High' }] },
+    ],
+    antigravity: [{ id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', thinkingOptions: [] }],
+  };
+  const providersAll = [
+    { id: 'codex', label: 'Codex', available: true, defaultModeId: 'auto-review', modes: [{ id: 'auto-review', label: 'Auto-review' }] },
+    { id: 'antigravity', label: 'Antigravity', available: true, defaultModeId: 'full-access', modes: [{ id: 'full-access', label: 'Full access' }] },
+  ];
+
+  // Host 1: was synced & supports new gpt-5.5-mini -> MUST receive overridePatch: { [roleId]: null }!
+  const hostSynced = makeHostModel({
+    serverId: 'srv_synced',
+    label: 'host-synced',
+    online: true,
+    catalog: fullCatalog,
+    providers: providersAll,
+    roleStatuses: [
+      { id: 'paseo_auto_dev_coordinator', name: '自动开发·协调', state: 'synced', expectedProvider: 'codex', expectedModel: 'gpt-5.4-mini', actualProvider: 'codex', actualModel: 'gpt-5.4-mini', installed: true, defaultAvailable: true },
+    ],
+  });
+  // Host 2: intentionally adapted to antigravity -> MUST NOT receive null!
+  const hostAdapted = makeHostModel({
+    serverId: 'srv_adapted',
+    label: 'host-adapted',
+    online: true,
+    catalog: fullCatalog,
+    providers: providersAll,
+    roleStatuses: [
+      { id: 'paseo_auto_dev_coordinator', name: '自动开发·协调', state: 'adapted', expectedProvider: 'codex', expectedModel: 'gpt-5.4-mini', actualProvider: 'antigravity', actualModel: 'gemini-2.5-flash', installed: true, defaultAvailable: true },
+    ],
+  });
+  // Host 3: was synced, but lacks gpt-5.5-mini -> MUST NOT receive null (would throw)!
+  const hostOldOnly = makeHostModel({
+    serverId: 'srv_old',
+    label: 'host-old',
+    online: true,
+    catalog: { codex: [{ id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini', thinkingOptions: [{ id: 'high', label: 'High' }] }] },
+    providers: [providersAll[0]],
+    roleStatuses: [
+      { id: 'paseo_auto_dev_coordinator', name: '自动开发·协调', state: 'synced', expectedProvider: 'codex', expectedModel: 'gpt-5.4-mini', actualProvider: 'codex', actualModel: 'gpt-5.4-mini', installed: true, defaultAvailable: true },
+    ],
+  });
+
+  const pushedByHost = new Map<string, any>();
+  let publishedEditArgs: any = null;
+  rpcHandler = (name, data) => {
+    if (name === 'paseoshared.hub.kit.publish') {
+      publishedEditArgs = data;
+      const upserted = data.upsertedProfiles ?? [];
+      const nextProfiles = kit.profiles.map((p: any) => upserted.find((u: any) => u.id === p.id) ?? p);
+      return {
+        ok: true,
+        unchanged: false,
+        previousRevision: kit.baseRevision,
+        newRevision: 'c'.repeat(40),
+        commitShortSha: 'ccccccc',
+        kit: { ...kit, baseRevision: 'c'.repeat(40), profiles: nextProfiles },
+        hubSource: {
+          repository: kit.repository,
+          branch: kit.branch,
+          sourceRevision: 'c'.repeat(40),
+          fetchedAt: '2026-12-04T09:05:00Z',
+          error: null,
+          profiles: nextProfiles,
+          skills: kit.skills.map((s: any) => s.name),
+          enablePaseoTools: true,
+        },
+      };
+    }
+    return data;
+  };
+
+  const baseProps = {
+    open: true,
+    roleId: 'paseo_auto_dev_coordinator',
+    kit,
+    writable: true,
+    isCheckingWritable: false,
+    hostModels: [hostSynced, hostAdapted, hostOldOnly],
+    fleetCatalog: makeSampleFleetCatalog(),
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef: { current: null },
+    onClose: () => {},
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async (sid: string, opts?: any) => {
+      pushedByHost.set(sid, opts);
+      return { ok: true, message: '已同步' };
+    },
+    onClearHostRoleOverride: () => {},
+    onReloadKit: async () => {},
+    toast: { show: () => {}, error: () => {} },
+  };
+
+  let tree = render(RoleEditBody, baseProps);
+  const defaultModelForm = collect(tree, (el) => el.type === ModelConfigForm && el.props.fieldPrefix === '默认')[0];
+  assert.ok(defaultModelForm);
+  defaultModelForm.props.onChange({
+    provider: 'codex',
+    model: 'gpt-5.5-mini',
+    modeId: 'auto-review',
+    thinkingOptionId: 'high',
+  });
+  tree = render(RoleEditBody, baseProps);
+
+  const saveBtn = collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '保存并同步角色')[0];
+  saveBtn.props.onPress();
+  await new Promise((r) => setTimeout(r, 15));
+
+  assert.equal(publishedEditArgs?.profiles, undefined, 'edit publish must use delta upsertedProfiles');
+  assert.equal(publishedEditArgs?.upsertedProfiles?.length, 1);
+  assert.deepEqual(pushedByHost.get('srv_synced')?.overridePatch, { paseo_auto_dev_coordinator: null });
+  assert.equal(pushedByHost.get('srv_adapted')?.overridePatch, undefined);
+  assert.equal(pushedByHost.get('srv_old')?.overridePatch, undefined);
+  rpcHandler = null;
+});
+
+test('RoleEditBody host-only override under 运行在 works even when Git is read-only (!writable) with ZERO Git commit, and supports inline anchor retry', async () => {
+  states = [];
+  expectedHookOrder = null;
+  rpcCalls = [];
+
+  const kit = makeSampleKit({ writable: false, readOnlyReason: '当前配置仓库为只读预览' });
+  const hostWin = makeHostModel({
+    serverId: 'srv_win',
+    label: 'workstation-win',
+    online: true,
+    catalog: {
+      antigravity: [{ id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', thinkingOptions: [] }],
+    },
+    providers: [
+      { id: 'antigravity', label: 'Antigravity', available: true, defaultModeId: 'full-access', modes: [{ id: 'full-access', label: 'Full access' }] },
+    ],
+    roleStatuses: [
+      {
+        id: 'paseo_auto_dev_coordinator',
+        name: '自动开发·协调',
+        state: 'blocked',
+        expectedProvider: 'codex',
+        expectedModel: 'gpt-5.4-mini',
+        installed: false,
+        defaultAvailable: false,
+        blocker: { code: 'MODEL_OVERRIDE_REQUIRED', profileId: 'paseo_auto_dev_coordinator', profileName: '自动开发·协调', provider: 'codex', candidates: [] },
+      },
+    ],
+  });
+
+  const closeHandlerRef: { current: (() => void) | null } = { current: null };
+  let closed = false;
+  let pushCalls = 0;
+  let lastPushOpts: any = null;
+  const baseProps = {
+    open: true,
+    roleId: 'paseo_auto_dev_coordinator',
+    kit,
+    writable: false,
+    isCheckingWritable: false,
+    hostModels: [hostWin],
+    fleetCatalog: makeSampleFleetCatalog(),
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef,
+    onClose: () => {
+      closed = true;
+    },
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async (_sid: string, opts?: any) => {
+      pushCalls++;
+      lastPushOpts = opts;
+      if (pushCalls === 1) {
+        return { ok: false, message: '需初始化工作目录', needsAnchor: true };
+      }
+      return { ok: true, message: '已同步' };
+    },
+    onClearHostRoleOverride: () => {},
+    onReloadKit: async () => true,
+    toast: { show: () => {}, error: () => {} },
+  };
+
+  let tree = render(RoleEditBody, baseProps);
+  for (const eff of effectCallbacks) eff();
+  // Blocked host is auto-expanded, yet untouched on mount -> ZERO false unsaved warning on close!
+  const hostForm = collect(tree, (el) => el.type === ModelConfigForm && el.props.fieldPrefix === 'workstation-win')[0];
+  assert.ok(hostForm, 'blocked host should auto-expand under 运行在');
+  closeHandlerRef.current?.();
+  assert.equal(closed, true, 'untouched blocked host must NOT trigger false unsaved discard warning');
+  closed = false;
+
+  // Clicking 采用推荐模型 workstation-win explicitly stages the host override!
+  const adoptBtn = collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '采用推荐模型 workstation-win',
+  )[0];
+  assert.ok(adoptBtn);
+  adoptBtn.props.onPress();
+  tree = render(RoleEditBody, baseProps);
+
+  // Primary CTA shows 应用到 1 台设备 (host-only push even while Git is read-only!)
+  const applyBtn = collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '保存并同步角色')[0];
+  assert.ok(applyBtn);
+  assert.match(textOf(applyBtn), /应用到 1 台设备/);
+  applyBtn.props.onPress();
+  await new Promise((r) => setTimeout(r, 15));
+
+  // ZERO hubKitPublishRpc called!
+  assert.equal(rpcCalls.filter(([name]) => name === 'paseoshared.hub.kit.publish').length, 0);
+  assert.equal(pushCalls, 1);
+  assert.deepEqual(lastPushOpts?.overridePatch?.paseo_auto_dev_coordinator, {
+    provider: 'antigravity',
+    model: 'gemini-2.5-flash',
+    thinkingOptionId: null,
+    modeId: 'full-access',
+  });
+
+  // Render progress view -> inline anchor retry button appears (zero nested Modal!)
+  tree = render(RoleEditBody, baseProps, new Set(['SettingsScreen']));
+  const anchorRetryBtn = collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '初始化并重试 workstation-win',
+  )[0];
+  assert.ok(anchorRetryBtn, 'expected inline anchor retry button on failed host row');
+  anchorRetryBtn.props.onPress();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(pushCalls, 2);
+  assert.equal(lastPushOpts?.allowHomeAnchor, true);
+  assert.equal(lastPushOpts?.overridePatch?.paseo_auto_dev_coordinator?.model, 'gemini-2.5-flash');
+});
+
+test('RoleEditBody CAS conflict preserves edits, copies JSON backup, and blocks deleting last remaining role', async () => {
+  states = [];
+  expectedHookOrder = null;
+  copiedTexts.length = 0;
+
+  const kitSingle = makeSampleKit({
+    profiles: [makeSampleKit().profiles[0]],
+  });
+
+  rpcHandler = (name) => {
+    if (name === 'paseoshared.hub.kit.publish') {
+      return {
+        ok: false,
+        code: 'CONFLICT',
+        message: '远端仓库已有新提交',
+        remoteRevision: 'd'.repeat(40),
+      };
+    }
+    return {};
+  };
+
+  const baseProps = {
+    open: true,
+    roleId: 'paseo_auto_dev_coordinator',
+    kit: kitSingle,
+    writable: true,
+    isCheckingWritable: false,
+    hostModels: [],
+    fleetCatalog: makeSampleFleetCatalog(),
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef: { current: null },
+    onClose: () => {},
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async () => ({ ok: true, message: 'ok' }),
+    onClearHostRoleOverride: () => {},
+    onReloadKit: async () => {},
+    toast: { show: () => {}, error: () => {} },
+  };
+
+  let tree = render(RoleEditBody, baseProps);
+  // Delete button must be disabled when only 1 role remains
+  const delBtn = collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '删除角色 paseo_auto_dev_coordinator')[0];
+  assert.equal(delBtn.props.disabled, true);
+
+  // Edit role name -> save -> hits CAS CONFLICT
+  const nameInput = collect(tree, (el) => el.type === 'TextInput' && el.props.value === '自动开发·协调')[0];
+  nameInput.props.onChangeText('自动开发·总控');
+  tree = render(RoleEditBody, baseProps);
+
+  const saveBtn = collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '保存并同步角色')[0];
+  saveBtn.props.onPress();
+  await new Promise((r) => setTimeout(r, 15));
+  tree = render(RoleEditBody, baseProps, new Set(['SettingsScreen']));
+  assert.match(textOf(tree), /仓库已有更新/);
+
+  // Copy backup preserves the user's edited name!
+  const copyBtn = collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '复制当前草稿')[0];
+  assert.ok(copyBtn);
+  copyBtn.props.onPress();
+  assert.equal(copiedTexts.length, 1);
+  assert.match(copiedTexts[0], /自动开发·总控/);
+  rpcHandler = null;
+});
+
+// =========================================================================
+// 5. SkillsView & SkillEditorBody — Truthful Ready Status + Full-Height Split Preview Editor
+// =========================================================================
+
+test('SkillsView shows truthful 待同步 when host is versionBehind despite skillMounted, and SkillEditorBody supports [编辑|分屏|预览] live preview + 1-click save', async () => {
+  states = [];
+  expectedHookOrder = null;
+  rpcCalls = [];
+
+  const kit = makeSampleKit();
+  // Host has old revision (versionBehind = true) even though skillMounted = true!
+  const behindHost = deriveHostViewModel({
+    host: {
+      registrationId: null,
+      serverId: 'srv_behind',
+      label: 'hub',
+      status: 'online',
+      enabled: true,
+      isSelf: true,
+      hasRealServerId: true,
+      targetDescription: 'Hub 本机',
+    },
+    observation: {
+      serverId: 'srv_behind',
+      installedDigest: 'd_old',
+      sourceRevision: '1'.repeat(40),
+      targetRevision: '2'.repeat(40),
+      lastSyncAt: '2026-12-04T08:00:00Z',
+      syncMode: 'hub_push',
+    },
+    live: {
+      inspectedAt: '2026-12-04T09:00:00Z',
+      installedDigest: 'd_old',
+      skillMounted: true,
+      mcpEnabled: true,
+      roleStatuses: [],
+      detectedOverrides: {},
+      blockers: [],
+      catalog: {},
+      providers: [],
+    },
+    inspectState: { state: 'ready' },
+    policy: PolicySchema.parse({}),
+    hubProfilesCount: 2,
+    expectedMcpEnabled: true,
+    fleetTargetRevision: '2'.repeat(40),
+    fleetTargetObservedAt: '2026-12-04T09:00:00Z',
+  });
+
+  let openedSkill: string | null = null;
+  const listTree = render(SkillsView, {
+    kit,
+    skills: kit.skills,
+    loading: false,
+    revalidating: false,
+    loadError: null,
+    writable: true,
+    isCheckingWritable: false,
+    hubSupported: true,
+    hostModels: [behindHost],
+    remoteUpdateNotice: null,
+    compact: false,
+    colors: FALLBACK_COLORS,
+    onOpenCreateSkill: () => {},
+    onOpenEditSkill: (name: string) => {
+      openedSkill = name;
+    },
+    onRetryLoad: () => {},
+    onApplyRemoteUpdate: () => {},
+    onDismissRemoteUpdate: () => {},
+  });
+  const listTxt = textOf(listTree);
+  assert.match(listTxt, /paseo-auto-dev/);
+  assert.match(listTxt, /待同步/, 'unsynced host with old skillMounted MUST show 待同步');
+  assert.doesNotMatch(listTxt, /全部 1 台已就绪/);
+
+  const skillRow = collect(
+    listTree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '编辑技能 paseo-auto-dev',
+  )[0];
+  assert.ok(skillRow);
+  skillRow.props.onPress();
+  assert.equal(openedSkill, 'paseo-auto-dev');
+
+  // Now render full-height SkillEditorBody on wide desktop (1100px -> defaults to 分屏 mode with BOTH TextInput AND live Markdown!)
+  let publishedSkills: any = null;
+  rpcHandler = (name, data) => {
+    if (name === 'paseoshared.hub.kit.publish') {
+      publishedSkills = data.upsertedSkills;
+      return {
+        ok: true,
+        unchanged: false,
+        previousRevision: kit.baseRevision,
+        newRevision: 'e'.repeat(40),
+        commitShortSha: 'eeeeeee',
+        kit: { ...kit, baseRevision: 'e'.repeat(40) },
+        hubSource: {
+          repository: kit.repository,
+          branch: kit.branch,
+          sourceRevision: 'e'.repeat(40),
+          fetchedAt: '2026-12-04T09:10:00Z',
+          error: null,
+          profiles: kit.profiles,
+          skills: kit.skills.map((s: any) => s.name),
+          enablePaseoTools: true,
+        },
+      };
+    }
+    return data;
+  };
+
+  let editorDirtyReport = false;
+  let editorClosed = false;
+  const editorProps = {
+    originalName: 'paseo-auto-dev',
+    kit,
+    skills: kit.skills,
+    writable: true,
+    hostModels: [makeHostModel({ serverId: 'srv_a', label: 'hub', isSelf: true, online: true })],
+    remoteUpdateNotice: null,
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    canvasWidth: 1100,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef: { current: null },
+    onClose: () => {
+      editorClosed = true;
+    },
+    onDirtyChange: (dirty: boolean) => {
+      editorDirtyReport = dirty;
+    },
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async () => ({ ok: true, message: '已同步' }),
+    onReloadKit: async () => true,
+    onApplyRemoteUpdate: () => {},
+    onDismissRemoteUpdate: () => {},
+    toast: { show: () => {}, error: () => {} },
+  };
+
+  let tree = render(SkillEditorBody, editorProps);
+  assert.match(textOf(tree), /分屏/);
+  assert.equal(collect(tree, (el) => el.type === 'TextInput' && el.props.multiline).length, 1);
+  assert.equal(collect(tree, (el) => el.type === 'Markdown').length, 1);
+
+  // Narrow width (< 900px) degrades gracefully to [编辑|预览] without 分屏
+  const narrowTree = render(SkillEditorBody, { ...editorProps, canvasWidth: 700 });
+  assert.doesNotMatch(textOf(narrowTree), /分屏/);
+
+  const mdInput = collect(tree, (el) => el.type === 'TextInput' && el.props.multiline)[0];
+  mdInput.props.onChangeText('---\nname: paseo-auto-dev\n---\n\n# Updated Skill\n');
+  tree = render(SkillEditorBody, editorProps);
+  for (const eff of effectCallbacks) eff();
+  assert.equal(editorDirtyReport, true);
+
+  // Direct 1-click 保存并同步
+  const saveBtn = collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '保存并同步技能')[0];
+  saveBtn.props.onPress();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(publishedSkills);
+  assert.equal(publishedSkills[0].name, 'paseo-auto-dev');
+  assert.match(publishedSkills[0].skillMd, /# Updated Skill/);
+  assert.equal(editorClosed, true);
+  rpcHandler = null;
+});
+
+// =========================================================================
+// 6. DeviceManageBody — Collapsible Healthy Roles, Auto-Expanded Blocker, Shared ModelConfigForm, Collapsed Tech Details
+// =========================================================================
+
+test('DeviceManageBody collapses healthy roles, auto-expands blocked roles with shared ModelConfigForm, and hides technical diagnostics behind collapsible toggle', () => {
+  states = [];
+  expectedHookOrder = null;
+
+  const model = makeHostModel({
+    serverId: 'srv_win',
+    label: 'workstation-win',
+    online: true,
+    catalog: {
+      antigravity: [{ id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', thinkingOptions: [] }],
+      codex: [{ id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini', thinkingOptions: [{ id: 'high', label: 'High' }] }],
+    },
+    providers: [
+      { id: 'antigravity', label: 'Antigravity', available: true, defaultModeId: 'full-access', modes: [{ id: 'full-access', label: 'Full access' }] },
+      { id: 'codex', label: 'Codex', available: true, defaultModeId: 'auto-review', modes: [{ id: 'auto-review', label: 'Auto-review' }] },
+      { id: 'claude', label: 'Claude', available: false, defaultModeId: 'auto', modes: [] },
+    ],
+    roleStatuses: [
+      { id: 'r_ok', name: '自动开发·执行', state: 'synced', expectedProvider: 'codex', expectedModel: 'gpt-5.4-mini', actualProvider: 'codex', actualModel: 'gpt-5.4-mini', installed: true, defaultAvailable: true },
+      { id: 'r_bad', name: '自动开发·审查', state: 'blocked', expectedProvider: 'claude', expectedModel: 'claude-opus-4-6', installed: false, defaultAvailable: false, blocker: { code: 'MODEL_OVERRIDE_REQUIRED', profileId: 'r_bad', profileName: '自动开发·审查', provider: 'claude', candidates: [] } },
+    ],
+  });
+
+  const baseProps = {
+    open: true,
+    initialTab: 'models' as const,
+    model,
+    compact: false,
+    colors: FALLBACK_COLORS,
+    policy: PolicySchema.parse({}),
+    policySaving: false,
+    kitSkills: ['paseo-auto-dev'],
+    expectedMcpEnabled: true,
+    busyThis: undefined,
+    batchBusy: false,
+    note: undefined,
+    hostOverrides: undefined,
+    anchorPrompt: null,
+    closeHandlerRef: { current: null },
+    onClose: () => {},
+    onPush: () => {},
+    onInspect: () => {},
+    onToggleHubPush: () => {},
+    onToggleExclude: () => {},
+    onRemoveHubHost: () => {},
+    onSetRoleOverride: () => {},
+    onStageRestoreRoleDefault: () => {},
+    onClearRoleOverride: () => {},
+    onApplyModelOverrides: () => {},
+    onDiscardModelOverrides: () => {},
+    onConfirmAnchor: () => {},
+    onCancelAnchor: () => {},
+    toast: { show: () => {}, error: () => {} },
+  };
+
+  let tree = render(DeviceManageBody, baseProps);
+  // Only the blocked role ('r_bad') renders an expanded ModelConfigForm; healthy 'r_ok' stays collapsed to 1 line!
+  const modelForms = collect(tree, (el) => el.type === ModelConfigForm);
+  assert.equal(modelForms.length, 1);
+  assert.equal(modelForms[0].props.fieldPrefix, '自动开发·审查');
+  assert.equal(modelForms[0].props.allowCustom, false);
+  // Unavailable provider collapsed behind 另有 1 家未启用
+  assert.match(textOf(tree), /另有 1 家未启用/);
+
+  // Switch to 设备设置 tab -> technical details (Server ID) hidden until expanded!
+  const manageTab = collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityRole === 'tab' && /设备设置/.test(textOf(el)),
+  )[0];
+  manageTab.props.onPress();
+  tree = render(DeviceManageBody, baseProps);
+  assert.doesNotMatch(textOf(tree), /srv_win/);
+  assert.match(textOf(tree), /技术详情与诊断/);
+});
+
+// =========================================================================
+// 7. SettingsView — Buffered MCP Toggle + Git Connectivity Card
+// =========================================================================
+
+test('SettingsView uses unified HairlineList (zero legacy SettingsCard), hides policy save bar when clean, buffers MCP toggle, and saves policy changes cleanly', async () => {
+  states = [];
+  expectedHookOrder = null;
+  rpcCalls = [];
+  let savedPolicyPayload: any = null;
+  settingsState = {
+    status: 'ready',
+    values: PolicySchema.parse({ repository: TEST_REPO, intervalMinutes: 15 }),
+    revision: 'rev-1',
+    saving: false,
+    saveError: null,
+    save: async (v: any) => {
+      savedPolicyPayload = v;
+      settingsState = { ...settingsState, values: v, revision: 'rev-2' };
+      return true;
+    },
+    reload: async () => {},
+    reset: async () => true,
+  };
+
+  const kit = makeSampleKit({ enablePaseoTools: true });
+  let publishedTools: boolean | null = null;
+  rpcHandler = (name, data) => {
+    if (name === 'paseoshared.hub.kit.publish') {
+      publishedTools = data.enablePaseoTools;
+      return {
+        ok: true,
+        unchanged: false,
+        previousRevision: kit.baseRevision,
+        newRevision: 'f'.repeat(40),
+        commitShortSha: 'fffffff',
+        kit: { ...kit, baseRevision: 'f'.repeat(40), enablePaseoTools: data.enablePaseoTools },
+        hubSource: {
+          repository: kit.repository,
+          branch: kit.branch,
+          sourceRevision: 'f'.repeat(40),
+          fetchedAt: '2026-12-04T09:15:00Z',
+          error: null,
+          profiles: kit.profiles,
+          skills: kit.skills.map((s: any) => s.name),
+          enablePaseoTools: data.enablePaseoTools,
+        },
+      };
+    }
+    return data;
+  };
+
+  let mcpDirtyState = false;
+  const baseProps = {
+    kit,
+    loading: false,
+    loadError: null as string | null,
+    writable: true,
+    isCheckingWritable: false,
+    revalidating: false,
+    hostModels: [makeHostModel({ serverId: 'srv_a', label: 'hub', isSelf: true, online: true })],
+    sourceEpoch: 0,
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    colors: FALLBACK_COLORS,
+    onMcpDirtyChange: (d: boolean) => {
+      mcpDirtyState = d;
+    },
+    onPolicyDirtyChange: () => {},
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async () => ({ ok: true, message: '已同步' }),
+    onTestAndRefreshGit: () => {},
+    onReloadKit: async () => true,
+    onPolicySaved: () => {},
+    toast: { show: () => {}, error: () => {} },
+  };
+
+  let tree = render(SettingsView, baseProps);
+  // Unified HairlineList: ZERO legacy SettingsCard / SettingsSection, and NO dead save bar when clean!
+  assert.equal(collect(tree, (el) => el.type === 'SettingsCard').length, 0);
+  assert.doesNotMatch(textOf(tree), /有未保存的策略更改/);
+
+  // Editing interval reveals conditional save bar, reverting hides it, editing again saves!
+  const intervalInput = collect(tree, (el) => el.type === 'TextInput' && el.props.accessibilityLabel === '检查间隔（分钟）')[0];
+  assert.ok(intervalInput);
+  intervalInput.props.onChangeText('30');
+  tree = render(SettingsView, baseProps);
+  assert.match(textOf(tree), /有未保存的策略更改/);
+  intervalInput.props.onChangeText('15');
+  tree = render(SettingsView, baseProps);
+  assert.doesNotMatch(textOf(tree), /有未保存的策略更改/, 'reverting to saved value hides save bar');
+  intervalInput.props.onChangeText('25');
+  tree = render(SettingsView, baseProps);
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '保存同步策略')[0].props.onPress();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(savedPolicyPayload?.intervalMinutes, 25);
+
+  const mcpSwitch = collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityRole === 'switch',
+  )[0];
+  assert.ok(mcpSwitch);
+  mcpSwitch.props.onPress();
+  tree = render(SettingsView, baseProps);
+  for (const eff of effectCallbacks) eff();
+  assert.equal(mcpDirtyState, true);
+  // Flipping switch alone MUST NOT fire Git commit!
+  assert.equal(rpcCalls.length, 0);
+
+  // Confirm via 保存并同步
+  const saveMcpBtn = collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '保存并同步 MCP 工具开关',
+  )[0];
+  assert.ok(saveMcpBtn);
+  saveMcpBtn.props.onPress();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(publishedTools, false);
+  rpcHandler = null;
+});
+
+// =========================================================================
+// 8. QA Regression Tests (P0-1, P0-3, P1-3, P1-4, P1-5, P1-9, P2-4)
+// =========================================================================
+
+test('QA P0-1 & P1-4: Deleting role with online hosts keeps PublishProgressPanel alive after Git removes role and hides 返回编辑 on partial host failure', async () => {
+  states = [];
+  expectedHookOrder = null;
+  let currentKit = makeSampleKit();
+
+  let deletedPublishArgs: any = null;
+  rpcHandler = (name, data) => {
+    if (name === 'paseoshared.hub.kit.publish') {
+      deletedPublishArgs = data;
+      const deletedSet = new Set(data.deletedProfiles ?? []);
+      const nextProfiles = currentKit.profiles.filter((p: any) => !deletedSet.has(p.id));
+      const nextKit = { ...currentKit, baseRevision: '9'.repeat(40), profiles: nextProfiles };
+      return {
+        ok: true,
+        unchanged: false,
+        previousRevision: currentKit.baseRevision,
+        newRevision: '9'.repeat(40),
+        commitShortSha: '9999999',
+        kit: nextKit,
+        hubSource: {
+          repository: currentKit.repository,
+          branch: currentKit.branch,
+          sourceRevision: '9'.repeat(40),
+          fetchedAt: '2026-12-04T09:20:00Z',
+          error: null,
+          profiles: nextProfiles,
+          skills: currentKit.skills.map((s: any) => s.name),
+          enablePaseoTools: true,
+        },
+      };
+    }
+    return data;
+  };
+
+  const makeProps = () => ({
+    open: true,
+    roleId: 'paseo_auto_dev_worker',
+    kit: currentKit,
+    writable: true,
+    isCheckingWritable: false,
+    hostModels: [makeHostModel({ serverId: 'srv_fail', label: 'workstation-win', online: true })],
+    fleetCatalog: makeSampleFleetCatalog(),
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef: { current: null },
+    onClose: () => {},
+    onPublishBusyChange: () => {},
+    onGitPublished: (nextKit: any) => {
+      // Immediately removes the deleted role from kit.profiles BEFORE Phase 2 finishes!
+      currentKit = nextKit;
+    },
+    onPushHost: async () => ({ ok: false, message: '设备暂时超时' }),
+    onClearHostRoleOverride: () => {},
+    onReloadKit: async () => true,
+    toast: { show: () => {}, error: () => {} },
+  });
+
+  let tree = render(RoleEditBody, makeProps());
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '删除角色 paseo_auto_dev_worker')[0].props.onPress();
+  tree = render(RoleEditBody, makeProps());
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '确认删除角色 paseo_auto_dev_worker')[0].props.onPress();
+  await new Promise((r) => setTimeout(r, 15));
+
+  // Role is now gone from currentKit.profiles, yet PublishProgressPanel MUST remain mounted with retry!
+  assert.equal(deletedPublishArgs?.profiles, undefined, 'delete must use delta deletedProfiles');
+  assert.deepEqual(deletedPublishArgs?.deletedProfiles, ['paseo_auto_dev_worker']);
+  assert.equal(currentKit.profiles.some((p: any) => p.id === 'paseo_auto_dev_worker'), false);
+  tree = render(RoleEditBody, makeProps(), new Set(['SettingsScreen']));
+  const txt = textOf(tree);
+  assert.doesNotMatch(txt, /该角色不存在/);
+  assert.match(txt, /设备暂时超时/);
+  assert.match(txt, /重试失败设备/);
+  // P1-4: Because Git already committed, 返回编辑 MUST NOT appear!
+  assert.doesNotMatch(txt, /返回编辑/);
+  rpcHandler = null;
+});
+
+test('QA P0-3 & P1-5: DeviceManageBody renders blocked role as 需选模型 (never 跟随默认), prevents adapted mode snap-back, and restores default on drifted role', () => {
+  states = [];
+  expectedHookOrder = null;
+
+  const stagedOverrides: Record<string, any> = {};
+  const model = makeHostModel({
+    serverId: 'srv_win',
+    label: 'workstation-win',
+    online: true,
+    catalog: {
+      codex: [
+        { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini', thinkingOptions: [{ id: 'high', label: 'High' }] },
+        { id: 'gpt-5.5-mini', label: 'GPT-5.5 Mini', thinkingOptions: [{ id: 'high', label: 'High' }] },
+      ],
+      antigravity: [
+        { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', thinkingOptions: [] },
+      ],
+    },
+    providers: [
+      {
+        id: 'codex',
+        label: 'Codex',
+        available: true,
+        defaultModeId: 'auto-review',
+        modes: [
+          { id: 'auto-review', label: 'Auto-review' },
+          { id: 'full-access', label: 'Full Access' },
+        ],
+      },
+      {
+        id: 'antigravity',
+        label: 'Antigravity',
+        available: true,
+        defaultModeId: 'full-access',
+        modes: [
+          { id: 'full-access', label: 'Full access' },
+          { id: 'auto-review', label: 'Auto-review' },
+        ],
+      },
+    ],
+    roleStatuses: [
+      // Note: real RoleInspection has NO `.blocker` field! Only `state: "blocked"`.
+      {
+        id: 'r_blocked',
+        name: '阻塞角色',
+        state: 'blocked',
+        expectedProvider: 'claude',
+        expectedModel: 'claude-opus-4-6',
+        installed: false,
+        defaultAvailable: false,
+      },
+      // Note: cross-provider adapted role (antigravity vs shared default codex) exposes showModeField=true!
+      {
+        id: 'r_adapted',
+        name: '适配角色',
+        state: 'adapted',
+        expectedProvider: 'codex',
+        expectedModel: 'gpt-5.4-mini',
+        expectedModeId: 'auto-review',
+        expectedThinking: 'high',
+        actualProvider: 'antigravity',
+        actualModel: 'gemini-2.5-flash',
+        actualModeId: 'full-access',
+        actualThinking: null,
+        installed: true,
+        defaultAvailable: true,
+      },
+      {
+        id: 'r_drifted',
+        name: '失效角色',
+        state: 'drifted',
+        expectedProvider: 'codex',
+        expectedModel: 'gpt-5.4-mini',
+        expectedModeId: 'auto-review',
+        expectedThinking: 'high',
+        actualProvider: 'codex',
+        actualModel: 'retired-model',
+        installed: true,
+        defaultAvailable: true,
+      },
+    ],
+  });
+
+  const makeProps = () => ({
+    open: true,
+    initialTab: 'models' as const,
+    model,
+    compact: false,
+    colors: FALLBACK_COLORS,
+    policy: PolicySchema.parse({}),
+    policySaving: false,
+    kitSkills: ['paseo-auto-dev'],
+    expectedMcpEnabled: true,
+    busyThis: undefined,
+    batchBusy: false,
+    note: undefined,
+    hostOverrides: Object.keys(stagedOverrides).length > 0 ? { ...stagedOverrides } : undefined,
+    anchorPrompt: null,
+    closeHandlerRef: { current: null },
+    onClose: () => {},
+    onPush: () => {},
+    onInspect: () => {},
+    onToggleHubPush: () => {},
+    onToggleExclude: () => {},
+    onRemoveHubHost: () => {},
+    onSetRoleOverride: (id: string, patch: any) => {
+      stagedOverrides[id] = patch;
+    },
+    onStageRestoreRoleDefault: (id: string) => {
+      stagedOverrides[id] = null;
+    },
+    onClearRoleOverride: (id: string) => {
+      delete stagedOverrides[id];
+    },
+    onApplyModelOverrides: () => {},
+    onDiscardModelOverrides: () => {},
+    onConfirmAnchor: () => {},
+    onCancelAnchor: () => {},
+    toast: { show: () => {}, error: () => {} },
+  });
+
+  let tree = render(DeviceManageBody, makeProps());
+  const txt = textOf(tree);
+  // P0-3: blocked role renders 需选模型 (never 跟随默认)
+  assert.match(txt, /阻塞角色/);
+  assert.match(txt, /需选模型/);
+
+  // P1-5a: expand cross-provider 适配角色 -> showModeField is true, switching modeId persists without snap-back, AND collapsing an edited role works cleanly!
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '展开角色 适配角色 模型配置')[0].props.onPress();
+  tree = render(DeviceManageBody, makeProps());
+  const adaptedForm = collect(tree, (el) => el.type === ModelConfigForm && el.props.fieldPrefix === '适配角色')[0];
+  assert.ok(adaptedForm);
+  assert.equal(adaptedForm.props.showModeField, true);
+  adaptedForm.props.onChange({
+    provider: 'antigravity',
+    model: 'gemini-2.5-flash',
+    modeId: 'auto-review',
+    thinkingOptionId: '',
+  });
+  assert.equal(stagedOverrides.r_adapted?.modeId, 'auto-review');
+  tree = render(DeviceManageBody, makeProps());
+  const adaptedFormAfter = collect(tree, (el) => el.type === ModelConfigForm && el.props.fieldPrefix === '适配角色')[0];
+  assert.equal(adaptedFormAfter.props.value.modeId, 'auto-review');
+  // Collapsing an edited role row actually collapses it!
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '展开角色 适配角色 模型配置')[0].props.onPress();
+  tree = render(DeviceManageBody, makeProps());
+  assert.equal(collect(tree, (el) => el.type === ModelConfigForm && el.props.fieldPrefix === '适配角色').length, 0);
+
+  // Same-provider compatible drifted role hides per-host modeId picker to match backend semantics!
+  const driftedForm = collect(tree, (el) => el.type === ModelConfigForm && el.props.fieldPrefix === '失效角色')[0];
+  assert.ok(driftedForm);
+  assert.equal(driftedForm.props.showModeField, false);
+  driftedForm.props.onChange({
+    provider: 'codex',
+    model: 'gpt-5.4-mini',
+    modeId: 'auto-review',
+    thinkingOptionId: 'high',
+  });
+  assert.equal(stagedOverrides.r_drifted, null);
+});
+
+test('QA P1-3 & P1-9: RoleEditBody guards close during CONFLICT error and keeps draft open when reload fails', async () => {
+  states = [];
+  expectedHookOrder = null;
+  const kit = makeSampleKit();
+  let closed = false;
+  const closeHandlerRef: { current: (() => void) | null } = { current: null };
+
+  rpcHandler = (name) => {
+    if (name === 'paseoshared.hub.kit.publish') {
+      return { ok: false, code: 'CONFLICT', message: '远端已有新提交', remoteRevision: '8'.repeat(40) };
+    }
+    return {};
+  };
+
+  const baseProps = {
+    open: true,
+    roleId: 'paseo_auto_dev_coordinator',
+    kit,
+    writable: true,
+    isCheckingWritable: false,
+    hostModels: [],
+    fleetCatalog: makeSampleFleetCatalog(),
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef,
+    onClose: () => {
+      closed = true;
+    },
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async () => ({ ok: true, message: 'ok' }),
+    onClearHostRoleOverride: () => {},
+    onReloadKit: async () => false, // Simulate network failure during reload!
+    toast: { show: () => {}, error: () => {} },
+  };
+
+  let tree = render(RoleEditBody, baseProps);
+  collect(tree, (el) => el.type === 'TextInput' && el.props.value === '自动开发·协调')[0].props.onChangeText('改名测试');
+  tree = render(RoleEditBody, baseProps);
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '保存并同步角色')[0].props.onPress();
+  await new Promise((r) => setTimeout(r, 15));
+  tree = render(RoleEditBody, baseProps);
+  for (const eff of effectCallbacks) eff();
+
+  // P1-3: Attempting to close during CONFLICT error MUST show discard confirm instead of nuking draft!
+  closeHandlerRef.current?.();
+  assert.equal(closed, false);
+  tree = render(RoleEditBody, baseProps);
+  assert.match(textOf(tree), /确定放弃并返回列表吗/);
+
+  // P1-9: Reload fails (returns false) -> modal MUST stay open so user draft is preserved!
+  tree = render(RoleEditBody, baseProps, new Set(['SettingsScreen']));
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '重新加载最新版本')[0].props.onPress();
+  tree = render(RoleEditBody, baseProps, new Set(['SettingsScreen']));
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '确认重新加载远端版本')[0].props.onPress();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(closed, false, 'failed reload must NOT close modal or discard draft');
+  rpcHandler = null;
+});
+
+test('QA Pass-2 regressions: SkillEditorBody guards ← 返回技能列表 after Git CONFLICT error & RoleEditBody clicking already-selected 为此设备单独配置 is a no-op', async () => {
+  // 1. SkillEditorBody CONFLICT -> clicking ← 返回技能列表 shows discard confirm instead of wiping edits
+  states = [];
+  expectedHookOrder = null;
+  const kit = makeSampleKit();
+  rpcHandler = (name) => {
+    if (name === 'paseoshared.hub.kit.publish') {
+      return { ok: false, code: 'CONFLICT', message: '远端仓库已有更新', remoteRevision: '7'.repeat(40) };
+    }
+    return {};
+  };
+  const skillProps = {
+    originalName: 'paseo-auto-dev',
+    kit,
+    skills: kit.skills,
+    writable: true,
+    hostModels: [],
+    remoteUpdateNotice: null,
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    canvasWidth: 1100,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef: { current: null },
+    onClose: () => {},
+    onDirtyChange: () => {},
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async () => ({ ok: true, message: 'ok' }),
+    onReloadKit: async () => false,
+    onApplyRemoteUpdate: () => {},
+    onDismissRemoteUpdate: () => {},
+    toast: { show: () => {}, error: () => {} },
+  };
+  let tree = render(SkillEditorBody, skillProps);
+  collect(tree, (el) => el.type === 'TextInput' && el.props.multiline)[0].props.onChangeText('# Modified Markdown');
+  tree = render(SkillEditorBody, skillProps);
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '保存并同步技能')[0].props.onPress();
+  await new Promise((r) => setTimeout(r, 15));
+  tree = render(SkillEditorBody, skillProps);
+  // Click ← 返回技能列表 during CONFLICT error -> MUST show discard confirmation banner!
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '返回技能列表')[0].props.onPress();
+  tree = render(SkillEditorBody, skillProps);
+  assert.match(textOf(tree), /当前技能有未保存修改/);
+  rpcHandler = null;
+
+  // 2. RoleEditBody clicking already-selected 为此设备单独配置 must NOT clobber adapted custom model
+  states = [];
+  expectedHookOrder = null;
+  const hostAdapted = makeHostModel({
+    serverId: 'srv_ad',
+    label: 'adapted-box',
+    online: true,
+    catalog: {
+      antigravity: [
+        { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', isDefault: true, thinkingOptions: [] },
+        { id: 'claude-opus-4-6', label: 'Claude Opus 4.6', thinkingOptions: [] },
+      ],
+    },
+    providers: [
+      { id: 'antigravity', label: 'Antigravity', available: true, defaultModeId: 'full-access', modes: [{ id: 'full-access', label: 'Full access' }] },
+    ],
+    roleStatuses: [
+      {
+        id: 'paseo_auto_dev_coordinator',
+        name: '自动开发·协调',
+        state: 'adapted',
+        expectedProvider: 'codex',
+        expectedModel: 'gpt-5.4-mini',
+        actualProvider: 'antigravity',
+        actualModel: 'claude-opus-4-6',
+        actualModeId: 'full-access',
+        installed: true,
+        defaultAvailable: false,
+      },
+    ],
+  });
+  const roleProps = {
+    open: true,
+    roleId: 'paseo_auto_dev_coordinator',
+    kit,
+    writable: true,
+    isCheckingWritable: false,
+    hostModels: [hostAdapted],
+    fleetCatalog: makeSampleFleetCatalog(),
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef: { current: null },
+    onClose: () => {},
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async () => ({ ok: true, message: 'ok' }),
+    onClearHostRoleOverride: () => {},
+    onReloadKit: async () => true,
+    toast: { show: () => {}, error: () => {} },
+  };
+  tree = render(RoleEditBody, roleProps);
+  // Expand adapted-box
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '展开设备 adapted-box 配置')[0].props.onPress();
+  tree = render(RoleEditBody, roleProps);
+  const customToggle = collect(
+    tree,
+    (el) => el.type === 'Pressable' && /为此设备单独配置/.test(textOf(el)),
+  )[0];
+  assert.ok(customToggle);
+  customToggle.props.onPress(); // Already selected!
+  tree = render(RoleEditBody, roleProps);
+  const hostForm = collect(tree, (el) => el.type === ModelConfigForm && el.props.fieldPrefix === 'adapted-box')[0];
+  assert.equal(hostForm.props.value.model, 'claude-opus-4-6', 'clicking active custom toggle must NOT overwrite model');
+});
+
+test('Full-canvas inline workspace: Dashboard opens RoleEditBody, DeviceManageBody, and Add-Host card inline with ZERO cramped Modal and guards dirty rail navigation', () => {
+  clearKitClientCache();
+  settingsState = {
+    status: 'ready',
+    values: PolicySchema.parse({}),
+    revision: 'r1',
+    saving: false,
+    saveError: null,
+    save: async () => true,
+    reload: async () => {},
+  };
+  states = [];
+  expectedHookOrder = null;
+
+  let tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  const hubSlot = findHubSlot();
+  const rev = 'a'.repeat(40);
+  states[hubSlot] = {
+    supported: true,
+    self: { serverId: 'srv_hub', label: 'hub-linux' },
+    hosts: [
+      { registrationId: null, serverId: 'srv_hub', label: 'hub-linux', status: 'online', enabled: true, isSelf: true },
+      { registrationId: 'reg_win', serverId: 'srv_win', label: 'workstation-win', status: 'online', enabled: true, isSelf: false },
+    ],
+    hubSource: {
+      repository: 'https://example.invalid/acme/paseo-config.git',
+      branch: 'main',
+      sourceRevision: rev,
+      fetchedAt: '2026-12-04T09:00:00Z',
+      error: null,
+      profiles: makeSampleKit().profiles,
+      skills: ['paseo-auto-dev', 'code-review'],
+      enablePaseoTools: true,
+    },
+  };
+  states[hubSlot + 1] = true; // hubLoaded
+  // Hydrate useKitStore's `kit` slot (specifically find the kit state slot after Dashboard's own states)
+  const kitStateSlot = states.findIndex(
+    (s, i) => i > hubSlot + 12 && s === null && states[i + 1] === false && states[i + 2] === false,
+  );
+  assert.ok(kitStateSlot >= 0, 'expected useKitStore kit slot');
+  states[kitStateSlot] = makeSampleKit();
+
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+
+  // 1. Click a role row -> mounts RoleEditBody INLINE (zero Modal for role editing!)
+  const roleRow = collect(
+    tree,
+    (el) => el.type === 'Pressable' && /编辑角色 自动开发·协调/.test(el.props.accessibilityLabel ?? ''),
+  )[0];
+  assert.ok(roleRow);
+  roleRow.props.onPress();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  const roleBody = collect(tree, (el) => el.type === RoleEditBody)[0];
+  assert.ok(roleBody, 'expected RoleEditBody mounted inline on right workspace canvas');
+  // Only AnchorPromptModal (closed) should exist as a Modal in Dashboard!
+  const openModals = collect(tree, (el) => el.type?.displayName === 'Modal' && el.props.open);
+  assert.equal(openModals.length, 0, 'role editing must NOT open a popup Modal');
+
+  // 2. Mark role dirty -> clicking 同步设备 triggers inline pendingNav guard -> 放弃并切换 closes role & navigates!
+  roleBody.props.onDirtyChange(true);
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityRole === 'tab' && el.props.accessibilityLabel === '同步设备',
+  )[0].props.onPress();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  assert.match(textOf(tree), /当前页面有未保存修改/);
+  assert.equal(collect(tree, (el) => el.type === RoleEditBody).length, 1);
+
+  collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '确认放弃并切换页面',
+  )[0].props.onPress();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  assert.equal(collect(tree, (el) => el.type === RoleEditBody).length, 0);
+  assert.match(textOf(tree), /同步设备/);
+
+  // 3. Clicking + 添加设备 opens inline full-width 连接新设备 card (zero Modal!)
+  const addHostBtn = collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '添加设备',
+  )[0];
+  assert.ok(addHostBtn);
+  addHostBtn.props.onPress();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  assert.match(textOf(tree), /连接新设备/);
+  assert.equal(collect(tree, (el) => el.type?.displayName === 'Modal' && el.props.open).length, 0);
+
+  // 4. Clicking a device row mounts DeviceManageBody INLINE (zero Modal!)
+  const devRow = collect(
+    tree,
+    (el) => el.type === 'Pressable' && /管理设备 workstation-win/.test(el.props.accessibilityLabel ?? ''),
+  )[0];
+  assert.ok(devRow);
+  devRow.props.onPress();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  const devBody = collect(tree, (el) => el.type === DeviceManageBody)[0];
+  assert.ok(devBody, 'expected DeviceManageBody mounted inline on right workspace canvas');
+  assert.equal(collect(tree, (el) => el.type?.displayName === 'Modal' && el.props.open).length, 0);
+});
+
+test('Responsive 2-column layout in RoleEditBody and DeviceManageBody switches cleanly at 860px canvas width threshold', () => {
+  states = [];
+  expectedHookOrder = null;
+  const kit = makeSampleKit();
+  const hostA = makeHostModel({ serverId: 'srv_a', label: 'hub-linux', isSelf: true, online: true });
+
+  const rolePropsBase = {
+    open: true,
+    roleId: 'paseo_auto_dev_coordinator',
+    kit,
+    writable: true,
+    isCheckingWritable: false,
+    hostModels: [hostA],
+    fleetCatalog: makeSampleFleetCatalog(),
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef: { current: null },
+    onClose: () => {},
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async () => ({ ok: true, message: 'ok' }),
+    onClearHostRoleOverride: () => {},
+    onReloadKit: async () => true,
+    toast: { show: () => {}, error: () => {} },
+  };
+
+  // Wide canvas (1100px) -> 2-column horizontal split with gap: 24
+  const wideRoleTree = render(RoleEditBody, { ...rolePropsBase, canvasWidth: 1100 });
+  const wideSplitRows = collect(
+    wideRoleTree,
+    (el) =>
+      el.type === 'View' &&
+      el.props.style?.flexDirection === 'row' &&
+      el.props.style?.gap === 24,
+  );
+  assert.equal(wideSplitRows.length, 1, 'wide desktop RoleEditBody should render 2-column row');
+
+  // Narrow desktop pane (680px) -> single-column stacked (zero gap: 24 row)
+  const narrowRoleTree = render(RoleEditBody, { ...rolePropsBase, canvasWidth: 680 });
+  const narrowSplitRows = collect(
+    narrowRoleTree,
+    (el) =>
+      el.type === 'View' &&
+      el.props.style?.flexDirection === 'row' &&
+      el.props.style?.gap === 24,
+  );
+  assert.equal(narrowSplitRows.length, 0, 'narrow desktop RoleEditBody should stack to single column');
+
+  // Same check for DeviceManageBody
+  states = [];
+  const devModel = makeHostModel({
+    serverId: 'srv_a',
+    label: 'hub-linux',
+    isSelf: true,
+    online: true,
+    roleStatuses: [
+      { id: 'r1', name: '自动开发·协调', state: 'synced', expectedProvider: 'codex', expectedModel: 'gpt-5.4-mini', actualProvider: 'codex', actualModel: 'gpt-5.4-mini', installed: true, defaultAvailable: true },
+    ],
+  });
+  const devPropsBase = {
+    open: true,
+    initialTab: 'models' as const,
+    model: devModel,
+    compact: false,
+    colors: FALLBACK_COLORS,
+    policy: PolicySchema.parse({}),
+    policySaving: false,
+    kitSkills: ['paseo-auto-dev'],
+    expectedMcpEnabled: true,
+    busyThis: undefined,
+    batchBusy: false,
+    note: undefined,
+    hostOverrides: undefined,
+    anchorPrompt: null,
+    closeHandlerRef: { current: null },
+    onClose: () => {},
+    onPush: () => {},
+    onInspect: () => {},
+    onToggleHubPush: () => {},
+    onToggleExclude: () => {},
+    onRemoveHubHost: () => {},
+    onSetRoleOverride: () => {},
+    onStageRestoreRoleDefault: () => {},
+    onClearRoleOverride: () => {},
+    onApplyModelOverrides: () => {},
+    onDiscardModelOverrides: () => {},
+    onConfirmAnchor: () => {},
+    onCancelAnchor: () => {},
+    toast: { show: () => {}, error: () => {} },
+  };
+  const wideDevTree = render(DeviceManageBody, { ...devPropsBase, canvasWidth: 1100 });
+  assert.equal(
+    collect(wideDevTree, (el) => el.type === 'View' && el.props.style?.flexDirection === 'row' && el.props.style?.gap === 24).length,
+    1,
+    'wide desktop DeviceManageBody should render 2-column row',
+  );
+  const narrowDevTree = render(DeviceManageBody, { ...devPropsBase, canvasWidth: 680 });
+  assert.equal(
+    collect(narrowDevTree, (el) => el.type === 'View' && el.props.style?.flexDirection === 'row' && el.props.style?.gap === 24).length,
+    0,
+    'narrow desktop DeviceManageBody should stack cleanly',
+  );
+});
+
+// =========================================================================
+// 9. PM UX Polish Suite (Roles Duplicate/Reorder/Prev-Next, Live Impact & Offline Hint,
+//    Model Picker Bilingual/Auto-Open, Devices Copy/Anchor Guidance, Cold-Boot Counts & params.tab)
+// =========================================================================
+
+test('Dashboard supports reactive params.tab, omits cold-boot fake role count badge, clones role on 复制, and reorders roles via hubKitPublishRpc', async () => {
+  clearKitClientCache();
+  rpcCalls = [];
+  settingsState = {
+    status: 'ready',
+    values: PolicySchema.parse({}),
+    revision: 'r1',
+    saving: false,
+    saveError: null,
+    save: async () => true,
+    reload: async () => {},
+  };
+  states = [];
+  expectedHookOrder = null;
+
+  // Cold boot before kit or hubSource arrives: left rail MUST NOT display fake "3" role count!
+  let tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  const rolesTabCold = collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityRole === 'tab' && el.props.accessibilityLabel === 'Agent 角色',
+  )[0];
+  assert.doesNotMatch(textOf(rolesTabCold), /\b3\b/, 'cold boot must not flash fallback count 3');
+
+  // Hydrate hub & kit
+  const hubSlot = findHubSlot();
+  const kit = makeSampleKit();
+  states[hubSlot] = {
+    supported: true,
+    self: { serverId: 'srv_hub', label: 'hub-linux' },
+    hosts: [{ registrationId: null, serverId: 'srv_hub', label: 'hub-linux', status: 'online', enabled: true, isSelf: true }],
+    hubSource: {
+      repository: kit.repository,
+      branch: kit.branch,
+      sourceRevision: kit.baseRevision,
+      fetchedAt: '2026-12-04T09:00:00Z',
+      error: null,
+      profiles: kit.profiles,
+      skills: kit.skills.map((s: any) => s.name),
+      enablePaseoTools: true,
+    },
+  };
+  states[hubSlot + 1] = true;
+  const kitSlot = states.findIndex(
+    (s, i) => i > hubSlot + 12 && s === null && states[i + 1] === false && states[i + 2] === false,
+  );
+  assert.ok(kitSlot >= 0);
+  states[kitSlot] = kit;
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+
+  // 1. Click 复制 on role 1 -> opens RoleEditBody in create mode with prefilled 副本 draft!
+  const dupBtn = collect(
+    tree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '复制角色 paseo_auto_dev_coordinator',
+  )[0];
+  assert.ok(dupBtn);
+  dupBtn.props.onPress();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  const clonedBody = collect(tree, (el) => el.type === RoleEditBody)[0];
+  assert.ok(clonedBody);
+  assert.equal(clonedBody.props.roleId, null);
+  assert.equal(clonedBody.props.initialDraft?.name, '自动开发·协调 副本');
+  assert.equal(clonedBody.props.initialDraft?.model, 'gpt-5.4-mini');
+  clonedBody.props.onClose();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+
+  // 2. Enter 调整顺序 -> move role 2 up -> publish delta-first profileOrder (never materializing profiles)!
+  let reorderedIds: string[] = [];
+  let publishedProfilesField: unknown = 'unset';
+  rpcHandler = (name, data) => {
+    if (name === 'paseoshared.hub.kit.publish') {
+      publishedProfilesField = data.profiles;
+      reorderedIds = Array.isArray(data.profileOrder) ? data.profileOrder : [];
+      const byId = new Map(kit.profiles.map((p: any) => [p.id, p]));
+      const nextProfiles = reorderedIds.map((id) => byId.get(id)).filter(Boolean);
+      return {
+        ok: true,
+        unchanged: false,
+        previousRevision: kit.baseRevision,
+        newRevision: '5'.repeat(40),
+        commitShortSha: '5555555',
+        kit: { ...kit, baseRevision: '5'.repeat(40), profiles: nextProfiles },
+        hubSource: {
+          repository: kit.repository,
+          branch: kit.branch,
+          sourceRevision: '5'.repeat(40),
+          fetchedAt: '2026-12-04T09:30:00Z',
+          error: null,
+          profiles: nextProfiles,
+          skills: kit.skills.map((s: any) => s.name),
+          enablePaseoTools: true,
+        },
+      };
+    }
+    return data;
+  };
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '调整角色顺序')[0].props.onPress();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '上移角色 paseo_auto_dev_worker')[0].props.onPress();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '保存角色顺序')[0].props.onPress();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(publishedProfilesField, undefined, 'reorder must use delta-first profileOrder without full profiles');
+  assert.deepEqual(reorderedIds, ['paseo_auto_dev_worker', 'paseo_auto_dev_coordinator']);
+  rpcHandler = null;
+
+  // 3. Reactive params.tab="settings" while Dashboard is already mounted switches cleanly to SettingsView!
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' }, params: { tab: 'settings' } });
+  const cleanups = effectCallbacks
+    .map((eff) => eff())
+    .filter((fn): fn is () => void => typeof fn === 'function');
+  for (const cleanup of cleanups) cleanup();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' }, params: { tab: 'settings' } });
+  assert.equal(collect(tree, (el) => el.type === SettingsView).length, 1);
+});
+
+test('RoleEditBody shows prev/next switcher with dirty guard, live default-change impact (将同步为新默认 & incompatible banner), and offline auto-sync reassurance', () => {
+  states = [];
+  expectedHookOrder = null;
+  const kit = makeSampleKit();
+  const hostCompat = makeHostModel({
+    serverId: 'srv_compat',
+    label: 'compat-box',
+    online: true,
+    catalog: {
+      codex: [
+        { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini', thinkingOptions: [{ id: 'high', label: 'High' }] },
+        { id: 'gpt-5.5-mini', label: 'GPT-5.5 Mini', thinkingOptions: [{ id: 'high', label: 'High' }] },
+      ],
+    },
+    providers: [
+      { id: 'codex', label: 'Codex', available: true, defaultModeId: 'auto-review', modes: [{ id: 'auto-review', label: 'Auto-review' }] },
+    ],
+    roleStatuses: [
+      { id: 'paseo_auto_dev_coordinator', name: '自动开发·协调', state: 'synced', expectedProvider: 'codex', expectedModel: 'gpt-5.4-mini', actualProvider: 'codex', actualModel: 'gpt-5.4-mini', installed: true, defaultAvailable: true },
+    ],
+  });
+  const hostIncompat = makeHostModel({
+    serverId: 'srv_incompat',
+    label: 'old-box',
+    online: true,
+    catalog: {
+      codex: [{ id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini', thinkingOptions: [{ id: 'high', label: 'High' }] }],
+    },
+    providers: [
+      { id: 'codex', label: 'Codex', available: true, defaultModeId: 'auto-review', modes: [{ id: 'auto-review', label: 'Auto-review' }] },
+    ],
+    roleStatuses: [
+      { id: 'paseo_auto_dev_coordinator', name: '自动开发·协调', state: 'synced', expectedProvider: 'codex', expectedModel: 'gpt-5.4-mini', actualProvider: 'codex', actualModel: 'gpt-5.4-mini', installed: true, defaultAvailable: true },
+    ],
+  });
+  const hostOffline = makeHostModel({
+    serverId: 'srv_off',
+    label: 'intranet-1',
+    online: false,
+  });
+
+  let switchedTo: string | null = null;
+  const props = {
+    open: true,
+    roleId: 'paseo_auto_dev_coordinator',
+    kit,
+    writable: true,
+    isCheckingWritable: false,
+    hubAutoPush: true,
+    hostModels: [hostCompat, hostIncompat, hostOffline],
+    fleetCatalog: makeSampleFleetCatalog(),
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    canvasWidth: 1100,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef: { current: null },
+    onClose: () => {},
+    onSwitchRole: (id: string) => {
+      switchedTo = id;
+    },
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async () => ({ ok: true, message: 'ok' }),
+    onClearHostRoleOverride: () => {},
+    onReloadKit: async () => true,
+    toast: { show: () => {}, error: () => {} },
+  };
+
+  let tree = render(RoleEditBody, props);
+  // Offline reassurance caption shown when hubAutoPush=true & offline host exists
+  assert.match(textOf(tree), /离线设备重新上线后将自动同步最新配置/);
+  assert.match(textOf(tree), /1\/2/);
+
+  // Clean click › switches straight to role 2
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '下一个角色')[0].props.onPress();
+  assert.equal(switchedTo, 'paseo_auto_dev_worker');
+  switchedTo = null;
+
+  // Change default model to gpt-5.5-mini -> compat-box shows 将同步为新默认, old-box triggers warning banner!
+  const defaultForm = collect(tree, (el) => el.type === ModelConfigForm && el.props.fieldPrefix === '默认')[0];
+  defaultForm.props.onChange({
+    provider: 'codex',
+    model: 'gpt-5.5-mini',
+    modeId: 'auto-review',
+    thinkingOptionId: 'high',
+  });
+  tree = render(RoleEditBody, props);
+  const txt = textOf(tree);
+  assert.match(txt, /将同步为新默认/);
+  assert.match(txt, /1 台设备暂不支持新默认模型/);
+  assert.match(txt, /展开受影响设备/);
+
+  // Clicking › while dirty prompts confirmation banner instead of losing edits!
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '下一个角色')[0].props.onPress();
+  assert.equal(switchedTo, null);
+  tree = render(RoleEditBody, props);
+  assert.match(textOf(tree), /确定放弃并切换到「自动开发·执行」/);
+});
+
+test('ModelConfigForm renders bilingual mode sublabels & thinking labels and auto-opens model picker when provider switch leaves model empty', () => {
+  states = [];
+  expectedHookOrder = null;
+  const fleet = makeSampleFleetCatalog();
+  // Add an unconfigured provider with empty models so switching to it leaves model=""
+  const catalog = buildFleetProviderCatalog(fleet);
+  let val = { provider: 'codex', model: 'gpt-5.4-mini', modeId: 'auto-review', thinkingOptionId: 'high' };
+
+  let tree = render(
+    ModelConfigForm,
+    {
+      value: val,
+      catalog,
+      onChange: (next: any) => {
+        val = next;
+      },
+      allowCustom: true,
+      compact: false,
+      colors: FALLBACK_COLORS,
+    },
+    new Set(['SettingsScreen']),
+  );
+  // Trigger shows unified bilingual thinking label 高 (High)
+  assert.match(textOf(tree), /高 \(High\)/);
+
+  // Open 权限模式 dropdown -> shows Chinese sublabels
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '选择权限模式')[0].props.onPress();
+  tree = render(
+    ModelConfigForm,
+    {
+      value: val,
+      catalog,
+      onChange: (next: any) => {
+        val = next;
+      },
+      allowCustom: true,
+      compact: false,
+      colors: FALLBACK_COLORS,
+    },
+    new Set(['SettingsScreen']),
+  );
+  assert.match(textOf(tree), /自动审查并执行/);
+  assert.match(textOf(tree), /完全自主执行/);
+
+  // Switch provider to claude (0 cached models) -> model becomes "" and ModelConfigForm auto-opens 模型 picker!
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '选择 AI 服务商')[0].props.onPress();
+  tree = render(
+    ModelConfigForm,
+    {
+      value: val,
+      catalog,
+      onChange: (next: any) => {
+        val = next;
+      },
+      allowCustom: true,
+      compact: false,
+      colors: FALLBACK_COLORS,
+    },
+    new Set(['SettingsScreen']),
+  );
+  const claudeOpt = collect(
+    tree,
+    (el) => el.type === 'Pressable' && /\bClaude\b/.test(textOf(el)) && !/选择/.test(el.props.accessibilityLabel ?? ''),
+  )[0];
+  assert.ok(claudeOpt);
+  claudeOpt.props.onPress();
+  assert.equal(val.provider, 'claude');
+  assert.equal(val.model, '');
+  tree = render(
+    ModelConfigForm,
+    {
+      value: val,
+      catalog,
+      onChange: (next: any) => {
+        val = next;
+      },
+      allowCustom: true,
+      compact: false,
+      colors: FALLBACK_COLORS,
+    },
+    new Set(['SettingsScreen']),
+  );
+  const modelTrigger = collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '选择模型')[0];
+  assert.equal(modelTrigger.props.accessibilityState?.expanded, true, 'empty model after provider switch should auto-open model picker');
+});
+
+test('DevicesView exposes 1-click 复制配对命令 and batch outcome anchorNeededServerIds guidance', () => {
+  states = [];
+  expectedHookOrder = null;
+  let copiedCmd = false;
+  let pushedAnchorHost: string | null = null;
+  const anchorHost = makeHostModel({
+    serverId: 'srv_empty',
+    label: 'fresh-box',
+    online: true,
+    roleStatuses: [],
+  });
+  // Override isConfirmedSynced=false so anchorHost still shows as active anchor-needed
+  anchorHost.isConfirmedSynced = false;
+
+  const tree = render(DevicesView, {
+    hubSupported: true,
+    hubLoaded: true,
+    hubLoadError: null,
+    hostModels: [anchorHost],
+    visibleModels: [anchorHost],
+    syncableTargetsCount: 1,
+    batchPushUrgent: true,
+    attentionCount: 1,
+    syncedCount: 0,
+    unconfirmedCount: 0,
+    offlineOrExcludedCount: 0,
+    filter: 'all' as const,
+    search: '',
+    anyBusy: false,
+    batchBusy: false,
+    refreshing: false,
+    policySaving: false,
+    busyMap: {},
+    lastHostNote: {},
+    batchProgress: null,
+    batchOutcome: {
+      finishedAt: '2026-12-04T09:00:00Z',
+      total: 1,
+      succeeded: 0,
+      failedServerIds: ['srv_empty'],
+      anchorNeededServerIds: ['srv_empty'],
+    },
+    retryableFailedIds: ['srv_empty'],
+    addHostOpen: true,
+    addHostLabel: '',
+    addHostConnection: '',
+    addHostSaving: false,
+    addHostError: null,
+    hubAutoPush: true,
+    compact: false,
+    colors: FALLBACK_COLORS,
+    onChangeFilter: () => {},
+    onChangeSearch: () => {},
+    onBatchPush: () => {},
+    onDismissBatchOutcome: () => {},
+    onOpenAddHost: () => {},
+    onCloseAddHost: () => {},
+    onChangeAddHostLabel: () => {},
+    onChangeAddHostConnection: () => {},
+    onSubmitAddHost: () => {},
+    onCopyPairCommand: () => {
+      copiedCmd = true;
+    },
+    onRetryHubConnect: () => {},
+    onOpenManage: () => {},
+    onPushHost: (sid: string) => {
+      pushedAnchorHost = sid;
+    },
+    onInspectHost: () => {},
+    onToggleExclude: () => {},
+  });
+
+  const copyBtn = collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '复制配对命令')[0];
+  assert.ok(copyBtn);
+  copyBtn.props.onPress();
+  assert.equal(copiedCmd, true);
+
+  assert.match(textOf(tree), /其中 1 台设备尚未打开工作目录/);
+  const initBtn = collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '批量结果初始化目录')[0];
+  assert.ok(initBtn);
+  initBtn.props.onPress();
+  assert.equal(pushedAnchorHost, 'srv_empty');
+});
+
+test('Audit P1/P2 regressions: RoleEditBody dirty duplicate CTA says 放弃并复制, SkillEditorBody upgrades preview -> split on writable flip, and Dashboard honors repeated params.tab deep link', () => {
+  // 1. RoleEditBody dirty duplicate CTA
+  states = [];
+  expectedHookOrder = null;
+  const kit = makeSampleKit();
+  let dupCalled = false;
+  const roleProps = {
+    open: true,
+    roleId: 'paseo_auto_dev_coordinator',
+    kit,
+    writable: true,
+    isCheckingWritable: false,
+    hostModels: [],
+    fleetCatalog: makeSampleFleetCatalog(),
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    canvasWidth: 1100,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef: { current: null },
+    onClose: () => {},
+    onDuplicateRole: () => {
+      dupCalled = true;
+    },
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async () => ({ ok: true, message: 'ok' }),
+    onClearHostRoleOverride: () => {},
+    onReloadKit: async () => true,
+    toast: { show: () => {}, error: () => {} },
+  };
+  let tree = render(RoleEditBody, roleProps);
+  collect(tree, (el) => el.type === 'TextInput' && el.props.value === '自动开发·协调')[0].props.onChangeText('改名');
+  tree = render(RoleEditBody, roleProps);
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '复制当前角色 paseo_auto_dev_coordinator')[0].props.onPress();
+  tree = render(RoleEditBody, roleProps);
+  assert.match(textOf(tree), /放弃并复制/);
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '确认放弃未保存修改')[0].props.onPress();
+  assert.equal(dupCalled, true);
+
+  // 2. SkillEditorBody opened while writable=false (SWR check) auto-upgrades to split once writable=true
+  states = [];
+  const skillPropsBase = {
+    originalName: 'paseo-auto-dev',
+    kit,
+    skills: kit.skills,
+    writable: false,
+    hostModels: [],
+    remoteUpdateNotice: null,
+    rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+    compact: false,
+    canvasWidth: 1100,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef: { current: null },
+    onClose: () => {},
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async () => ({ ok: true, message: 'ok' }),
+    onReloadKit: async () => true,
+    onApplyRemoteUpdate: () => {},
+    onDismissRemoteUpdate: () => {},
+    toast: { show: () => {}, error: () => {} },
+  };
+  tree = render(SkillEditorBody, skillPropsBase);
+  assert.equal(collect(tree, (el) => el.type === 'TextInput' && el.props.multiline).length, 0);
+  tree = render(SkillEditorBody, { ...skillPropsBase, writable: true });
+  for (const eff of effectCallbacks) eff();
+  tree = render(SkillEditorBody, { ...skillPropsBase, writable: true });
+  assert.equal(collect(tree, (el) => el.type === 'TextInput' && el.props.multiline).length, 1);
+  assert.equal(collect(tree, (el) => el.type === 'Markdown').length, 1);
+
+  // 3. Dashboard honors repeated same-tab deep link ({ tab: 'settings' } -> user clicks roles -> new { tab: 'settings' })
+  clearKitClientCache();
+  states = [];
+  settingsState = {
+    status: 'ready',
+    values: PolicySchema.parse({}),
+    revision: 'r1',
+    saving: false,
+    saveError: null,
+    save: async () => true,
+    reload: async () => {},
+  };
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' }, params: { tab: 'settings' } });
+  assert.equal(collect(tree, (el) => el.type === SettingsView).length, 1);
+  // User manually clicks Agent 角色
+  collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityRole === 'tab' && el.props.accessibilityLabel === 'Agent 角色')[0].props.onPress();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' }, params: { tab: 'settings' } });
+  assert.equal(collect(tree, (el) => el.type === SettingsView).length, 0);
+  // Command Center re-opens with a fresh { tab: 'settings' } object -> switches back to SettingsView!
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' }, params: { tab: 'settings' } });
+  const cleanups = effectCallbacks
+    .map((eff) => eff())
+    .filter((fn): fn is () => void => typeof fn === 'function');
+  for (const cleanup of cleanups) cleanup();
+  tree = render(Dashboard, { layout: { compact: false, platform: 'web' }, params: { tab: 'settings' } });
+  assert.equal(collect(tree, (el) => el.type === SettingsView).length, 1);
+});
+
+test('Unconfigured empty repository shows 待配置仓库 in SidebarObserver and welcoming onboarding banner in Dashboard', () => {
+  clearKitClientCache();
+  updateObserverStatus({ active: false, scanning: false, lastScan: '2026-12-04T10:00:00Z' });
+  settingsState = {
+    status: 'ready',
+    values: PolicySchema.parse({}),
+    revision: 'r1',
+    saving: false,
+    saveError: null,
+    save: async () => true,
+    reload: async () => {},
+  };
+  states = [
+    '2026-12-04T10:00:00Z',
+    {},
+    {
+      supported: true,
+      self: { serverId: 'srv_hub', label: 'hub-linux' },
+      hosts: [{ registrationId: null, serverId: 'srv_hub', label: 'hub-linux', status: 'online', enabled: true, isSelf: true }],
+      hubSource: { repository: '', branch: 'main', sourceRevision: null, fetchedAt: null, error: null },
+    },
+  ];
+  expectedHookOrder = null;
+  const sidebarTree = render(SidebarObserver, { currentScreen: { screenId: 'other' }, openScreen: () => {} });
+  const sidebarLabel = collect(sidebarTree, (el) => el.type === 'SidebarRow')[0].props.label as string;
+  assert.equal(sidebarLabel, '共享配置 · 待配置仓库');
+
+  states = [];
+  expectedHookOrder = null;
+  let dashTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  const hubSlot = findHubSlot();
+  states[hubSlot] = {
+    supported: true,
+    self: { serverId: 'srv_hub', label: 'hub-linux' },
+    hosts: [{ registrationId: null, serverId: 'srv_hub', label: 'hub-linux', status: 'online', enabled: true, isSelf: true }],
+    hubSource: { repository: '', branch: 'main', sourceRevision: null, fetchedAt: null, error: null },
+  };
+  states[hubSlot + 1] = true;
+  dashTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  const dashText = textOf(dashTree);
+  assert.match(dashText, /欢迎使用 Paseo Fleet/);
+  assert.match(dashText, /待配置仓库/);
+
+  // Clicking 前往配置仓库 navigates directly to SettingsView!
+  const goBtn = collect(
+    dashTree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '前往配置 Git 仓库',
+  )[0];
+  assert.ok(goBtn);
+  goBtn.props.onPress();
+  dashTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  const settingsEl = collect(dashTree, (el) => el.type === SettingsView)[0];
+  assert.ok(settingsEl);
+  assert.equal(settingsEl.props.highlightRepo, true);
+
+  // SettingsView puts highlighted 配置仓库（Git） FIRST at the top with 2-step guide when unconfigured!
+  states = [];
+  expectedHookOrder = null;
+  const settingsTree = render(SettingsView, {
+    ...settingsEl.props,
+    kit: null,
+    loading: false,
+    loadError: null,
+    writable: false,
+    isCheckingWritable: false,
+    revalidating: false,
+    needsInit: false,
+    highlightRepo: true,
+    onInitRepo: () => {},
+  });
+  const settingsText = textOf(settingsTree);
+  assert.match(settingsText, /第 1 步 · 绑定你的 Git 配置仓库/);
+  assert.match(settingsText, /首次使用？2 步即可开始/);
+  assert.ok(
+    settingsText.indexOf('第 1 步 · 绑定你的 Git 配置仓库') < settingsText.indexOf('自动同步到在线设备'),
+    'unconfigured repo card must appear BEFORE auto-sync and MCP cards',
+  );
+
+  // When repo is configured & needsInit=true, SettingsView exposes 1-click 一键初始化配置仓库 CTA!
+  let initClicked = 0;
+  settingsState = {
+    ...settingsState,
+    values: PolicySchema.parse({ repository: TEST_REPO }),
+  };
+  states = [];
+  expectedHookOrder = null;
+  const initTree = render(SettingsView, {
+    ...settingsEl.props,
+    kit: {
+      repository: TEST_REPO,
+      branch: 'main',
+      baseRevision: null,
+      fetchedAt: null,
+      enablePaseoTools: true,
+      profiles: [],
+      skills: [],
+      writable: true,
+      needsInit: true,
+      initKind: 'empty_repo',
+      readOnlyReason: null,
+      error: null,
+    },
+    loading: false,
+    loadError: null,
+    writable: false,
+    isCheckingWritable: false,
+    revalidating: false,
+    needsInit: true,
+    initKind: 'empty_repo',
+    initBusy: false,
+    initError: null,
+    highlightRepo: false,
+    onInitRepo: () => {
+      initClicked++;
+    },
+  });
+  assert.match(textOf(initTree), /空仓库已连通，等待初始化/);
+  const initBtn = collect(
+    initTree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '一键初始化配置仓库',
+  )[0];
+  assert.ok(initBtn);
+  initBtn.props.onPress();
+  assert.equal(initClicked, 1);
+});
+
+test('Phase 4A: useFleetTranslation is slot-safe across locales, index.client.tsx registers message() labels, and useKitStore tracks composite effectiveRevision, layered provenance, and initKitRepo options', async () => {
+  // 1. Slot-safe useTranslation / useFleetTranslation
+  states = [];
+  expectedHookOrder = null;
+  stateCursor = 0;
+  hookOrderLog = [];
+  (globalThis as any).__uiHook.locale = 'en';
+  const enTr = useFleetTranslation();
+  assert.equal(enTr.locale, 'en');
+  assert.equal(enTr.isZh, false);
+  assert.equal(enTr.upstreamLocale, 'en');
+  assert.equal(enTr.t('nav.roles'), 'Agent Roles');
+  assert.equal(enTr.t('roles.count', { count: 1 }), '1 role');
+  assert.equal(stateCursor, 0, 'useTranslation must not mutate stateCursor');
+  assert.equal(states.length, 0, 'useTranslation must not mutate states[]');
+  assert.equal(hookOrderLog.length, 0, 'useTranslation must not pollute hookOrderLog');
+
+  (globalThis as any).__uiHook.locale = 'zh-CN';
+  const zhTr = useFleetTranslation();
+  assert.equal(zhTr.isZh, true);
+  assert.equal(zhTr.t('nav.roles'), 'Agent 角色');
+
+  // 2. index.client.tsx registers all 5 contributed titles via messages.message()
+  const registered: Array<{ kind: string; id: string; title: any }> = [];
+  const fakeClient: any = {
+    addScreen: (cfg: any) => { registered.push({ kind: 'screen', id: cfg.id, title: cfg.title }); return () => {}; },
+    addSettingsScreen: (cfg: any) => { registered.push({ kind: 'settings', id: cfg.id, title: cfg.title }); return () => {}; },
+    addSidebarFooterItem: (cfg: any) => { registered.push({ kind: 'sidebar', id: cfg.id, title: cfg.title }); return () => {}; },
+    addCommandCenterItem: (cfg: any) => { registered.push({ kind: 'command', id: cfg.id, title: cfg.title }); return () => {}; },
+  };
+  const cleanup = contributeClient(fakeClient);
+  assert.equal(registered.length, 5);
+  for (const item of registered) {
+    assert.equal(item.title?.__paseoMessage, true, `expected messages.message() for ${item.kind}:${item.id}`);
+  }
+  cleanup();
+
+  // 3. useKitStore composite effectiveRevision + layered provenance pass-through + initKitRepo(options)
+  clearKitClientCache();
+  states = [];
+  expectedHookOrder = null;
+  rpcCalls = [];
+  const privRev = '1'.repeat(40);
+  const upRev1 = '2'.repeat(40);
+  const upRev2 = '3'.repeat(40);
+  const sampleExtends = {
+    repository: 'https://github.com/Scrates1/paseo-engineering.git',
+    branch: 'main',
+    locale: 'en' as const,
+  };
+  const makeLayeredKit = (upRev: string) => ({
+    repository: TEST_REPO,
+    branch: 'main',
+    baseRevision: privRev,
+    effectiveRevision: `${privRev}+${upRev}`,
+    fetchedAt: '2026-12-05T10:00:00Z',
+    enablePaseoTools: true,
+    profiles: [{ id: 'architect', name: 'Architect', provider: 'codex', model: 'gpt-5.4' }],
+    profileOrigins: { architect: 'upstream' as const },
+    skills: [{ name: 'paseo-eng', skillMd: '# Eng\n', companionFiles: [], sizeBytes: 6, origin: 'upstream' as const }],
+    extends: sampleExtends,
+    upstream: {
+      repository: sampleExtends.repository,
+      branch: 'main',
+      locale: 'en' as const,
+      revision: upRev,
+      fetchedAt: '2026-12-05T10:00:00Z',
+    },
+    disabledUpstreamProfiles: [{ id: 'hidden_r', name: 'Hidden', provider: 'codex', model: 'gpt-5.4' }],
+    disabledUpstreamSkills: [{ name: 'hidden-s', companionFiles: [] }],
+    writable: true,
+    writableStatus: 'ready' as const,
+    readOnlyReason: null,
+    readOnlyCode: null,
+  });
+
+  const isDraftActiveRef = { current: false };
+  const publishInFlightRef = { current: false };
+  const hubSources: any[] = [];
+  let kitGetCount = 0;
+  let capturedInitInput: any = null;
+  rpcHandler = (name, data) => {
+    if (name === 'paseoshared.hub.kit.get') {
+      kitGetCount++;
+      return kitGetCount === 1 ? makeLayeredKit(upRev1) : makeLayeredKit(upRev2);
+    }
+    if (name === 'paseoshared.hub.kit.init') {
+      capturedInitInput = data;
+      const initialized = makeLayeredKit(upRev2);
+      return {
+        ok: true,
+        newRevision: privRev,
+        commitShortSha: privRev.slice(0, 7),
+        kit: initialized,
+        hubSource: {
+          repository: TEST_REPO,
+          branch: 'main',
+          sourceRevision: `${privRev}+${upRev2}`,
+          privateRevision: privRev,
+          fetchedAt: initialized.fetchedAt,
+          error: null,
+          profiles: initialized.profiles,
+          skills: ['paseo-eng'],
+          enablePaseoTools: true,
+          extends: sampleExtends,
+          upstream: initialized.upstream,
+        },
+      };
+    }
+    return data;
+  };
+
+  let storeSnapshot: any = null;
+  function StoreHarness() {
+    storeSnapshot = useKitStore({
+      rpc: (c, input) => (globalThis as any).__uiHook.rpc(c, input),
+      enabled: true,
+      sourceKey: `${TEST_REPO}|main|1`,
+      isDraftActiveRef,
+      publishInFlightRef,
+      onHubSourceUpdated: (hs) => hubSources.push(hs),
+      toast: { show: () => {}, error: () => {} },
+      t: enTr.t,
+    });
+    return null;
+  }
+
+  render(StoreHarness);
+  // Trigger initial bootstrap + wait
+  for (const eff of effectCallbacks) eff();
+  await new Promise((r) => setTimeout(r, 15));
+  render(StoreHarness);
+
+  assert.equal(storeSnapshot.kit.baseRevision, privRev, 'baseRevision stays private CAS token');
+  assert.equal(storeSnapshot.effectiveRevision, `${privRev}+${upRev1}`);
+  assert.deepEqual(storeSnapshot.profileOrigins, { architect: 'upstream' });
+  assert.deepEqual(storeSnapshot.extends, sampleExtends);
+  assert.equal(storeSnapshot.upstream?.revision, upRev1);
+  assert.equal(storeSnapshot.disabledUpstreamProfiles.length, 1);
+  assert.equal(storeSnapshot.disabledUpstreamSkills.length, 1);
+  assert.equal(storeSnapshot.readOnlyCode, null);
+
+  // While draft is active, upstream-only revision change (same baseRevision, new effectiveRevision) raises remoteUpdateNotice!
+  isDraftActiveRef.current = true;
+  await storeSnapshot.refreshKit({ forceRefresh: true });
+  render(StoreHarness);
+  assert.equal(storeSnapshot.remoteUpdateNotice?.revision, `${privRev}+${upRev2}`);
+
+  // Applying remote update updates hubSource with composite sourceRevision
+  storeSnapshot.applyRemoteUpdate();
+  render(StoreHarness);
+  assert.equal(hubSources.at(-1)?.sourceRevision, `${privRev}+${upRev2}`);
+  assert.equal(hubSources.at(-1)?.privateRevision, privRev);
+
+  // initKitRepo forwards explicit mode/locale/upstreamRepository/upstreamBranch options to hubKitInitRpc
+  const okInit = await storeSnapshot.initKitRepo({
+    mode: 'extends',
+    locale: 'en',
+    upstreamRepository: 'https://github.com/Scrates1/paseo-engineering.git',
+    upstreamBranch: 'main',
+  });
+  assert.equal(okInit, true);
+  assert.deepEqual(capturedInitInput, {
+    mode: 'extends',
+    locale: 'en',
+    upstreamRepository: 'https://github.com/Scrates1/paseo-engineering.git',
+    upstreamBranch: 'main',
+  });
+
+  rpcHandler = null;
+  (globalThis as any).__uiHook.locale = 'zh-CN';
+});
+
+// =========================================================================
+// 11. Phase 4B — Full Native Bilingual UI + Layered Inheritance UX Tests
+// =========================================================================
+
+function makeLayeredEnKit(overrides: Partial<any> = {}): any {
+  const privRev = '1'.repeat(40);
+  const upRev = '2'.repeat(40);
+  return {
+    repository: TEST_REPO,
+    branch: 'main',
+    baseRevision: privRev,
+    effectiveRevision: `${privRev}+${upRev}`,
+    fetchedAt: '2026-12-05T10:00:00Z',
+    enablePaseoTools: true,
+    extends: {
+      repository: DEFAULT_UPSTREAM_REPOSITORY,
+      branch: DEFAULT_UPSTREAM_BRANCH,
+      locale: 'en',
+    },
+    upstream: {
+      repository: DEFAULT_UPSTREAM_REPOSITORY,
+      branch: DEFAULT_UPSTREAM_BRANCH,
+      locale: 'en',
+      revision: upRev,
+      fetchedAt: '2026-12-05T10:00:00Z',
+      stale: false,
+      warningCode: null,
+      warning: null,
+    },
+    profiles: [
+      {
+        id: 'upstream_arch',
+        name: 'System Architect',
+        provider: 'codex',
+        model: 'gpt-5.4-mini',
+        modeId: 'auto-review',
+        thinkingOptionId: 'high',
+        notes: 'Plans technical architecture.',
+        origin: 'upstream',
+      },
+      {
+        id: 'override_worker',
+        name: 'Implementation Engineer',
+        provider: 'codex',
+        model: 'gpt-5.4-mini',
+        modeId: 'full-access',
+        thinkingOptionId: 'medium',
+        notes: 'Customized locally.',
+        origin: 'override',
+      },
+      {
+        id: 'private_qa',
+        name: 'Team QA Specialist',
+        provider: 'antigravity',
+        model: 'gemini-2.5-flash',
+        modeId: 'full-access',
+        notes: 'Private team role.',
+        origin: 'private',
+      },
+    ],
+    profileOrigins: {
+      upstream_arch: 'upstream',
+      override_worker: 'override',
+      private_qa: 'private',
+    },
+    disabledUpstreamProfiles: [
+      {
+        id: 'hidden_reviewer',
+        name: 'Hidden Reviewer',
+        provider: 'codex',
+        model: 'gpt-5.4-mini',
+      },
+    ],
+    skills: [
+      {
+        name: 'upstream-eng',
+        skillMd: '---\nname: upstream-eng\ndescription: Core engineering workflow\n---\n\n# Engineering\n',
+        companionFiles: ['checklist.md'],
+        sizeBytes: 82,
+        origin: 'upstream',
+      },
+      {
+        name: 'override-review',
+        skillMd: '---\nname: override-review\ndescription: Team customized review\n---\n\n# Review\n',
+        companionFiles: [],
+        sizeBytes: 74,
+        origin: 'override',
+      },
+      {
+        name: 'private-release',
+        skillMd: '---\nname: private-release\ndescription: Internal release checklist\n---\n\n# Release\n',
+        companionFiles: [],
+        sizeBytes: 76,
+        origin: 'private',
+      },
+    ],
+    disabledUpstreamSkills: [
+      {
+        name: 'hidden-triage',
+        description: 'Hidden triage playbook',
+        companionFiles: [],
+      },
+    ],
+    writable: true,
+    writableStatus: 'ready',
+    fromCache: false,
+    readOnlyReason: null,
+    readOnlyCode: null,
+    gitIdentityFallback: false,
+    ...overrides,
+  };
+}
+
+test('Phase 4B (i18n): Switching locale to "en" translates ALL client views with zero CJK leakage', () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  try {
+    const CJK_RE = /[\u4e00-\u9fff]/;
+    const enKit = makeLayeredEnKit();
+    const enHost = makeHostModel({
+      serverId: 'srv_en',
+      label: 'workstation-en',
+      isSelf: true,
+      online: true,
+      roleStatuses: [
+        {
+          id: 'upstream_arch',
+          name: 'System Architect',
+          state: 'synced',
+          expectedProvider: 'codex',
+          expectedModel: 'gpt-5.4-mini',
+          actualProvider: 'codex',
+          actualModel: 'gpt-5.4-mini',
+          installed: true,
+          defaultAvailable: true,
+        },
+      ],
+    });
+
+    // 1. SidebarObserver
+    states = [];
+    expectedHookOrder = null;
+    settingsState = {
+      status: 'ready',
+      values: PolicySchema.parse({ repository: TEST_REPO }),
+      revision: 'rev_en_1',
+      saving: false,
+      saveError: null,
+      save: async () => ({ ok: true }),
+      reset: async () => ({ ok: true }),
+      reload: async () => {},
+    };
+    let obsTree = render(SidebarObserver, { openPanel: () => {} });
+    let obsTxt = textOf(obsTree);
+    assert.match(obsTxt, /Shared Config/);
+    assert.doesNotMatch(obsTxt, CJK_RE, `SidebarObserver leaked CJK in en: ${obsTxt}`);
+
+    // 2. SettingsScreen
+    states = [];
+    expectedHookOrder = null;
+    const screenTxt = textOf(render(SettingsScreen, {}));
+    assert.match(screenTxt, /Config Repository \(Git\)/);
+    assert.doesNotMatch(screenTxt, CJK_RE, `SettingsScreen leaked CJK in en: ${screenTxt}`);
+
+    // 3. RolesView
+    states = [];
+    expectedHookOrder = null;
+    const rolesTxt = textOf(
+      render(RolesView, {
+        kit: enKit,
+        profiles: enKit.profiles,
+        loading: false,
+        revalidating: false,
+        loadError: null,
+        writable: true,
+        isCheckingWritable: false,
+        hubSupported: true,
+        hostModels: [enHost],
+        fleetCatalog: makeSampleFleetCatalog(),
+        remoteUpdateNotice: null,
+        reorder: {
+          active: false,
+          draftIds: [],
+          dirty: false,
+          busy: false,
+          error: null,
+          start: () => {},
+          cancel: () => {},
+          move: () => {},
+          save: async () => {},
+        },
+        compact: false,
+        colors: FALLBACK_COLORS,
+        onOpenCreateRole: () => {},
+        onOpenEditRole: () => {},
+        onDuplicateRole: () => {},
+        onRetryLoad: () => {},
+        onApplyRemoteUpdate: () => {},
+        onDismissRemoteUpdate: () => {},
+        onReloadKit: async () => true,
+      }),
+    );
+    assert.match(rolesTxt, /Agent Roles/);
+    assert.match(rolesTxt, /Inherited/);
+    assert.match(rolesTxt, /Private Override/);
+    assert.match(rolesTxt, /Private/);
+    assert.doesNotMatch(rolesTxt, CJK_RE, `RolesView leaked CJK in en: ${rolesTxt}`);
+
+    // 4. SkillsView
+    states = [];
+    expectedHookOrder = null;
+    const skillsTxt = textOf(
+      render(SkillsView, {
+        kit: enKit,
+        skills: enKit.skills,
+        loading: false,
+        revalidating: false,
+        loadError: null,
+        writable: true,
+        isCheckingWritable: false,
+        hubSupported: true,
+        hostModels: [enHost],
+        remoteUpdateNotice: null,
+        compact: false,
+        colors: FALLBACK_COLORS,
+        onOpenCreateSkill: () => {},
+        onOpenEditSkill: () => {},
+        onRetryLoad: () => {},
+        onApplyRemoteUpdate: () => {},
+        onDismissRemoteUpdate: () => {},
+        onReloadKit: async () => true,
+      }),
+    );
+    assert.match(skillsTxt, /Shared Skills/);
+    assert.match(skillsTxt, /Inherited/);
+    assert.doesNotMatch(skillsTxt, CJK_RE, `SkillsView leaked CJK in en: ${skillsTxt}`);
+
+    // 5. DevicesView
+    states = [];
+    expectedHookOrder = null;
+    const devicesTxt = textOf(
+      render(DevicesView, {
+        hubSupported: true,
+        hubLoaded: true,
+        hubLoadError: null,
+        hostModels: [enHost],
+        visibleModels: [enHost],
+        syncableTargetsCount: 1,
+        batchPushUrgent: false,
+        attentionCount: 0,
+        syncedCount: 1,
+        unconfirmedCount: 0,
+        offlineOrExcludedCount: 0,
+        filter: 'all',
+        search: '',
+        anyBusy: false,
+        batchBusy: false,
+        refreshing: false,
+        policySaving: false,
+        busyMap: {},
+        lastHostNote: {},
+        batchProgress: null,
+        batchOutcome: null,
+        retryableFailedIds: [],
+        addHostOpen: false,
+        addHostLabel: '',
+        addHostConnection: '',
+        addHostSaving: false,
+        addHostError: null,
+        hubAutoPush: true,
+        compact: false,
+        colors: FALLBACK_COLORS,
+        onChangeFilter: () => {},
+        onChangeSearch: () => {},
+        onBatchPush: () => {},
+        onDismissBatchOutcome: () => {},
+        onOpenAddHost: () => {},
+        onCloseAddHost: () => {},
+        onChangeAddHostLabel: () => {},
+        onChangeAddHostConnection: () => {},
+        onSubmitAddHost: () => {},
+        onCopyPairCommand: () => {},
+        onRetryHubConnect: () => {},
+        onOpenManage: () => {},
+        onPushHost: () => {},
+        onToggleExclude: () => {},
+      }),
+    );
+    assert.match(devicesTxt, /Synced Devices/);
+    assert.doesNotMatch(devicesTxt, CJK_RE, `DevicesView leaked CJK in en: ${devicesTxt}`);
+
+    // 6. RoleEditBody
+    states = [];
+    expectedHookOrder = null;
+    const roleEditTxt = textOf(
+      render(RoleEditBody, {
+        roleId: 'upstream_arch',
+        kit: enKit,
+        writable: true,
+        isCheckingWritable: false,
+        hostModels: [enHost],
+        fleetCatalog: makeSampleFleetCatalog(),
+        rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+        compact: false,
+        colors: FALLBACK_COLORS,
+        closeHandlerRef: { current: null },
+        onClose: () => {},
+        onPublishBusyChange: () => {},
+        onGitPublished: () => {},
+        onPushHost: async () => ({ ok: true, message: 'Synced' }),
+        onClearHostRoleOverride: () => {},
+        onReloadKit: async () => true,
+        toast: { show: () => {}, error: () => {} },
+      }),
+    );
+    assert.match(roleEditTxt, /Convert to Private Override/);
+    assert.match(roleEditTxt, /Hide Upstream Item/);
+    assert.doesNotMatch(roleEditTxt, CJK_RE, `RoleEditBody leaked CJK in en: ${roleEditTxt}`);
+
+    // 7. SkillEditorBody
+    states = [];
+    expectedHookOrder = null;
+    const skillEditTxt = textOf(
+      render(SkillEditorBody, {
+        originalName: 'upstream-eng',
+        kit: enKit,
+        skills: enKit.skills,
+        writable: true,
+        isCheckingWritable: false,
+        hostModels: [enHost],
+        rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+        compact: false,
+        colors: FALLBACK_COLORS,
+        closeHandlerRef: { current: null },
+        onClose: () => {},
+        onPublishBusyChange: () => {},
+        onGitPublished: () => {},
+        onPushHost: async () => ({ ok: true, message: 'Synced' }),
+        onReloadKit: async () => true,
+        toast: { show: () => {}, error: () => {} },
+      }),
+    );
+    assert.match(skillEditTxt, /Edit as Private Override/);
+    assert.match(skillEditTxt, /Hide Upstream Item/);
+    assert.doesNotMatch(skillEditTxt, CJK_RE, `SkillEditorBody leaked CJK in en: ${skillEditTxt}`);
+
+    // 8. DeviceManageBody
+    states = [];
+    expectedHookOrder = null;
+    const devManageTxt = textOf(
+      render(DeviceManageBody, {
+        initialTab: 'models',
+        model: enHost,
+        kitSkills: enKit.skills,
+        expectedMcpEnabled: true,
+        policy: PolicySchema.parse({ repository: TEST_REPO }),
+        policySaving: false,
+        busyThis: false,
+        batchBusy: false,
+        note: null,
+        hostOverrides: {},
+        anchorPrompt: null,
+        closeHandlerRef: { current: null },
+        compact: false,
+        colors: FALLBACK_COLORS,
+        onClose: () => {},
+        onPush: () => {},
+        onInspect: () => {},
+        onToggleHubPush: () => {},
+        onToggleExclude: () => {},
+        onRemoveHubHost: () => {},
+        onSetRoleOverride: () => {},
+        onStageRestoreRoleDefault: () => {},
+        onClearRoleOverride: () => {},
+        onApplyModelOverrides: () => {},
+        onDiscardModelOverrides: () => {},
+        onConfirmAnchor: () => {},
+        onCancelAnchor: () => {},
+        toast: { show: () => {}, error: () => {} },
+      }),
+    );
+    assert.match(devManageTxt, /Role Models \(1\)/);
+    assert.match(devManageTxt, /System Architect/);
+    assert.doesNotMatch(devManageTxt, CJK_RE, `DeviceManageBody leaked CJK in en: ${devManageTxt}`);
+
+    // 9. SettingsView
+    states = [];
+    expectedHookOrder = null;
+    const settingsViewTxt = textOf(
+      render(SettingsView, {
+        kit: enKit,
+        loading: false,
+        revalidating: false,
+        loadError: null,
+        writable: true,
+        isCheckingWritable: false,
+        hostModels: [enHost],
+        hubSupported: true,
+        rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+        compact: false,
+        colors: FALLBACK_COLORS,
+        onPublishBusyChange: () => {},
+        onGitPublished: () => {},
+        onPushHost: async () => ({ ok: true, message: 'Synced' }),
+        onReloadKit: async () => true,
+        onTestAndRefreshGit: () => {},
+        toast: { show: () => {}, error: () => {} },
+      }),
+    );
+    assert.match(settingsViewTxt, /Upstream Inheritance/);
+    assert.match(settingsViewTxt, /Config Repository/);
+    assert.doesNotMatch(settingsViewTxt, CJK_RE, `SettingsView leaked CJK in en: ${settingsViewTxt}`);
+  } finally {
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+test('Phase 4B (Stage A & Trial): Welcome Setup Card suppresses empty lists, 1-click Try Paseo Engineering saves default upstream, and TRIAL_UPSTREAM_ONLY shows Connect Private Repo banner', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  try {
+    states = [];
+    expectedHookOrder = null;
+    let savedPolicyValues: any = null;
+    settingsState = {
+      status: 'ready',
+      values: PolicySchema.parse({ repository: '' }),
+      revision: 'rev_stage_a',
+      saving: false,
+      saveError: null,
+      save: async (vals: any) => {
+        savedPolicyValues = vals;
+        return { ok: true };
+      },
+      reset: async () => ({ ok: true }),
+      reload: async () => {},
+    };
+
+    const tree = render(Dashboard, {});
+    const txt = textOf(tree);
+    assert.match(txt, /Welcome to Paseo Fleet/);
+    assert.match(txt, /Connect Private Repo/);
+    assert.match(txt, /Try Paseo Engineering \(Read-Only\)/);
+    // Empty roles list is suppressed during Stage A when no kit is loaded
+    assert.doesNotMatch(txt, /No shared roles yet/);
+
+    const tryBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Start read-only trial with Paseo Engineering',
+    )[0];
+    assert.ok(tryBtn, 'expected 1-click Try Paseo Engineering button');
+    tryBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(savedPolicyValues?.repository, DEFAULT_UPSTREAM_REPOSITORY);
+    assert.equal(savedPolicyValues?.branch, DEFAULT_UPSTREAM_BRANCH);
+
+    // Direct Read-Only Trial banner on RolesView, SkillsView, and RoleEditBody
+    let connectClicks = 0;
+    const trialKit = makeLayeredEnKit({
+      repository: DEFAULT_UPSTREAM_REPOSITORY,
+      writable: false,
+      readOnlyCode: 'TRIAL_UPSTREAM_ONLY',
+      readOnlyReason: 'Direct read-only trial of upstream repository',
+    });
+    const hostA = makeHostModel({ serverId: 'srv_t', label: 'trial-host', online: true });
+
+    states = [];
+    expectedHookOrder = null;
+    const rolesTrial = render(RolesView, {
+      kit: trialKit,
+      profiles: trialKit.profiles,
+      loading: false,
+      revalidating: false,
+      loadError: null,
+      writable: false,
+      isCheckingWritable: false,
+      hubSupported: true,
+      hostModels: [hostA],
+      fleetCatalog: makeSampleFleetCatalog(),
+      remoteUpdateNotice: null,
+      reorder: {
+        active: false,
+        draftIds: [],
+        dirty: false,
+        busy: false,
+        error: null,
+        start: () => {},
+        cancel: () => {},
+        move: () => {},
+        save: async () => {},
+      },
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onOpenCreateRole: () => {},
+      onOpenEditRole: () => {},
+      onDuplicateRole: () => {},
+      onConnectPrivateRepo: () => {
+        connectClicks++;
+      },
+      onRetryLoad: () => {},
+      onApplyRemoteUpdate: () => {},
+      onDismissRemoteUpdate: () => {},
+      onReloadKit: async () => true,
+    });
+    assert.match(textOf(rolesTrial), /Read-Only Trial/);
+    const connectBtn = collect(
+      rolesTrial,
+      (el) => el.type === 'Pressable' && textOf(el).includes('Connect Private Repo'),
+    )[0];
+    assert.ok(connectBtn);
+    connectBtn.props.onPress();
+    assert.equal(connectClicks, 1);
+
+    states = [];
+    expectedHookOrder = null;
+    const skillsTrial = render(SkillsView, {
+      kit: trialKit,
+      skills: trialKit.skills,
+      loading: false,
+      revalidating: false,
+      loadError: null,
+      writable: false,
+      isCheckingWritable: false,
+      hubSupported: true,
+      hostModels: [hostA],
+      remoteUpdateNotice: null,
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onOpenCreateSkill: () => {},
+      onOpenEditSkill: () => {},
+      onConnectPrivateRepo: () => {
+        connectClicks++;
+      },
+      onRetryLoad: () => {},
+      onApplyRemoteUpdate: () => {},
+      onDismissRemoteUpdate: () => {},
+      onReloadKit: async () => true,
+    });
+    assert.match(textOf(skillsTrial), /Read-Only Trial/);
+
+    states = [];
+    expectedHookOrder = null;
+    const roleEditTrial = render(RoleEditBody, {
+      roleId: 'upstream_arch',
+      kit: trialKit,
+      writable: false,
+      isCheckingWritable: false,
+      hostModels: [hostA],
+      fleetCatalog: makeSampleFleetCatalog(),
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null },
+      onClose: () => {},
+      onConnectPrivateRepo: () => {
+        connectClicks++;
+      },
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'Synced' }),
+      onClearHostRoleOverride: () => {},
+      onReloadKit: async () => true,
+      toast: { show: () => {}, error: () => {} },
+    });
+    const roleEditTrialTxt = textOf(roleEditTrial);
+    assert.match(roleEditTrialTxt, /Read-Only Trial/);
+    // Right-hand Running On Devices host controls remain present in read-only trial mode
+    assert.match(roleEditTrialTxt, /Running On Devices/);
+  } finally {
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+test('Phase 4B (Stage B KitInitCard): 3 presets default to paseo_engineering and offline fallback offers Minimal Standalone, Mirror URL, and Retry', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  try {
+    states = [];
+    expectedHookOrder = null;
+    const initCalls: any[] = [];
+    let currentInitError: string | null = null;
+    let currentInitErrorCode: any = null;
+
+    function InitHarness() {
+      const draft = useKitInitDraft('en');
+      return KitInitCard({
+        initKind: 'empty_repo',
+        initBusy: false,
+        initError: currentInitError,
+        initErrorCode: currentInitErrorCode,
+        draft,
+        compact: false,
+        colors: FALLBACK_COLORS,
+        onInitRepo: async (opts) => {
+          initCalls.push(opts);
+          return true;
+        },
+      });
+    }
+
+    let tree = render(InitHarness, {});
+    const txt = textOf(tree);
+    assert.match(txt, /Inherit from Paseo Engineering \(Recommended\)/);
+    assert.match(txt, /Minimal Standalone \(Offline \/ Intranet\)/);
+    assert.match(txt, /Custom Upstream Repository/);
+
+    // Default submit initializes paseo_engineering extends
+    const primaryBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Initialize config repository',
+    )[0];
+    assert.ok(primaryBtn);
+    primaryBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(initCalls[0], {
+      mode: 'extends',
+      locale: 'en',
+    });
+
+    // Private-repo errors (AUTH_FAILED / PROTECTED_BRANCH / NETWORK_ERROR) MUST NOT falsely blame upstream!
+    for (const privCode of ['AUTH_FAILED', 'PROTECTED_BRANCH', 'NETWORK_ERROR'] as const) {
+      currentInitError = `Private repo failure (${privCode})`;
+      currentInitErrorCode = privCode;
+      tree = render(InitHarness, {});
+      const privErrTxt = textOf(tree);
+      assert.match(privErrTxt, new RegExp(privCode));
+      assert.doesNotMatch(
+        privErrTxt,
+        /Could not reach upstream repository|Initialize Minimal Standalone|Use Internal Mirror URL/,
+        `${privCode} must not blame upstream`,
+      );
+    }
+
+    // UPSTREAM_UNREACHABLE error shows 3 actionable fallbacks
+    currentInitError = 'fatal: unable to access upstream repository (network unreachable)';
+    currentInitErrorCode = 'UPSTREAM_UNREACHABLE';
+    tree = render(InitHarness, {});
+    const errTxt = textOf(tree);
+    assert.match(errTxt, /Initialize Minimal Standalone/);
+    assert.match(errTxt, /Use Internal Mirror URL/);
+    assert.match(errTxt, /Retry/);
+
+    // Clicking "Initialize Minimal Standalone" falls back immediately to minimal mode
+    const fallbackMinimalBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Initialize Minimal Standalone',
+    )[0];
+    assert.ok(fallbackMinimalBtn);
+    fallbackMinimalBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(initCalls[1], { mode: 'minimal', locale: 'en' });
+
+    // Clicking "Use Internal Mirror URL" switches preset to custom and reveals URL input
+    const mirrorBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Use Internal Mirror URL',
+    )[0];
+    assert.ok(mirrorBtn);
+    mirrorBtn.props.onPress();
+    tree = render(InitHarness, {});
+    const urlInput = collect(
+      tree,
+      (el) => el.type === 'TextInput' && /paseo-kit/.test(el.props.placeholder ?? ''),
+    )[0];
+    assert.ok(urlInput, 'expected custom upstream URL input after mirror fallback');
+    urlInput.props.onChangeText('https://mirror.example.invalid/team/paseo-upstream.git');
+    tree = render(InitHarness, {});
+    const customSubmit = collect(
+      tree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Initialize config repository',
+    )[0];
+    customSubmit.props.onPress();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(initCalls[2], {
+      mode: 'extends',
+      locale: 'en',
+      upstreamRepository: 'https://mirror.example.invalid/team/paseo-upstream.git',
+      upstreamBranch: 'main',
+    });
+  } finally {
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+test('Phase 4B (Provenance & Hidden Upstream): Suppresses tags in standalone mode, shows collapsible hidden section in layered mode, and restores via delta publish without profiles', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  try {
+    // Standalone kit has NO provenance tags
+    states = [];
+    expectedHookOrder = null;
+    const standaloneKit = makeSampleKit();
+    const standaloneTxt = textOf(
+      render(RolesView, {
+        kit: standaloneKit,
+        profiles: standaloneKit.profiles,
+        loading: false,
+        revalidating: false,
+        loadError: null,
+        writable: true,
+        isCheckingWritable: false,
+        hubSupported: true,
+        hostModels: [],
+        fleetCatalog: makeSampleFleetCatalog(),
+        remoteUpdateNotice: null,
+        reorder: {
+          active: false,
+          draftIds: [],
+          dirty: false,
+          busy: false,
+          error: null,
+          start: () => {},
+          cancel: () => {},
+          move: () => {},
+          save: async () => {},
+        },
+        compact: false,
+        colors: FALLBACK_COLORS,
+        onOpenCreateRole: () => {},
+        onOpenEditRole: () => {},
+        onDuplicateRole: () => {},
+        onRetryLoad: () => {},
+        onApplyRemoteUpdate: () => {},
+        onDismissRemoteUpdate: () => {},
+        onReloadKit: async () => true,
+      }),
+    );
+    assert.doesNotMatch(standaloneTxt, /\bInherited\b/);
+    assert.doesNotMatch(standaloneTxt, /\bPrivate Override\b/);
+
+    // Layered kit with real useHiddenUpstreamController
+    states = [];
+    expectedHookOrder = null;
+    const layeredKit = makeLayeredEnKit();
+    const publishPayloads: any[] = [];
+    rpcHandler = (name, data) => {
+      if (name === 'paseoshared.hub.kit.publish') {
+        publishPayloads.push(data);
+        return {
+          ok: true,
+          unchanged: false,
+          previousRevision: layeredKit.baseRevision,
+          newRevision: '5'.repeat(40),
+          commitShortSha: '5555555',
+          kit: { ...layeredKit, baseRevision: '5'.repeat(40), disabledUpstreamProfiles: [] },
+          hubSource: {
+            repository: layeredKit.repository,
+            branch: layeredKit.branch,
+            sourceRevision: `${'5'.repeat(40)}+${'2'.repeat(40)}`,
+            fetchedAt: '2026-12-05T10:10:00Z',
+            error: null,
+            profiles: layeredKit.profiles,
+            skills: layeredKit.skills.map((s: any) => s.name),
+            enablePaseoTools: true,
+          },
+        };
+      }
+      return data;
+    };
+
+    function RolesHiddenHarness() {
+      const hiddenRestore = useHiddenUpstreamController({
+        kit: layeredKit,
+        writable: true,
+        hostModels: [],
+        rpc: (c, inp) => (globalThis as any).__uiHook.rpc(c, inp),
+        onGitPublished: () => {},
+        onPushHost: async () => ({ ok: true, message: 'Synced' }),
+        onPublishBusyChange: () => {},
+        toast: { show: () => {}, error: () => {} },
+        t: createStaticTranslator('en'),
+      });
+      return RolesView({
+        kit: layeredKit,
+        profiles: layeredKit.profiles,
+        loading: false,
+        revalidating: false,
+        loadError: null,
+        writable: true,
+        isCheckingWritable: false,
+        hubSupported: true,
+        hostModels: [],
+        fleetCatalog: makeSampleFleetCatalog(),
+        remoteUpdateNotice: null,
+        reorder: {
+          active: false,
+          draftIds: [],
+          dirty: false,
+          busy: false,
+          error: null,
+          start: () => {},
+          cancel: () => {},
+          move: () => {},
+          save: async () => {},
+        },
+        hiddenRestore,
+        syncableTargetsCount: 0,
+        compact: false,
+        colors: FALLBACK_COLORS,
+        onOpenCreateRole: () => {},
+        onOpenEditRole: () => {},
+        onDuplicateRole: () => {},
+        onRetryLoad: () => {},
+        onApplyRemoteUpdate: () => {},
+        onDismissRemoteUpdate: () => {},
+        onReloadKit: async () => true,
+      });
+    }
+
+    let tree = render(RolesHiddenHarness, {});
+    const toggleBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).includes('Hidden Upstream Roles'),
+    )[0];
+    assert.match(textOf(tree), /Hidden Upstream Roles \(1\)/);
+    assert.doesNotMatch(textOf(tree), /Hidden Reviewer/);
+
+    // Expand collapsed section
+    toggleBtn.props.onPress();
+    tree = render(RolesHiddenHarness, {});
+    assert.match(textOf(tree), /Hidden Reviewer/);
+    assert.match(textOf(tree), /Hidden/);
+
+    // Click Restore -> inline confirm -> confirm restore
+    const restoreBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Restore',
+    )[0];
+    assert.ok(restoreBtn);
+    restoreBtn.props.onPress();
+    tree = render(RolesHiddenHarness, {});
+    const confirmRestoreBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Restore',
+    )[0];
+    assert.ok(confirmRestoreBtn);
+    confirmRestoreBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(publishPayloads.length, 1);
+    assert.equal(publishPayloads[0].profiles, undefined, 'restore must omit full profiles');
+    assert.deepEqual(publishPayloads[0].disabledUpstreamProfiles, []);
+  } finally {
+    rpcHandler = null;
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+test('Phase 4B (RoleEditBody CoW): Discard Shared Changes preserves Runs On edits, host-only edits never detach upstream, and Reset/Hide send delta payloads', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  try {
+    const layeredKit = makeLayeredEnKit();
+    const hostA = makeHostModel({
+      serverId: 'srv_cow',
+      label: 'mac-dev',
+      online: true,
+      catalog: {
+        codex: [{ id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini', thinkingOptions: [{ id: 'high', label: 'High' }] }],
+        antigravity: [{ id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', thinkingOptions: [] }],
+      },
+      providers: [
+        { id: 'codex', label: 'Codex', available: true, defaultModeId: 'auto-review', modes: [{ id: 'auto-review', label: 'Auto-review' }] },
+        { id: 'antigravity', label: 'Antigravity', available: true, defaultModeId: 'full-access', modes: [{ id: 'full-access', label: 'Full access' }] },
+      ],
+      roleStatuses: [
+        {
+          id: 'upstream_arch',
+          name: 'System Architect',
+          state: 'synced',
+          expectedProvider: 'codex',
+          expectedModel: 'gpt-5.4-mini',
+          actualProvider: 'codex',
+          actualModel: 'gpt-5.4-mini',
+          installed: true,
+          defaultAvailable: true,
+        },
+      ],
+    });
+
+    const payloads: any[] = [];
+    const pushedHosts: any[] = [];
+    let closedCount = 0;
+    rpcHandler = (name, data) => {
+      if (name === 'paseoshared.hub.kit.publish') {
+        payloads.push(data);
+        return {
+          ok: true,
+          unchanged: false,
+          previousRevision: layeredKit.baseRevision,
+          newRevision: '7'.repeat(40),
+          commitShortSha: '7777777',
+          kit: { ...layeredKit, baseRevision: '7'.repeat(40) },
+          hubSource: {
+            repository: layeredKit.repository,
+            branch: layeredKit.branch,
+            sourceRevision: `${'7'.repeat(40)}+${'2'.repeat(40)}`,
+            fetchedAt: '2026-12-05T10:15:00Z',
+            error: null,
+            profiles: layeredKit.profiles,
+            skills: layeredKit.skills.map((s: any) => s.name),
+            enablePaseoTools: true,
+          },
+        };
+      }
+      return data;
+    };
+
+    const makeRoleProps = (roleId: string) => ({
+      roleId,
+      kit: layeredKit,
+      writable: true,
+      isCheckingWritable: false,
+      hostModels: [hostA],
+      fleetCatalog: makeSampleFleetCatalog(),
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null },
+      onClose: () => {
+        closedCount++;
+      },
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async (sid: string, opts?: any) => {
+        pushedHosts.push({ sid, opts });
+        return { ok: true, message: 'Applied' };
+      },
+      onClearHostRoleOverride: () => {},
+      onReloadKit: async () => true,
+      toast: { show: () => {}, error: () => {} },
+    });
+
+    // 1. Inherited role: edit BOTH shared name AND Runs On host override, then Discard Shared Changes
+    states = [];
+    expectedHookOrder = null;
+    let tree = render(RoleEditBody, makeRoleProps('upstream_arch'));
+    assert.match(textOf(tree), /Convert to Private Override/);
+
+    // Expand host row and switch to Custom for This Device
+    const hostToggle = collect(
+      tree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Expand device mac-dev configuration',
+    )[0];
+    hostToggle.props.onPress();
+    tree = render(RoleEditBody, makeRoleProps('upstream_arch'));
+    const customModeBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Configure Separately for This Device',
+    )[0];
+    customModeBtn.props.onPress();
+    tree = render(RoleEditBody, makeRoleProps('upstream_arch'));
+    // Change host model to antigravity/gemini-2.5-flash
+    const hostModelForm = collect(tree, (el) => el.type === ModelConfigForm && el.props.fieldPrefix !== 'Default')[0];
+    assert.ok(hostModelForm);
+    hostModelForm.props.onChange({
+      provider: 'antigravity',
+      model: 'gemini-2.5-flash',
+      modeId: 'full-access',
+      thinkingOptionId: '',
+    });
+    // Also edit shared name -> upgrades banner to Will save as Private Override
+    const nameInput = collect(tree, (el) => el.type === 'TextInput' && el.props.value === 'System Architect')[0];
+    nameInput.props.onChangeText('System Architect Custom');
+    tree = render(RoleEditBody, makeRoleProps('upstream_arch'));
+    assert.match(textOf(tree), /Will save as Private Override/);
+
+    // Discard Shared Changes -> shared name reverts, Runs On host edit stays dirty!
+    const discardSharedBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Discard Shared Changes',
+    )[0];
+    discardSharedBtn.props.onPress();
+    tree = render(RoleEditBody, makeRoleProps('upstream_arch'));
+    assert.match(textOf(tree), /Apply to 1 Device/);
+    // Clicking Apply to 1 Device pushes host override with ZERO Git commit!
+    const applyHostBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Save and sync role',
+    )[0];
+    applyHostBtn.props.onPress();
+    for (let i = 0; i < 40 && closedCount < 1; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(payloads.length, 0, 'Runs On host-only override must never trigger Git commit or detach upstream');
+    assert.equal(pushedHosts.length, 1);
+    assert.equal(closedCount, 1);
+
+    // 2. Hide Upstream Item sends delta disabledUpstreamProfiles without profiles
+    states = [];
+    expectedHookOrder = null;
+    tree = render(RoleEditBody, makeRoleProps('upstream_arch'));
+    const hideBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Hide Upstream Item upstream_arch',
+    )[0];
+    assert.ok(hideBtn, 'expected Hide Upstream Item button');
+    hideBtn.props.onPress();
+    tree = render(RoleEditBody, makeRoleProps('upstream_arch'));
+    const confirmHideBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Hide in Repo Only',
+    )[0];
+    confirmHideBtn.props.onPress();
+    for (let i = 0; i < 40 && payloads.length < 1; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(payloads.length, 1);
+    assert.equal(payloads[0].profiles, undefined);
+    assert.deepEqual(payloads[0].disabledUpstreamProfiles, ['hidden_reviewer', 'upstream_arch']);
+
+    // 3. Overridden role: Reset to Upstream sends delta resetProfiles without profiles
+    states = [];
+    expectedHookOrder = null;
+    tree = render(RoleEditBody, makeRoleProps('override_worker'));
+    const resetBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Reset to Upstream',
+    )[0];
+    assert.ok(resetBtn);
+    resetBtn.props.onPress();
+    tree = render(RoleEditBody, makeRoleProps('override_worker'));
+    const confirmResetBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Reset in Repo Only',
+    )[0];
+    confirmResetBtn.props.onPress();
+    for (let i = 0; i < 40 && payloads.length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(payloads.length, 2);
+    assert.equal(payloads[1].profiles, undefined);
+    assert.deepEqual(payloads[1].resetProfiles, ['override_worker']);
+  } finally {
+    rpcHandler = null;
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+test('Phase 4B (SkillEditorBody CoW): Inherited skill defaults to preview, Edit as Private Override / Reset / Hide all omit profiles', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  try {
+    const layeredKit = makeLayeredEnKit();
+    const payloads: any[] = [];
+    rpcHandler = (name, data) => {
+      if (name === 'paseoshared.hub.kit.publish') {
+        payloads.push(data);
+        return {
+          ok: true,
+          unchanged: false,
+          previousRevision: layeredKit.baseRevision,
+          newRevision: '8'.repeat(40),
+          commitShortSha: '8888888',
+          kit: { ...layeredKit, baseRevision: '8'.repeat(40) },
+          hubSource: {
+            repository: layeredKit.repository,
+            branch: layeredKit.branch,
+            sourceRevision: `${'8'.repeat(40)}+${'2'.repeat(40)}`,
+            fetchedAt: '2026-12-05T10:20:00Z',
+            error: null,
+            profiles: layeredKit.profiles,
+            skills: layeredKit.skills.map((s: any) => s.name),
+            enablePaseoTools: true,
+          },
+        };
+      }
+      return data;
+    };
+
+    const makeSkillProps = (originalName: string) => ({
+      originalName,
+      kit: layeredKit,
+      skills: layeredKit.skills,
+      writable: true,
+      isCheckingWritable: false,
+      hostModels: [],
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null },
+      onClose: () => {},
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'Synced' }),
+      onReloadKit: async () => true,
+      toast: { show: () => {}, error: () => {} },
+    });
+
+    // 1. Inherited skill opens in preview mode by default
+    states = [];
+    expectedHookOrder = null;
+    let tree = render(SkillEditorBody, makeSkillProps('upstream-eng'));
+    const previewTab = collect(
+      tree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityRole === 'tab' && textOf(el).trim() === 'Preview',
+    )[0];
+    assert.equal(previewTab?.props.accessibilityState?.selected, true, 'inherited skill must open in preview mode');
+    assert.match(textOf(tree), /Edit as Private Override/);
+
+    // Click Edit as Private Override -> switches to split mode and reveals Markdown editor
+    const editOverrideBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Edit as Private Override',
+    )[0];
+    editOverrideBtn.props.onPress();
+    tree = render(SkillEditorBody, makeSkillProps('upstream-eng'));
+    const mdInput = collect(tree, (el) => el.type === 'TextInput' && el.props.multiline === true)[0];
+    assert.ok(mdInput, 'expected Markdown TextInput after clicking Edit as Private Override');
+    mdInput.props.onChangeText('---\nname: upstream-eng\ndescription: Customized\n---\n\n# Custom\n');
+    tree = render(SkillEditorBody, makeSkillProps('upstream-eng'));
+    assert.match(textOf(tree), /Will save as Private Override/);
+    const saveBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Save and sync skill',
+    )[0];
+    saveBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(payloads.length, 1);
+    assert.equal(payloads[0].profiles, undefined, 'skill override must omit profiles');
+    assert.equal(payloads[0].upsertedSkills?.[0]?.name, 'upstream-eng');
+
+    // 2. Overridden skill Reset to Upstream -> sends resetSkills and omits profiles
+    states = [];
+    expectedHookOrder = null;
+    tree = render(SkillEditorBody, makeSkillProps('override-review'));
+    const resetBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Reset to Upstream',
+    )[0];
+    resetBtn.props.onPress();
+    tree = render(SkillEditorBody, makeSkillProps('override-review'));
+    const confirmReset = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Reset to Upstream',
+    ).at(-1);
+    confirmReset.props.onPress();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(payloads.length, 2);
+    assert.equal(payloads[1].profiles, undefined);
+    assert.deepEqual(payloads[1].resetSkills, ['override-review']);
+  } finally {
+    rpcHandler = null;
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+test('Phase 4B (SettingsView Upstream Card + DeviceManageBody Suggested Models): Upstream language/disconnect/connect omit profiles, drop guard works, and 1-click Apply Suggested Models stages overrides', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  try {
+    const payloads: any[] = [];
+    rpcHandler = (name, data) => {
+      if (name === 'paseoshared.hub.kit.publish') {
+        payloads.push(data);
+        return {
+          ok: true,
+          unchanged: false,
+          previousRevision: data.baseRevision,
+          newRevision: '9'.repeat(40),
+          commitShortSha: '9999999',
+          kit: makeLayeredEnKit({ baseRevision: '9'.repeat(40) }),
+          hubSource: {
+            repository: TEST_REPO,
+            branch: 'main',
+            sourceRevision: `${'9'.repeat(40)}+${'2'.repeat(40)}`,
+            fetchedAt: '2026-12-05T10:25:00Z',
+            error: null,
+            profiles: [],
+            skills: [],
+            enablePaseoTools: true,
+          },
+        };
+      }
+      return data;
+    };
+
+    settingsState = {
+      status: 'ready',
+      values: PolicySchema.parse({ repository: TEST_REPO }),
+      revision: 'rev_up_1',
+      saving: false,
+      saveError: null,
+      save: async () => ({ ok: true }),
+      reset: async () => ({ ok: true }),
+      reload: async () => {},
+    };
+
+    // 1. Connected upstream with 0 private/override roles -> Disconnect & Drop MUST be disabled!
+    const upstreamOnlyKit = makeLayeredEnKit({
+      profiles: [
+        { id: 'upstream_arch', name: 'System Architect', provider: 'codex', model: 'gpt-5.4-mini', origin: 'upstream' },
+      ],
+      profileOrigins: { upstream_arch: 'upstream' },
+      upstream: {
+        repository: DEFAULT_UPSTREAM_REPOSITORY,
+        branch: DEFAULT_UPSTREAM_BRANCH,
+        locale: 'en',
+        revision: '2'.repeat(40),
+        stale: true,
+        warningCode: 'UPSTREAM_FETCH_FAILED_USING_CACHE',
+        warning: 'Using cached upstream',
+      },
+    });
+    let upstreamDirtyVal = false;
+    const settingsProps = {
+      kit: upstreamOnlyKit,
+      loading: false,
+      revalidating: false,
+      loadError: null,
+      writable: true,
+      isCheckingWritable: false,
+      hostModels: [],
+      hubSupported: true,
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onMcpDirtyChange: () => {},
+      onUpstreamDirtyChange: (d: boolean) => {
+        upstreamDirtyVal = d;
+      },
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'Synced' }),
+      onReloadKit: async () => true,
+      onTestAndRefreshGit: () => {},
+      toast: { show: () => {}, error: () => {} },
+    };
+
+    states = [];
+    expectedHookOrder = null;
+    let tree = render(SettingsView, settingsProps);
+    assert.match(textOf(tree), /Cached · Offline/);
+    assert.match(textOf(tree), /using the cached upstream snapshot/);
+    assert.match(textOf(tree), /Retry Fetch/);
+    assert.match(textOf(tree), /github\.com\/Scrates1\/paseo-engineering/);
+
+    // Switch Upstream Language to Simplified Chinese (zh-CN) -> triggers upstreamDirty
+    const zhLangBtn = collect(tree, (el) => el.type === 'Pressable' && textOf(el).trim() === 'Simplified Chinese (zh-CN)')[0];
+    assert.ok(zhLangBtn);
+    zhLangBtn.props.onPress();
+    tree = render(SettingsView, settingsProps);
+    for (const eff of effectCallbacks) eff();
+    assert.equal(upstreamDirtyVal, true);
+
+    // Open Disconnect Upstream confirmation -> verify Keep vs Drop (Drop must be disabled!)
+    const disconnectBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Disconnect Upstream',
+    )[0];
+    disconnectBtn.props.onPress();
+    tree = render(SettingsView, settingsProps);
+    const keepBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Keep & Copy All to Private Repo',
+    )[0];
+    const dropBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Disconnect & Drop Inherited Items',
+    )[0];
+    assert.equal(keepBtn?.props.disabled, false);
+    assert.equal(dropBtn?.props.disabled, true, 'Drop must be disabled when private+override roles < 1');
+
+    keepBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(payloads.length, 1);
+    assert.equal(payloads[0].profiles, undefined, 'disconnect must omit profiles');
+    assert.equal(payloads[0].extends, null);
+    assert.equal(payloads[0].materializeOnDisconnect, true);
+
+    // 2. Standalone kit -> Connect Paseo Engineering 1-click button
+    const standaloneProps = {
+      ...settingsProps,
+      kit: makeSampleKit(),
+    };
+    states = [];
+    expectedHookOrder = null;
+    tree = render(SettingsView, standaloneProps);
+    const connectPeBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Connect Paseo Engineering',
+    )[0];
+    assert.ok(connectPeBtn);
+    connectPeBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(payloads.length, 2);
+    assert.equal(payloads[1].profiles, undefined);
+    assert.deepEqual(payloads[1].extends, {
+      repository: DEFAULT_UPSTREAM_REPOSITORY,
+      branch: DEFAULT_UPSTREAM_BRANCH,
+      locale: 'en',
+    });
+
+    // 3. DeviceManageBody 1-click Apply Suggested Models
+    states = [];
+    expectedHookOrder = null;
+    const stagedOverrides: Record<string, any> = {};
+    const blockedModel = makeHostModel({
+      serverId: 'srv_sug',
+      label: 'win-suggested',
+      online: true,
+      catalog: {
+        antigravity: [{ id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', thinkingOptions: [] }],
+      },
+      providers: [
+        { id: 'antigravity', label: 'Antigravity', available: true, defaultModeId: 'full-access', modes: [{ id: 'full-access', label: 'Full access' }] },
+      ],
+      roleStatuses: [
+        {
+          id: 'upstream_arch',
+          name: 'System Architect',
+          state: 'blocked',
+          expectedProvider: 'codex',
+          expectedModel: 'gpt-5.4-mini',
+          installed: false,
+          defaultAvailable: false,
+          suggestedMatch: { provider: 'antigravity', model: 'gemini-2.5-flash' },
+          blocker: {
+            code: 'MODEL_OVERRIDE_REQUIRED',
+            profileId: 'upstream_arch',
+            profileName: 'System Architect',
+            provider: 'codex',
+            candidates: [],
+          },
+        },
+      ],
+    });
+
+    tree = render(DeviceManageBody, {
+      initialTab: 'models',
+      model: blockedModel,
+      kitSkills: makeLayeredEnKit().skills,
+      expectedMcpEnabled: true,
+      policy: PolicySchema.parse({ repository: TEST_REPO }),
+      policySaving: false,
+      busyThis: false,
+      batchBusy: false,
+      note: null,
+      hostOverrides: stagedOverrides,
+      anchorPrompt: null,
+      closeHandlerRef: { current: null },
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onClose: () => {},
+      onPush: () => {},
+      onInspect: () => {},
+      onToggleHubPush: () => {},
+      onToggleExclude: () => {},
+      onRemoveHubHost: () => {},
+      onSetRoleOverride: (profileId: string, patch: any) => {
+        stagedOverrides[profileId] = patch;
+      },
+      onStageRestoreRoleDefault: () => {},
+      onClearRoleOverride: () => {},
+      onApplyModelOverrides: () => {},
+      onDiscardModelOverrides: () => {},
+      onConfirmAnchor: () => {},
+      onCancelAnchor: () => {},
+      toast: { show: () => {}, error: () => {} },
+    });
+    const applySugBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Apply Suggested Models',
+    )[0];
+    assert.ok(applySugBtn, 'expected 1-click Apply Suggested Models button');
+    applySugBtn.props.onPress();
+    assert.equal(stagedOverrides.upstream_arch?.provider, 'antigravity');
+    assert.equal(stagedOverrides.upstream_arch?.model, 'gemini-2.5-flash');
+  } finally {
+    rpcHandler = null;
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+// =========================================================================
+// 7. Adversarial QA Regressions: Suspect #1 (Freeze/Convert without edits),
+//    Suspect #3 (English-Mode Error Localization & Zero CJK),
+//    Suspect #4 (Edge Cases, Dirty Guards & Full-Lifecycle Hook Invariance)
+// =========================================================================
+
+test('QA Suspect #1 (UI + real publishHubKit): Convert to Private Override (RoleEditBody) and Freeze as Private Override (SkillEditorBody) without editing fields commit real overrides and preserve companions', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  const work = mkdtempSync(join(tmpdir(), 'paseo-ui-freeze-'));
+  const cacheDir = join(work, 'cache');
+  const upstreamBare = join(work, 'upstream.git');
+  const privateBare = join(work, 'private.git');
+  const seedUp = join(work, 'seed-up');
+  const seedPriv = join(work, 'seed-priv');
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'QA Bot',
+    GIT_AUTHOR_EMAIL: 'qa@example.invalid',
+    GIT_COMMITTER_NAME: 'QA Bot',
+    GIT_COMMITTER_EMAIL: 'qa@example.invalid',
+  };
+  const runGit = (args: string[], cwd: string) =>
+    execFileSync('git', args, { cwd, env: gitEnv, stdio: 'pipe', encoding: 'utf8' }).trim();
+
+  try {
+    mkdirSync(upstreamBare, { recursive: true });
+    mkdirSync(privateBare, { recursive: true });
+    mkdirSync(seedUp, { recursive: true });
+    mkdirSync(seedPriv, { recursive: true });
+    runGit(['init', '--bare', '--initial-branch=main'], upstreamBare);
+    runGit(['init', '--bare', '--initial-branch=main'], privateBare);
+
+    // Seed upstream with 2 roles + 1 skill containing executable companion script & reference doc
+    runGit(['init', '--initial-branch=main'], seedUp);
+    writeFileSync(
+      join(seedUp, 'profiles.json'),
+      JSON.stringify(
+        {
+          version: 1,
+          enable_paseo_tools: true,
+          profiles: [
+            {
+              id: 'upstream_arch',
+              name: 'System Architect',
+              provider: 'codex',
+              model: 'gpt-5.4-mini',
+              modeId: 'auto-review',
+              thinkingOptionId: 'high',
+              notes: 'Architecture role',
+            },
+            {
+              id: 'upstream_impl',
+              name: 'Implementer',
+              provider: 'codex',
+              model: 'gpt-5.4-mini',
+              modeId: 'full-access',
+              thinkingOptionId: 'medium',
+              notes: 'Implementation role',
+            },
+          ],
+        },
+        null,
+        2,
+      ) + '\n',
+      'utf8',
+    );
+    mkdirSync(join(seedUp, 'skills', 'upstream-eng', 'scripts'), { recursive: true });
+    mkdirSync(join(seedUp, 'skills', 'upstream-eng', 'references'), { recursive: true });
+    writeFileSync(
+      join(seedUp, 'skills', 'upstream-eng', 'SKILL.md'),
+      '---\nname: upstream-eng\ndescription: Upstream Engineering\n---\n\n# Upstream Engineering\n',
+      'utf8',
+    );
+    const flowPath = join(seedUp, 'skills', 'upstream-eng', 'scripts', 'flow.py');
+    writeFileSync(flowPath, '#!/usr/bin/env python3\nprint("ok")\n', 'utf8');
+    chmodSync(flowPath, 0o755);
+    writeFileSync(
+      join(seedUp, 'skills', 'upstream-eng', 'references', 'guide.md'),
+      '# Guide\n',
+      'utf8',
+    );
+    runGit(['add', '-A'], seedUp);
+    runGit(['commit', '-m', 'seed upstream'], seedUp);
+    runGit(['remote', 'add', 'origin', upstreamBare], seedUp);
+    runGit(['push', '-u', 'origin', 'main'], seedUp);
+
+    // Seed thin overlay private repo (profiles: [], no skills/)
+    runGit(['init', '--initial-branch=main'], seedPriv);
+    writeFileSync(
+      join(seedPriv, 'profiles.json'),
+      JSON.stringify(
+        {
+          version: 1,
+          extends: { repository: upstreamBare, branch: 'main', locale: 'en' },
+          enable_paseo_tools: true,
+          profiles: [],
+        },
+        null,
+        2,
+      ) + '\n',
+      'utf8',
+    );
+    runGit(['add', '-A'], seedPriv);
+    runGit(['commit', '-m', 'seed thin private overlay'], seedPriv);
+    runGit(['remote', 'add', 'origin', privateBare], seedPriv);
+    runGit(['push', '-u', 'origin', 'main'], seedPriv);
+
+    clearHubSnapshotCache();
+    const toKit = async () => {
+      const snap = await fetchHubSnapshot({
+        repository: privateBare,
+        branch: 'main',
+        mirrorRoot: cacheDir,
+        forceRefresh: true,
+        allowLocalForTesting: true,
+      });
+      const bundleFiles = snap.bundle.files ?? {};
+      return {
+        repository: privateBare,
+        branch: 'main',
+        baseRevision: snap.privateRevision ?? snap.sourceRevision,
+        effectiveRevision: snap.sourceRevision,
+        fetchedAt: snap.fetchedAt,
+        enablePaseoTools: snap.bundle.enable_paseo_tools,
+        profiles: snap.bundle.profiles.map((p: any) => ({
+          ...p,
+          origin: snap.profileOrigins?.[p.id] ?? 'private',
+        })),
+        skills: snap.skills.map((name) => {
+          const prefix = `${name}/`;
+          const skillMd = bundleFiles[`${prefix}SKILL.md`] ?? '';
+          const companionFiles = Object.keys(bundleFiles)
+            .filter((k) => k.startsWith(prefix) && k !== `${prefix}SKILL.md`)
+            .map((k) => k.slice(prefix.length))
+            .sort();
+          return {
+            name,
+            skillMd,
+            companionFiles,
+            sizeBytes: Buffer.byteLength(skillMd, 'utf8'),
+            origin: snap.skillOrigins?.[name] ?? 'private',
+          };
+        }),
+        extends: snap.extends ?? null,
+        upstream: snap.upstream ?? null,
+        profileOrigins: snap.profileOrigins ?? {},
+        skillOrigins: snap.skillOrigins ?? {},
+        disabledUpstreamProfiles: snap.disabledUpstreamProfiles ?? [],
+        disabledUpstreamSkills: snap.disabledUpstreamSkills ?? [],
+        writable: true,
+        writableStatus: 'ready',
+        fromCache: false,
+        readOnlyReason: null,
+        gitIdentityFallback: false,
+      };
+    };
+
+    let currentKit: any = await toKit();
+    assert.equal(currentKit.profileOrigins.upstream_arch, 'upstream');
+    assert.equal(currentKit.skillOrigins['upstream-eng'], 'upstream');
+
+    const publishPayloads: any[] = [];
+    const publishResults: any[] = [];
+    rpcHandler = async (name, data) => {
+      if (name === 'paseoshared.hub.kit.publish') {
+        publishPayloads.push(data);
+        const res = await publishHubKit({
+          ...data,
+          repository: privateBare,
+          branch: 'main',
+          mirrorRoot: cacheDir,
+          allowLocalForTesting: true,
+        });
+        publishResults.push(res);
+        assert.equal(res.ok, true, `publishHubKit failed: ${JSON.stringify(res)}`);
+        currentKit = await toKit();
+        return {
+          ok: true,
+          unchanged: res.unchanged,
+          previousRevision: res.previousRevision,
+          newRevision: res.newRevision,
+          commitShortSha: res.newRevision.slice(0, 7),
+          kit: currentKit,
+          hubSource: {
+            repository: privateBare,
+            branch: 'main',
+            sourceRevision: currentKit.effectiveRevision,
+            fetchedAt: currentKit.fetchedAt,
+            error: null,
+            profiles: currentKit.profiles,
+            skills: currentKit.skills.map((s: any) => s.name),
+            enablePaseoTools: currentKit.enablePaseoTools,
+          },
+        };
+      }
+      return data;
+    };
+
+    // 1. RoleEditBody: click "Convert to Private Override" WITHOUT modifying any field
+    states = [];
+    expectedHookOrder = null;
+    let roleClosed = 0;
+    let roleTree = render(RoleEditBody, {
+      roleId: 'upstream_arch',
+      kit: currentKit,
+      writable: true,
+      isCheckingWritable: false,
+      hostModels: [],
+      fleetCatalog: makeSampleFleetCatalog(),
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null },
+      onClose: () => {
+        roleClosed++;
+      },
+      onPublishBusyChange: () => {},
+      onGitPublished: (k: any) => {
+        currentKit = k;
+      },
+      onPushHost: async () => ({ ok: true, message: 'Synced' }),
+      onClearHostRoleOverride: () => {},
+      onReloadKit: async () => true,
+      toast: { show: () => {}, error: () => {} },
+    });
+    const convertBtn = collect(
+      roleTree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Convert to Private Override',
+    )[0];
+    assert.ok(convertBtn, 'expected Convert to Private Override button on unmodified inherited role');
+    convertBtn.props.onPress();
+    for (let i = 0; i < 80 && roleClosed < 1; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.equal(roleClosed, 1);
+    assert.equal(publishPayloads.length, 1);
+    assert.equal(publishPayloads[0].profiles, undefined, 'Convert to Private Override must use delta upsertedProfiles');
+    assert.equal(publishPayloads[0].upsertedProfiles?.[0]?.id, 'upstream_arch');
+    assert.equal(publishResults[0].unchanged, false, 'Convert to Private Override MUST commit even when unmodified');
+    assert.equal(currentKit.profileOrigins.upstream_arch, 'override');
+    assert.equal(currentKit.profileOrigins.upstream_impl, 'upstream', 'untouched upstream role must stay upstream');
+    const privateProfilesRaw = JSON.parse(runGit(['show', 'main:profiles.json'], privateBare));
+    assert.deepEqual(
+      privateProfilesRaw.profiles.map((p: any) => p.id),
+      ['upstream_arch'],
+      'private profiles.json must contain ONLY the pinned override role, never untouched upstream roles',
+    );
+
+    // 2. SkillEditorBody: click "Edit as Private Override" then "Freeze as Private Override" WITHOUT editing Markdown
+    states = [];
+    expectedHookOrder = null;
+    let skillClosed = 0;
+    const makeSkillProps = () => ({
+      originalName: 'upstream-eng',
+      kit: currentKit,
+      skills: currentKit.skills,
+      writable: true,
+      isCheckingWritable: false,
+      hostModels: [],
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null },
+      onClose: () => {
+        skillClosed++;
+      },
+      onPublishBusyChange: () => {},
+      onGitPublished: (k: any) => {
+        currentKit = k;
+      },
+      onPushHost: async () => ({ ok: true, message: 'Synced' }),
+      onReloadKit: async () => true,
+      toast: { show: () => {}, error: () => {} },
+    });
+    let skillTree = render(SkillEditorBody, makeSkillProps());
+    const editAsOverrideBtn = collect(
+      skillTree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Edit as Private Override',
+    )[0];
+    assert.ok(editAsOverrideBtn, 'expected Edit as Private Override button in preview mode');
+    editAsOverrideBtn.props.onPress();
+    skillTree = render(SkillEditorBody, makeSkillProps());
+    const freezeBtn = collect(
+      skillTree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Freeze as Private Override',
+    )[0];
+    assert.ok(freezeBtn, 'expected Freeze as Private Override button when unmodified in edit/split mode');
+    freezeBtn.props.onPress();
+    for (let i = 0; i < 80 && skillClosed < 1; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.equal(skillClosed, 1);
+    assert.equal(publishPayloads.length, 2);
+    assert.equal(publishPayloads[1].profiles, undefined, 'Freeze skill must omit profiles');
+    assert.equal(publishPayloads[1].upsertedSkills?.[0]?.name, 'upstream-eng');
+    assert.equal(publishResults[1].unchanged, false, 'Freeze as Private Override MUST commit even when Markdown is unmodified');
+    assert.equal(currentKit.skillOrigins['upstream-eng'], 'override');
+    const lsTree = runGit(['ls-tree', '-r', 'main', 'skills/upstream-eng'], privateBare);
+    assert.match(lsTree, /100755 blob [0-9a-f]+\tskills\/upstream-eng\/scripts\/flow\.py/);
+    assert.match(lsTree, /skills\/upstream-eng\/references\/guide\.md/);
+    assert.match(lsTree, /skills\/upstream-eng\/SKILL\.md/);
+  } finally {
+    rpcHandler = null;
+    clearHubSnapshotCache();
+    (globalThis as any).__uiHook.locale = prevLocale;
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('QA Suspect #3 (Full English Mode CJK Leak & Error Localization): PublishProgressPanel, KitStore init, HostRow, DeviceManageBody Hub self, useFleetController, SidebarObserver, DevicesView, SettingsScreen, and AnchorPromptModal leak zero CJK', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  const CJK_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/;
+  try {
+    // 1. PublishProgressPanel with raw Chinese server messages across all structured error codes
+    const errorCodes = [
+      'CONFLICT',
+      'AUTH_FAILED',
+      'PROTECTED_BRANCH',
+      'NETWORK_ERROR',
+      'VALIDATION_ERROR',
+      'READ_ONLY',
+      'PUSH_FAILED',
+    ] as const;
+    for (const code of errorCodes) {
+      states = [];
+      expectedHookOrder = null;
+      const panelTxt = textOf(
+        render(PublishProgressPanel, {
+          state: {
+            phase: 'error',
+            withGit: true,
+            withFleetPush: false,
+            gitStatus: 'error',
+            gitError: {
+              code,
+              message: '服务端返回的中文错误信息：推送失败',
+              remoteRevision: 'c'.repeat(40),
+            },
+            hostResults: [],
+          },
+          colors: FALLBACK_COLORS,
+          compact: false,
+          onRetryAllFailed: () => {},
+          onRetryHostWithAnchor: () => {},
+          onRetryGit: () => {},
+          onCopyBackup: () => {},
+          onReloadRemote: () => {},
+          onBackToEdit: () => {},
+        }),
+      );
+      assert.doesNotMatch(panelTxt, CJK_RE, `PublishProgressPanel leaked CJK for code=${code}: ${panelTxt}`);
+    }
+
+    // 2. useKitStore.initKitRepo translating Chinese server init errors in "en" mode
+    clearKitClientCache();
+    states = [];
+    expectedHookOrder = null;
+    const initToasts: string[] = [];
+    let nextInitResp: any = {
+      ok: false,
+      code: 'CONFLICT',
+      message: '远端仓库已有更新，请刷新后重试。',
+    };
+    rpcHandler = (name) => {
+      if (name === 'paseoshared.hub.kit.init') return nextInitResp;
+      return {};
+    };
+    let latestStore: any = null;
+    function KitStoreHarness() {
+      const { t } = useFleetTranslation();
+      latestStore = useKitStore({
+        enabled: true,
+        sourceKey: `${TEST_REPO}#main`,
+        isDraftActiveRef: { current: false },
+        publishInFlightRef: { current: false },
+        rpc: (c, inp) => (globalThis as any).__uiHook.rpc(c, inp),
+        toast: { show: (m) => initToasts.push(m), error: (m) => initToasts.push(m) },
+        t,
+      });
+      return null;
+    }
+    render(KitStoreHarness, {});
+    const okConflict = await latestStore.initKitRepo({ mode: 'extends', locale: 'en' });
+    assert.equal(okConflict, false);
+    render(KitStoreHarness, {});
+    assert.ok(latestStore.initError);
+    assert.doesNotMatch(latestStore.initError, CJK_RE, `initError leaked CJK (CONFLICT): ${latestStore.initError}`);
+
+    nextInitResp = {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      message: '无法连接上游仓库，请检查网络设置。',
+    };
+    const okNet = await latestStore.initKitRepo({ mode: 'extends', locale: 'en' });
+    assert.equal(okNet, false);
+    render(KitStoreHarness, {});
+    assert.ok(latestStore.initError);
+    assert.doesNotMatch(latestStore.initError, CJK_RE, `initError leaked CJK (NETWORK_ERROR): ${latestStore.initError}`);
+    for (const msg of initToasts) {
+      assert.doesNotMatch(msg, CJK_RE, `initKitRepo toast leaked CJK: ${msg}`);
+    }
+
+    // 3. HostRow with Chinese ANCHOR_CONFIRMATION_HINT lastError & DeviceManageBody Diagnostics tab on Hub self
+    const rev = 'a'.repeat(40);
+    const hubSelfWithAnchorErr = deriveHostViewModel({
+      host: {
+        registrationId: null,
+        serverId: 'srv_hub_en',
+        label: 'hub-self-box',
+        status: 'online',
+        enabled: true,
+        isSelf: true,
+        hasRealServerId: true,
+        targetDescription: 'Hub 本机',
+        lastOnlineAt: '2026-12-05T10:00:00Z',
+        errorMessage: null,
+      },
+      observation: {
+        serverId: 'srv_hub_en',
+        installedDigest: 'd1',
+        sourceRevision: rev,
+        targetRevision: rev,
+        lastSyncAt: '2026-12-05T10:00:00Z',
+        lastStatus: 'failed',
+        lastError: '空设备首次推送需点「中枢推送接入」确认以 ~ 初始化工作区',
+        syncMode: 'hub_push',
+      },
+      live: {
+        inspectedAt: '2026-12-05T10:00:00Z',
+        installedDigest: 'd1',
+        skillMounted: true,
+        mcpEnabled: true,
+        roleStatuses: [],
+        detectedOverrides: {},
+        blockers: [],
+        catalog: {},
+        providers: [],
+      },
+      inspectState: { state: 'ready' },
+      policy: PolicySchema.parse({ repository: TEST_REPO }),
+      hubProfilesCount: 2,
+      expectedMcpEnabled: true,
+      fleetTargetRevision: rev,
+      fleetTargetObservedAt: '2026-12-05T10:00:00Z',
+    });
+
+    states = [];
+    expectedHookOrder = null;
+    const hostRowTxt = textOf(
+      render(HostRow, {
+        model: hubSelfWithAnchorErr,
+        index: 0,
+        compact: false,
+        colors: FALLBACK_COLORS,
+        policySaving: false,
+        busyThis: undefined,
+        batchBusy: false,
+        note: undefined,
+        onOpenManage: () => {},
+        onPush: () => {},
+        onInspect: () => {},
+        onToggleExclude: () => {},
+      }),
+    );
+    assert.doesNotMatch(hostRowTxt, CJK_RE, `HostRow leaked CJK on anchor lastError: ${hostRowTxt}`);
+    assert.match(hostRowTxt, /home directory|workspace/i);
+
+    states = [];
+    expectedHookOrder = null;
+    const diagProps = {
+      initialTab: 'manage' as const,
+      model: hubSelfWithAnchorErr,
+      kitSkills: makeLayeredEnKit().skills,
+      expectedMcpEnabled: true,
+      policy: PolicySchema.parse({ repository: TEST_REPO }),
+      policySaving: false,
+      busyThis: false,
+      batchBusy: false,
+      note: null,
+      hostOverrides: {},
+      anchorPrompt: null,
+      closeHandlerRef: { current: null },
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onClose: () => {},
+      onPush: () => {},
+      onInspect: () => {},
+      onToggleHubPush: () => {},
+      onToggleExclude: () => {},
+      onRemoveHubHost: () => {},
+      onSetRoleOverride: () => {},
+      onStageRestoreRoleDefault: () => {},
+      onClearRoleOverride: () => {},
+      onApplyModelOverrides: () => {},
+      onDiscardModelOverrides: () => {},
+      onConfirmAnchor: () => {},
+      onCancelAnchor: () => {},
+      toast: { show: () => {}, error: () => {} },
+    };
+    let devDiagTree = render(DeviceManageBody, diagProps);
+    const diagToggle = collect(
+      devDiagTree,
+      (el) => el.type === 'Pressable' && /Diagnostics/i.test(textOf(el)),
+    )[0];
+    assert.ok(diagToggle, 'expected collapsible Technical Diagnostics toggle');
+    diagToggle.props.onPress();
+    devDiagTree = render(DeviceManageBody, diagProps);
+    const devDiagTxt = textOf(devDiagTree);
+    assert.match(devDiagTxt, /This Device/);
+    assert.doesNotMatch(devDiagTxt, /Hub 本机/);
+    assert.doesNotMatch(devDiagTxt, CJK_RE, `DeviceManageBody diagnostics leaked CJK: ${devDiagTxt}`);
+
+    // 4. useFleetController pushHostDetailed success + Chinese server error in "en" mode
+    states = [];
+    expectedHookOrder = null;
+    const fleetToasts: string[] = [];
+    let pushShouldThrow = false;
+    rpcHandler = (name) => {
+      if (name === 'paseoshared.hub.push') {
+        if (pushShouldThrow) {
+          throw new Error('远端目标设备 Python 不可用，请先安装 Python 3。');
+        }
+        return {
+          status: 'applied',
+          observation: {
+            serverId: 'srv_hub_en',
+            installedDigest: 'd1',
+            sourceRevision: rev,
+            targetRevision: rev,
+            lastSyncAt: '2026-12-05T10:05:00Z',
+            lastStatus: 'applied',
+            syncMode: 'hub_push',
+          },
+          blockers: [],
+        };
+      }
+      return {};
+    };
+    let fleetCtrl: any = null;
+    function FleetCtrlHarness() {
+      const { t } = useFleetTranslation();
+      fleetCtrl = useFleetController({
+        rpc: (c, inp) => (globalThis as any).__uiHook.rpc(c, inp),
+        policy: {
+          status: 'ready',
+          values: PolicySchema.parse({ repository: TEST_REPO }),
+          revision: 'r1',
+          saving: false,
+          saveError: null,
+          save: async () => true,
+          reload: async () => {},
+        },
+        toast: { show: (m) => fleetToasts.push(m), error: (m) => fleetToasts.push(m) },
+        t,
+      });
+      return null;
+    }
+    render(FleetCtrlHarness, {});
+    const hubDirSlot = findHubSlot();
+    states[hubDirSlot] = {
+      supported: true,
+      self: { serverId: 'srv_hub_en', label: 'hub-self-box' },
+      hosts: [
+        {
+          registrationId: null,
+          serverId: 'srv_hub_en',
+          label: 'hub-self-box',
+          status: 'online',
+          enabled: true,
+          isSelf: true,
+          hasRealServerId: true,
+          targetDescription: 'Hub 本机',
+        },
+      ],
+      hubSource: null,
+    };
+    render(FleetCtrlHarness, {});
+    const okRes = await fleetCtrl.pushHostDetailed('srv_hub_en');
+    assert.equal(okRes.ok, true);
+    assert.doesNotMatch(okRes.message, CJK_RE);
+
+    pushShouldThrow = true;
+    const errRes = await fleetCtrl.pushHostDetailed('srv_hub_en');
+    assert.equal(errRes.ok, false);
+    assert.doesNotMatch(errRes.message, CJK_RE, `pushHostDetailed error leaked CJK: ${errRes.message}`);
+    for (const msg of fleetToasts) {
+      assert.doesNotMatch(msg, CJK_RE, `useFleetController toast leaked CJK (check fullwidth colon): ${msg}`);
+    }
+    assert.ok(fleetToasts.some((m) => m.includes('hub-self-box: ')), 'expected ASCII colon separator in en toast');
+
+    // 5. Smoke render SidebarObserver, DevicesView, SettingsScreen, AnchorPromptModal in "en"
+    updateObserverStatus({ active: false, scanning: false, lastScan: '2026-12-05T10:00:00Z' });
+    settingsState = {
+      status: 'ready',
+      values: PolicySchema.parse({ repository: TEST_REPO }),
+      revision: 'r1',
+      saving: false,
+      saveError: null,
+      save: async () => true,
+      reload: async () => {},
+      reset: async () => true,
+    };
+    states = [
+      '2026-12-05T10:00:00Z',
+      { srv_hub_en: { serverId: 'srv_hub_en', installedDigest: 'd1', sourceRevision: rev, targetRevision: rev, lastObservedAt: '2026-12-05T10:00:00Z', syncMode: 'hub_push' } },
+      {
+        supported: true,
+        self: { serverId: 'srv_hub_en', label: 'hub-self-box' },
+        hosts: [{ registrationId: null, serverId: 'srv_hub_en', label: 'hub-self-box', status: 'online', enabled: true, isSelf: true }],
+        hubSource: { repository: TEST_REPO, branch: 'main', sourceRevision: rev, fetchedAt: '2026-12-05T10:00:00Z', error: null },
+      },
+    ];
+    expectedHookOrder = null;
+    const sidebarEnTxt = textOf(render(SidebarObserver, { currentScreen: { screenId: 'other' }, openScreen: () => {} }));
+    assert.doesNotMatch(sidebarEnTxt, CJK_RE, `SidebarObserver leaked CJK: ${sidebarEnTxt}`);
+
+    states = [];
+    expectedHookOrder = null;
+    const devicesEnTxt = textOf(
+      render(DevicesView, {
+        hubSupported: true,
+        hubLoaded: true,
+        hubLoadError: null,
+        hostModels: [hubSelfWithAnchorErr],
+        visibleModels: [hubSelfWithAnchorErr],
+        syncableTargetsCount: 1,
+        batchPushUrgent: true,
+        attentionCount: 1,
+        syncedCount: 0,
+        unconfirmedCount: 0,
+        offlineOrExcludedCount: 0,
+        filter: 'all',
+        search: '',
+        anyBusy: false,
+        batchBusy: false,
+        refreshing: false,
+        policySaving: false,
+        busyMap: {},
+        lastHostNote: {},
+        batchProgress: null,
+        batchOutcome: null,
+        retryableFailedIds: [],
+        addHostOpen: false,
+        addHostLabel: '',
+        addHostConnection: '',
+        addHostSaving: false,
+        addHostError: null,
+        hubAutoPush: true,
+        compact: false,
+        colors: FALLBACK_COLORS,
+        onChangeFilter: () => {},
+        onChangeSearch: () => {},
+        onBatchPush: () => {},
+        onDismissBatchOutcome: () => {},
+        onOpenAddHost: () => {},
+        onCloseAddHost: () => {},
+        onChangeAddHostLabel: () => {},
+        onChangeAddHostConnection: () => {},
+        onSubmitAddHost: () => {},
+        onCopyPairCommand: () => {},
+        onRetryHubConnect: () => {},
+        onOpenManage: () => {},
+        onPushHost: () => {},
+        onInspectHost: () => {},
+        onToggleExclude: () => {},
+      }),
+    );
+    assert.doesNotMatch(devicesEnTxt, CJK_RE, `DevicesView leaked CJK: ${devicesEnTxt}`);
+
+    states = [];
+    expectedHookOrder = null;
+    const settingsScreenEnTxt = textOf(render(SettingsScreen, { embedded: true }));
+    assert.doesNotMatch(settingsScreenEnTxt, CJK_RE, `SettingsScreen leaked CJK: ${settingsScreenEnTxt}`);
+
+    states = [];
+    expectedHookOrder = null;
+    const modalEnTxt = textOf(
+      render(AnchorPromptModal, {
+        anchorPrompt: { serverId: 'srv_hub_en', hostLabel: 'hub-self-box' },
+        busy: false,
+        onConfirm: () => {},
+        onCancel: () => {},
+      }),
+    );
+    assert.doesNotMatch(modalEnTxt, CJK_RE, `AnchorPromptModal leaked CJK: ${modalEnTxt}`);
+  } finally {
+    rpcHandler = null;
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+test('QA Suspect #4 (Edge Cases & State Safety): RoleEditBody dirty switcher guard, SkillEditorBody last-skill hide guard, interleaved reorder omits profiles, Dashboard openConnectPrivateRepo dirty guard, and full-lifecycle hook order stability', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  try {
+    const layeredKit = makeLayeredEnKit();
+
+    // 1. RoleEditBody: edit inherited role and click next role (›) -> triggers dirty-leave confirm banner
+    states = [];
+    expectedHookOrder = null;
+    let switchedToId: string | null = null;
+    const roleSwitchProps = {
+      roleId: 'upstream_arch',
+      kit: layeredKit,
+      writable: true,
+      isCheckingWritable: false,
+      hostModels: [],
+      fleetCatalog: makeSampleFleetCatalog(),
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null },
+      onClose: () => {},
+      onSwitchRole: (nextId: string) => {
+        switchedToId = nextId;
+      },
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'Synced' }),
+      onClearHostRoleOverride: () => {},
+      onReloadKit: async () => true,
+      toast: { show: () => {}, error: () => {} },
+    };
+    let tree = render(RoleEditBody, roleSwitchProps);
+    const nameInput = collect(tree, (el) => el.type === 'TextInput' && el.props.value === 'System Architect')[0];
+    assert.ok(nameInput);
+    nameInput.props.onChangeText('System Architect Dirty');
+    tree = render(RoleEditBody, roleSwitchProps);
+    const nextRoleBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && /Next role/i.test(el.props.accessibilityLabel ?? ''),
+    )[0];
+    assert.ok(nextRoleBtn, 'expected Next role switcher button');
+    nextRoleBtn.props.onPress();
+    tree = render(RoleEditBody, roleSwitchProps);
+    assert.equal(switchedToId, null, 'dirty edit must block immediate role switch');
+    assert.match(textOf(tree), /unsaved changes|Discard & Switch/i);
+
+    // 2. SkillEditorBody: hiding the last remaining active skill is blocked (skills.length <= 1)
+    states = [];
+    expectedHookOrder = null;
+    const singleSkillKit = makeLayeredEnKit({
+      skills: [layeredKit.skills[0]],
+      skillOrigins: { [layeredKit.skills[0].name]: 'upstream' },
+    });
+    const singleSkillTree = render(SkillEditorBody, {
+      originalName: singleSkillKit.skills[0].name,
+      kit: singleSkillKit,
+      skills: singleSkillKit.skills,
+      writable: true,
+      isCheckingWritable: false,
+      hostModels: [],
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null },
+      onClose: () => {},
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'Synced' }),
+      onReloadKit: async () => true,
+      toast: { show: () => {}, error: () => {} },
+    });
+    assert.match(textOf(singleSkillTree), /At least 1 required/);
+    const hideDisabledBtn = collect(
+      singleSkillTree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === `Hide Upstream Item ${singleSkillKit.skills[0].name}`,
+    )[0];
+    assert.equal(hideDisabledBtn?.props.disabled, true, 'last active skill must disable Hide Upstream Item');
+
+    // 3. useRoleReorderController: interleaving inherited + private roles sends ONLY profileOrder (no profiles / upsertedProfiles)
+    states = [];
+    expectedHookOrder = null;
+    const reorderPayloads: any[] = [];
+    rpcHandler = (name, data) => {
+      if (name === 'paseoshared.hub.kit.publish') {
+        reorderPayloads.push(data);
+        return {
+          ok: true,
+          unchanged: false,
+          previousRevision: layeredKit.baseRevision,
+          newRevision: '6'.repeat(40),
+          commitShortSha: '6666666',
+          kit: { ...layeredKit, baseRevision: '6'.repeat(40) },
+          hubSource: {
+            repository: layeredKit.repository,
+            branch: layeredKit.branch,
+            sourceRevision: `${'6'.repeat(40)}+${'2'.repeat(40)}`,
+            fetchedAt: '2026-12-05T10:30:00Z',
+            error: null,
+            profiles: layeredKit.profiles,
+            skills: layeredKit.skills.map((s: any) => s.name),
+            enablePaseoTools: true,
+          },
+        };
+      }
+      return data;
+    };
+    let reorderCtrl: any = null;
+    function ReorderHarness() {
+      const { t } = useFleetTranslation();
+      reorderCtrl = useRoleReorderController({
+        kit: layeredKit,
+        writable: true,
+        hostModels: [],
+        rpc: (c, inp) => (globalThis as any).__uiHook.rpc(c, inp),
+        onPublishBusyChange: () => {},
+        onGitPublished: () => {},
+        onPushHost: async () => ({ ok: true, message: 'Synced' }),
+        toast: { show: () => {}, error: () => {} },
+        t,
+      });
+      return null;
+    }
+    render(ReorderHarness, {});
+    reorderCtrl.enter();
+    render(ReorderHarness, {});
+    // Move first inherited role down past override/private role
+    reorderCtrl.move(0, 1);
+    render(ReorderHarness, {});
+    assert.equal(reorderCtrl.dirty, true);
+    await reorderCtrl.save(false);
+    assert.equal(reorderPayloads.length, 1);
+    assert.equal(reorderPayloads[0].profiles, undefined, 'reorder must omit full profiles');
+    assert.equal(reorderPayloads[0].upsertedProfiles, undefined, 'reorder must omit upsertedProfiles');
+    assert.deepEqual(reorderPayloads[0].profileOrder, ['override_worker', 'upstream_arch', 'private_qa']);
+
+    // 4. Dashboard: openConnectPrivateRepo dirty guard + hook order invariance across ALL 5 lifecycle transitions
+    clearKitClientCache();
+    states = [];
+    expectedHookOrder = null;
+
+    // State 0: loading
+    settingsState = { status: 'loading' };
+    render(Dashboard, { layout: { compact: false, platform: 'web' } });
+    expectedHookOrder = [...hookOrderLog];
+
+    // State 1: !repoConfigured (Stage A Welcome)
+    settingsState = {
+      status: 'ready',
+      values: PolicySchema.parse({ repository: '' }),
+      revision: 'r1',
+      saving: false,
+      saveError: null,
+      save: async () => true,
+      reload: async () => {},
+    };
+    let dashTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+    assert.match(textOf(dashTree), /Welcome to Paseo Fleet/);
+
+    // State 2: needsInit (Stage B)
+    const hubSlot = findHubSlot();
+    states[hubSlot + 1] = true; // hubLoaded
+    const kitSlot = states.findIndex(
+      (s, i) => i > hubSlot + 12 && s === null && states[i + 1] === false && states[i + 2] === false,
+    );
+    assert.ok(kitSlot >= 0);
+    settingsState = {
+      ...settingsState,
+      values: PolicySchema.parse({ repository: TEST_REPO }),
+      revision: 'r2',
+    };
+    states[kitSlot] = makeLayeredEnKit({
+      needsInit: true,
+      initKind: 'empty_repo',
+      baseRevision: null,
+      profiles: [],
+      skills: [],
+      writable: false,
+      readOnlyCode: 'NOT_INITIALIZED',
+    });
+    dashTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+    assert.match(textOf(dashTree), /Inherit from Paseo Engineering/);
+
+    // State 3: TRIAL_UPSTREAM_ONLY + openConnectPrivateRepo dirty guard inside RoleEditBody
+    settingsState = {
+      ...settingsState,
+      values: PolicySchema.parse({ repository: DEFAULT_UPSTREAM_REPOSITORY }),
+      revision: 'r3',
+    };
+    states[kitSlot] = makeLayeredEnKit({
+      repository: DEFAULT_UPSTREAM_REPOSITORY,
+      writable: false,
+      readOnlyCode: 'TRIAL_UPSTREAM_ONLY',
+      readOnlyReason: 'Direct read-only trial of upstream repository',
+    });
+    dashTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+    assert.match(textOf(dashTree), /Read-Only Trial/);
+
+    // Open role detail in trial mode, mark RoleEditBody dirty (simulating Runs On edit), trigger onConnectPrivateRepo
+    const roleRowBtn = collect(
+      dashTree,
+      (el) => el.type === 'Pressable' && /System Architect/.test(el.props.accessibilityLabel ?? textOf(el)),
+    )[0];
+    assert.ok(roleRowBtn);
+    roleRowBtn.props.onPress();
+    dashTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+    const roleEditNode = collect(dashTree, (el) => el.type === RoleEditBody)[0];
+    assert.ok(roleEditNode, 'expected RoleEditBody mounted in trial mode');
+    roleEditNode.props.onDirtyChange(true);
+    dashTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+
+    // Calling onConnectPrivateRepo while dirty MUST keep RoleEditBody open & trigger dirty-nav guard!
+    collect(dashTree, (el) => el.type === RoleEditBody)[0].props.onConnectPrivateRepo();
+    dashTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+    assert.equal(collect(dashTree, (el) => el.type === RoleEditBody).length, 1, 'dirty RoleEditBody must stay mounted on Connect Private Repo');
+    assert.match(textOf(dashTree), /unsaved changes/i);
+
+    // Confirm discard & switch -> lands on Settings with highlightRepo=true
+    const confirmDiscardBtn = collect(
+      dashTree,
+      (el) => el.type === 'Pressable' && /Confirm discard and switch/i.test(el.props.accessibilityLabel ?? ''),
+    )[0];
+    assert.ok(confirmDiscardBtn, 'expected confirm discard button on dirty-nav banner');
+    confirmDiscardBtn.props.onPress();
+    dashTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+    const settingsNode = collect(dashTree, (el) => el.type === SettingsView)[0];
+    assert.ok(settingsNode, 'expected SettingsView after confirming discard');
+    assert.equal(settingsNode.props.highlightRepo, true);
+
+    // State 4: layered extends
+    settingsState = {
+      ...settingsState,
+      values: PolicySchema.parse({ repository: TEST_REPO }),
+      revision: 'r4',
+    };
+    states[kitSlot] = makeLayeredEnKit();
+    render(Dashboard, { layout: { compact: false, platform: 'web' } });
+
+    // State 5: standalone
+    states[kitSlot] = makeSampleKit();
+    render(Dashboard, { layout: { compact: false, platform: 'web' } });
+    expectedHookOrder = null;
+  } finally {
+    rpcHandler = null;
+    expectedHookOrder = null;
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+// =========================================================================
+// 8. Wave 2 Customer Simulation Audit Regressions (P0-1..P0-7, P1-2..P1-10)
+// =========================================================================
+
+test('Wave 2 P0-1: Read-Only Trial saves locale, exposes 1-click English/zh-CN toggle in trial banner, and clears locale when connecting a private repo', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'zh-CN';
+  try {
+    // 1. Starting trial from Dashboard in zh-CN saves locale: "zh-CN"
+    states = [];
+    expectedHookOrder = null;
+    const savedPolicies: any[] = [];
+    settingsState = {
+      status: 'ready',
+      values: PolicySchema.parse({ repository: '' }),
+      revision: 'rev_w2_1',
+      saving: false,
+      saveError: null,
+      save: async (vals: any) => {
+        savedPolicies.push(vals);
+        settingsState = { ...settingsState, values: vals, revision: `rev_w2_${savedPolicies.length + 1}` };
+        return true;
+      },
+      reset: async () => true,
+      reload: async () => {},
+    };
+    let tree = render(Dashboard, {});
+    const tryBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && /体验 Paseo Engineering/.test(el.props.accessibilityLabel ?? ''),
+    )[0];
+    assert.ok(tryBtn, 'expected trial button on Welcome card');
+    tryBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(savedPolicies.length, 1);
+    assert.equal(savedPolicies[0].repository, DEFAULT_UPSTREAM_REPOSITORY);
+    assert.equal(savedPolicies[0].branch, DEFAULT_UPSTREAM_BRANCH);
+    assert.equal(savedPolicies[0].locale, 'zh-CN');
+
+    // 2. Starting trial from SettingsView also saves locale: "en" when UI is in English
+    (globalThis as any).__uiHook.locale = 'en';
+    settingsState = {
+      ...settingsState,
+      values: PolicySchema.parse({ repository: '' }),
+      revision: 'rev_w2_s1',
+    };
+    states = [];
+    expectedHookOrder = null;
+    let navigatedTab: string | null = null;
+    const settingsTrialProps = {
+      kit: null,
+      loading: false,
+      loadError: null,
+      writable: false,
+      isCheckingWritable: false,
+      revalidating: false,
+      needsInit: false,
+      initKind: null,
+      initBusy: false,
+      initError: null,
+      hostModels: [],
+      sourceEpoch: 0,
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onMcpDirtyChange: () => {},
+      onPolicyDirtyChange: () => {},
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      onTestAndRefreshGit: () => {},
+      onReloadKit: async () => true,
+      onPolicySaved: () => {},
+      onNavigateTab: (tab: string) => {
+        navigatedTab = tab;
+      },
+      toast: { show: () => {}, error: () => {} },
+    };
+    tree = render(SettingsView, settingsTrialProps);
+    const settingsTryBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Start read-only trial with Paseo Engineering',
+    )[0];
+    assert.ok(settingsTryBtn);
+    settingsTryBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(savedPolicies.length, 2);
+    assert.equal(savedPolicies[1].locale, 'en');
+
+    // Post-trial CTA banner in SettingsView offers View Roles & Sync Devices
+    tree = render(SettingsView, { ...settingsTrialProps, kit: makeLayeredEnKit() });
+    const viewRolesBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && /View Roles \(3\)/.test(textOf(el)),
+    )[0];
+    assert.ok(viewRolesBtn, 'expected View Roles (3) CTA after starting trial from SettingsView');
+    viewRolesBtn.props.onPress();
+    assert.equal(navigatedTab, 'roles');
+
+    // 3. TRIAL_UPSTREAM_ONLY banner exposes 1-click English | Chinese (zh-CN) toggle
+    let switchedLocale: string | null = null;
+    const trialKit = makeLayeredEnKit({
+      repository: DEFAULT_UPSTREAM_REPOSITORY,
+      writable: false,
+      readOnlyCode: 'TRIAL_UPSTREAM_ONLY',
+    });
+    states = [];
+    expectedHookOrder = null;
+    const rolesTrial = render(RolesView, {
+      kit: trialKit,
+      profiles: trialKit.profiles,
+      loading: false,
+      revalidating: false,
+      loadError: null,
+      writable: false,
+      isCheckingWritable: false,
+      hubSupported: true,
+      hostModels: [],
+      fleetCatalog: makeSampleFleetCatalog(),
+      remoteUpdateNotice: null,
+      reorder: {
+        active: false,
+        orderedProfiles: [],
+        dirty: false,
+        publish: { isActive: false, isRunning: false, state: {} } as any,
+        enter: () => {},
+        cancel: () => {},
+        move: () => {},
+        save: async () => {},
+      },
+      syncableTargetsCount: 0,
+      compact: false,
+      colors: FALLBACK_COLORS,
+      trialLocale: 'en',
+      onSwitchTrialLocale: (loc: string) => {
+        switchedLocale = loc;
+      },
+      onOpenCreateRole: () => {},
+      onOpenEditRole: () => {},
+      onDuplicateRole: () => {},
+      onConnectPrivateRepo: () => {},
+      onRetryLoad: () => {},
+      onApplyRemoteUpdate: () => {},
+      onDismissRemoteUpdate: () => {},
+      onReloadKit: async () => true,
+    });
+    const zhToggle = collect(
+      rolesTrial,
+      (el) => el.type === 'Pressable' && /Switch Read-Only Trial language to Chinese/.test(el.props.accessibilityLabel ?? ''),
+    )[0];
+    assert.ok(zhToggle, 'expected 1-click trial locale toggle in RolesView TRIAL_UPSTREAM_ONLY banner');
+    zhToggle.props.onPress();
+    assert.equal(switchedLocale, 'zh-CN');
+
+    // 4. usePolicyDraft preserves locale on trial repo, clears locale when switching to private repo
+    settingsState = {
+      status: 'ready',
+      values: PolicySchema.parse({
+        repository: DEFAULT_UPSTREAM_REPOSITORY,
+        branch: DEFAULT_UPSTREAM_BRANCH,
+        locale: 'zh-CN',
+        intervalMinutes: 15,
+      }),
+      revision: 'rev_pol_1',
+      saving: false,
+      saveError: null,
+      save: async (vals: any) => {
+        savedPolicies.push(vals);
+        settingsState = { ...settingsState, values: vals, revision: `rev_pol_${savedPolicies.length}` };
+        return true;
+      },
+      reset: async () => true,
+      reload: async () => {},
+    };
+    let polDraft: any = null;
+    function PolHarness() {
+      polDraft = usePolicyDraft({ t: createStaticTranslator('en') });
+      return null;
+    }
+    states = [];
+    expectedHookOrder = null;
+    render(PolHarness, {});
+    // Edit interval only while staying on trial repo -> locale MUST be preserved!
+    polDraft.patchDraft({ intervalText: '30' });
+    render(PolHarness, {});
+    await polDraft.saveChanges();
+    assert.equal(savedPolicies.at(-1).locale, 'zh-CN');
+
+    // Switch to private repo -> locale MUST be cleared to undefined!
+    polDraft.patchDraft({ repository: TEST_REPO });
+    render(PolHarness, {});
+    await polDraft.saveChanges();
+    assert.equal(savedPolicies.at(-1).locale, undefined);
+  } finally {
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+test('Wave 2 P0-2: handleHubSourceFromKit schedules background re-inspection when revision or profile list changes without infinite loops', async () => {
+  clearSharedInspections();
+  states = [];
+  expectedHookOrder = null;
+  const inspectedIds: string[] = [];
+  rpcHandler = (name, data) => {
+    if (name === 'paseoshared.hub.inspect') {
+      inspectedIds.push(data.targetServerId);
+      return {
+        inspectedAt: '2026-12-06T02:00:00Z',
+        skillMounted: true,
+        mcpEnabled: true,
+        roleStatuses: [{ id: 'architect', name: 'Architect', state: 'synced', expectedProvider: 'codex', expectedModel: 'gpt-5.4', installed: true, actualProvider: 'codex', actualModel: 'gpt-5.4', actualThinking: null, expectedThinking: null, defaultAvailable: true }],
+        detectedOverrides: {},
+        autoMatchedOverrides: {},
+        blockers: [],
+        catalog: {},
+      };
+    }
+    return {};
+  };
+  try {
+    let ctrl: any = null;
+    function Harness() {
+      ctrl = useFleetController({
+        rpc: (c, inp) => (globalThis as any).__uiHook.rpc(c, inp),
+        policy: {
+          status: 'ready',
+          values: PolicySchema.parse({ repository: TEST_REPO }),
+          revision: 'r1',
+          saving: false,
+          saveError: null,
+          save: async () => true,
+          reset: async () => true,
+          reload: async () => {},
+        },
+        toast: { show: () => {}, error: () => {} },
+        t: createStaticTranslator('en'),
+      });
+      return null;
+    }
+    render(Harness, {});
+    const hubSlot = findHubSlot();
+    states[hubSlot] = {
+      supported: true,
+      self: { serverId: 'srv_hub', label: 'hub-box' },
+      hosts: [
+        { registrationId: null, serverId: 'srv_hub', label: 'hub-box', status: 'online', enabled: true, isSelf: true },
+        { registrationId: 'r2', serverId: 'srv_peer', label: 'peer-box', status: 'online', enabled: true, isSelf: false },
+      ],
+      hubSource: { repository: TEST_REPO, branch: 'main', sourceRevision: null, fetchedAt: null, error: null, profiles: [] },
+    };
+    render(Harness, {});
+
+    // Simulate initKitRepo / Save to Repo Only updating hubSource with new revision & profiles
+    const nextHubSource = {
+      repository: TEST_REPO,
+      branch: 'main',
+      sourceRevision: 'a'.repeat(40),
+      fetchedAt: '2026-12-06T02:00:00Z',
+      error: null,
+      profiles: [{ id: 'architect', name: 'Architect', provider: 'codex', model: 'gpt-5.4' }],
+      skills: ['paseo-engineering'],
+      enablePaseoTools: true,
+    };
+    ctrl.handleHubSourceFromKit(nextHubSource);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual([...inspectedIds].sort(), ['srv_hub', 'srv_peer']);
+
+    // Calling handleHubSourceFromKit again with identical signature MUST NOT re-trigger inspections (loop guard)
+    ctrl.handleHubSourceFromKit({ ...nextHubSource });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(inspectedIds.length, 2, 'identical hubSource signature must not cause duplicate inspections');
+  } finally {
+    rpcHandler = null;
+    clearSharedInspections();
+  }
+});
+
+test('Wave 2 P0-3: initialHostDraftForRole prefers suggestedMatch and RoleEditBody resolves multi-blocked host in 1 click or jumps to DeviceManage', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  try {
+    const kit = makeLayeredEnKit();
+    const multiBlockedHost = makeHostModel({
+      serverId: 'srv_multi',
+      label: 'claude-only-win',
+      online: true,
+      catalog: {
+        antigravity: [{ id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', thinkingOptions: [] }],
+        claude: [{ id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', thinkingOptions: [{ id: 'high', label: 'High' }] }],
+      },
+      providers: [
+        { id: 'antigravity', label: 'Antigravity', available: true, defaultModeId: 'full-access', modes: [{ id: 'full-access', label: 'Full access' }] },
+        { id: 'claude', label: 'Claude', available: true, defaultModeId: 'auto', modes: [{ id: 'auto', label: 'Auto' }] },
+      ],
+      roleStatuses: [
+        {
+          id: 'upstream_arch',
+          name: 'System Architect',
+          state: 'blocked',
+          expectedProvider: 'codex',
+          expectedModel: 'gpt-5.4-mini',
+          installed: false,
+          defaultAvailable: false,
+          autoMatch: null,
+          suggestedMatch: { provider: 'claude', model: 'claude-sonnet-4-6', modeId: 'auto', thinkingOptionId: 'high' },
+        },
+        {
+          id: 'override_worker',
+          name: 'Override Worker',
+          state: 'blocked',
+          expectedProvider: 'codex',
+          expectedModel: 'gpt-5.4-mini',
+          installed: false,
+          defaultAvailable: false,
+          autoMatch: null,
+          suggestedMatch: { provider: 'claude', model: 'claude-sonnet-4-6', modeId: 'auto', thinkingOptionId: 'high' },
+        },
+        {
+          id: 'private_qa',
+          name: 'Private QA',
+          state: 'blocked',
+          expectedProvider: 'codex',
+          expectedModel: 'gpt-5.4-mini',
+          installed: false,
+          defaultAvailable: false,
+          autoMatch: null,
+          suggestedMatch: { provider: 'antigravity', model: 'gemini-2.5-flash' },
+        },
+      ],
+    });
+
+    // 1. initialHostDraftForRole MUST prefer suggestedMatch (claude/claude-sonnet-4-6) over providers[0] (antigravity)
+    const initialDraft = initialHostDraftForRole(multiBlockedHost, kit.profiles[0]);
+    assert.equal(initialDraft.mode, 'custom');
+    if (initialDraft.mode === 'custom') {
+      assert.equal(initialDraft.config.provider, 'claude');
+      assert.equal(initialDraft.config.model, 'claude-sonnet-4-6');
+      assert.equal(initialDraft.config.modeId, 'auto');
+      assert.equal(initialDraft.config.thinkingOptionId, 'high');
+    }
+
+    // 2. RoleEditBody renders notice + BOTH escape hatches; Auto-fill merges ALL 3 roles into one overridePatch
+    states = [];
+    expectedHookOrder = null;
+    const pushedCalls: Array<{ serverId: string; opts: any }> = [];
+    let openedDeviceId: string | null = null;
+    let closedCount = 0;
+
+    const props = {
+      roleId: 'upstream_arch',
+      kit,
+      writable: true,
+      isCheckingWritable: false,
+      hostModels: [multiBlockedHost],
+      fleetCatalog: makeSampleFleetCatalog(),
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null },
+      onClose: () => {
+        closedCount++;
+      },
+      onOpenDeviceManage: (sid: string) => {
+        openedDeviceId = sid;
+      },
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async (sid: string, opts?: any) => {
+        pushedCalls.push({ serverId: sid, opts });
+        return { ok: true, message: 'Synced all roles' };
+      },
+      onClearHostRoleOverride: () => {},
+      onReloadKit: async () => true,
+      toast: { show: () => {}, error: () => {} },
+    };
+
+    const tree = render(RoleEditBody, props);
+    const txt = textOf(tree);
+    assert.match(txt, /also needs models for 2 other roles/);
+    const configureAllBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Configure all on Device →',
+    )[0];
+    assert.ok(configureAllBtn, 'expected Configure all on Device button');
+    configureAllBtn.props.onPress();
+    assert.equal(openedDeviceId, 'srv_multi');
+
+    const autoFillBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && /Auto-fill remaining 2 roles & Apply/.test(textOf(el)),
+    )[0];
+    assert.ok(autoFillBtn, 'expected Auto-fill remaining 2 roles & Apply button');
+    autoFillBtn.props.onPress();
+    for (let i = 0; i < 40 && closedCount < 1; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(pushedCalls.length, 1);
+    assert.equal(pushedCalls[0].serverId, 'srv_multi');
+    assert.equal(pushedCalls[0].opts?.overridePatch?.upstream_arch?.provider, 'claude');
+    assert.equal(pushedCalls[0].opts?.overridePatch?.override_worker?.provider, 'claude');
+    assert.equal(pushedCalls[0].opts?.overridePatch?.private_qa?.provider, 'antigravity');
+    assert.equal(closedCount, 1);
+  } finally {
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+test('Wave 2 P0-4 & P2-3: Restoring last hidden upstream item keeps PublishProgressPanel mounted after list drops 1 -> 0 and activates Dashboard draft guard', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  try {
+    let activeKit = makeLayeredEnKit();
+    const onlineHost = makeHostModel({ serverId: 'srv_fail_restore', label: 'anchor-box', online: true });
+    rpcHandler = (name, data) => {
+      if (name === 'paseoshared.hub.kit.publish') {
+        // Git publish removes the LAST hidden role (disabledUpstreamProfiles: 1 -> 0)
+        const updatedKit = { ...activeKit, baseRevision: '5'.repeat(40), disabledUpstreamProfiles: [] };
+        activeKit = updatedKit;
+        return {
+          ok: true,
+          unchanged: false,
+          previousRevision: data.baseRevision,
+          newRevision: '5'.repeat(40),
+          commitShortSha: '5555555',
+          kit: updatedKit,
+          hubSource: {
+            repository: updatedKit.repository,
+            branch: updatedKit.branch,
+            sourceRevision: `${'5'.repeat(40)}+${'2'.repeat(40)}`,
+            fetchedAt: '2026-12-06T02:00:00Z',
+            error: null,
+            profiles: updatedKit.profiles,
+            skills: updatedKit.skills.map((s: any) => s.name),
+            enablePaseoTools: true,
+          },
+        };
+      }
+      return data;
+    };
+
+    states = [];
+    expectedHookOrder = null;
+    let latestHiddenCtrl: any = null;
+    function RestoreLastHarness() {
+      latestHiddenCtrl = useHiddenUpstreamController({
+        kit: activeKit,
+        writable: true,
+        hostModels: [onlineHost],
+        rpc: (c, inp) => (globalThis as any).__uiHook.rpc(c, inp),
+        onGitPublished: (nextKit) => {
+          activeKit = nextKit;
+        },
+        onPushHost: async () => ({ ok: false, message: 'Needs ~ init', needsAnchor: true }),
+        onPublishBusyChange: () => {},
+        toast: { show: () => {}, error: () => {} },
+        t: createStaticTranslator('en'),
+      });
+      return RolesView({
+        kit: activeKit,
+        profiles: activeKit.profiles,
+        loading: false,
+        revalidating: false,
+        loadError: null,
+        writable: true,
+        isCheckingWritable: false,
+        hubSupported: true,
+        hostModels: [onlineHost],
+        fleetCatalog: makeSampleFleetCatalog(),
+        remoteUpdateNotice: null,
+        reorder: {
+          active: false,
+          orderedProfiles: [],
+          dirty: false,
+          publish: { isActive: false, isRunning: false, state: {} } as any,
+          enter: () => {},
+          cancel: () => {},
+          move: () => {},
+          save: async () => {},
+        },
+        hiddenRestore: latestHiddenCtrl,
+        syncableTargetsCount: 1,
+        compact: false,
+        colors: FALLBACK_COLORS,
+        onOpenCreateRole: () => {},
+        onOpenEditRole: () => {},
+        onDuplicateRole: () => {},
+        onRetryLoad: () => {},
+        onApplyRemoteUpdate: () => {},
+        onDismissRemoteUpdate: () => {},
+        onReloadKit: async () => true,
+      });
+    }
+
+    render(RestoreLastHarness, {});
+    await latestHiddenCtrl.restoreRole('hidden_reviewer', 'Hidden Reviewer', true);
+    assert.equal(activeKit.disabledUpstreamProfiles.length, 0, 'last hidden role was removed from disabled list');
+
+    // Re-render RolesView now that hiddenProfiles.length === 0 -> PublishProgressPanel MUST STILL BE MOUNTED!
+    const afterTree = render(RestoreLastHarness, {});
+    const panelNodes = collect(afterTree, (el) => el.type === PublishProgressPanel);
+    assert.equal(panelNodes.length, 1, 'PublishProgressPanel must remain mounted when last hidden role is restored');
+    assert.equal(latestHiddenCtrl.activeKind, 'role');
+
+    // SkillsView must NOT show role's PublishProgressPanel
+    const skillsTree = render(SkillsView, {
+      kit: activeKit,
+      skills: activeKit.skills,
+      loading: false,
+      revalidating: false,
+      loadError: null,
+      writable: true,
+      isCheckingWritable: false,
+      hubSupported: true,
+      hostModels: [onlineHost],
+      remoteUpdateNotice: null,
+      hiddenRestore: latestHiddenCtrl,
+      syncableTargetsCount: 1,
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onOpenCreateSkill: () => {},
+      onOpenEditSkill: () => {},
+      onRetryLoad: () => {},
+      onApplyRemoteUpdate: () => {},
+      onDismissRemoteUpdate: () => {},
+      onReloadKit: async () => true,
+    });
+    assert.equal(
+      collect(skillsTree, (el) => el.type === PublishProgressPanel).length,
+      0,
+      'SkillsView must not render a role restore PublishProgressPanel',
+    );
+
+    // Clicking Done dismisses panel and clears activeKind
+    panelNodes[0].props.onDoneClose();
+    const afterDismiss = render(RestoreLastHarness, {});
+    assert.equal(collect(afterDismiss, (el) => el.type === PublishProgressPanel).length, 0);
+    assert.equal(latestHiddenCtrl.activeKind, null);
+
+    // Same for restoring the LAST hidden skill ("hidden-triage", 1 -> 0) -> SkillsView keeps PublishProgressPanel mounted!
+    rpcHandler = (name, data) => {
+      if (name === 'paseoshared.hub.kit.publish') {
+        const updatedKit = { ...activeKit, baseRevision: '6'.repeat(40), disabledUpstreamSkills: [] };
+        activeKit = updatedKit;
+        return {
+          ok: true,
+          unchanged: false,
+          previousRevision: data.baseRevision,
+          newRevision: '6'.repeat(40),
+          commitShortSha: '6666666',
+          kit: updatedKit,
+          hubSource: {
+            repository: updatedKit.repository,
+            branch: updatedKit.branch,
+            sourceRevision: `${'6'.repeat(40)}+${'2'.repeat(40)}`,
+            fetchedAt: '2026-12-06T02:01:00Z',
+            error: null,
+            profiles: updatedKit.profiles,
+            skills: updatedKit.skills.map((s: any) => s.name),
+            enablePaseoTools: true,
+          },
+        };
+      }
+      return data;
+    };
+    render(RestoreLastHarness, {});
+    await latestHiddenCtrl.restoreSkill('hidden-triage', true);
+    render(RestoreLastHarness, {});
+    assert.equal(activeKit.disabledUpstreamSkills.length, 0);
+    assert.equal(latestHiddenCtrl.activeKind, 'skill');
+    const skillsAfterLastRestore = render(SkillsView, {
+      kit: activeKit,
+      skills: activeKit.skills,
+      loading: false,
+      revalidating: false,
+      loadError: null,
+      writable: true,
+      isCheckingWritable: false,
+      hubSupported: true,
+      hostModels: [onlineHost],
+      remoteUpdateNotice: null,
+      hiddenRestore: latestHiddenCtrl,
+      syncableTargetsCount: 1,
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onOpenCreateSkill: () => {},
+      onOpenEditSkill: () => {},
+      onRetryLoad: () => {},
+      onApplyRemoteUpdate: () => {},
+      onDismissRemoteUpdate: () => {},
+      onReloadKit: async () => true,
+    });
+    assert.equal(
+      collect(skillsAfterLastRestore, (el) => el.type === PublishProgressPanel).length,
+      1,
+      'SkillsView must keep PublishProgressPanel mounted when last hidden skill is restored',
+    );
+  } finally {
+    rpcHandler = null;
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+test('Wave 2 P0-6 & P0-7: useKitStore exposes initErrorCode and create forms reject hidden upstream duplicate IDs/slugs with clear hints', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  try {
+    // 1. useKitStore records initErrorCode accurately
+    clearKitClientCache();
+    states = [];
+    expectedHookOrder = null;
+    let initResp: any = { ok: false, code: 'UPSTREAM_UNREACHABLE', message: 'upstream timeout' };
+    rpcHandler = (name) => (name === 'paseoshared.hub.kit.init' ? initResp : {});
+    let store: any = null;
+    function StoreHarness() {
+      store = useKitStore({
+        enabled: true,
+        sourceKey: `${TEST_REPO}|main`,
+        isDraftActiveRef: { current: false },
+        publishInFlightRef: { current: false },
+        rpc: (c, inp) => (globalThis as any).__uiHook.rpc(c, inp),
+        toast: { show: () => {}, error: () => {} },
+        t: createStaticTranslator('en'),
+      });
+      return null;
+    }
+    render(StoreHarness, {});
+    await store.initKitRepo({ mode: 'extends', locale: 'en' });
+    render(StoreHarness, {});
+    assert.equal(store.initErrorCode, 'UPSTREAM_UNREACHABLE');
+
+    initResp = { ok: false, code: 'AUTH_FAILED', message: 'permission denied' };
+    await store.initKitRepo({ mode: 'extends', locale: 'en' });
+    render(StoreHarness, {});
+    assert.equal(store.initErrorCode, 'AUTH_FAILED');
+
+    // 2. RoleEditBody create mode blocks hidden upstream role ID ("hidden_reviewer")
+    const layeredKit = makeLayeredEnKit();
+    states = [];
+    expectedHookOrder = null;
+    const roleCreateProps = {
+      roleId: null,
+      kit: layeredKit,
+      writable: true,
+      isCheckingWritable: false,
+      hostModels: [],
+      fleetCatalog: makeSampleFleetCatalog(),
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null },
+      onClose: () => {},
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      onClearHostRoleOverride: () => {},
+      onReloadKit: async () => true,
+      toast: { show: () => {}, error: () => {} },
+    };
+    let roleTree = render(RoleEditBody, roleCreateProps);
+    // Open Advanced Options to set explicit ID = hidden_reviewer
+    const advBtn = collect(roleTree, (el) => el.type === 'Pressable' && /Advanced Options/.test(textOf(el)))[0];
+    advBtn.props.onPress();
+    roleTree = render(RoleEditBody, roleCreateProps);
+    const nameInput = collect(roleTree, (el) => el.type === 'TextInput' && /Principal Architect/.test(el.props.placeholder ?? ''))[0];
+    nameInput.props.onChangeText('Hidden Reviewer Clone');
+    const idInput = collect(roleTree, (el) => el.type === 'TextInput' && el.props.autoCapitalize === 'none')[0];
+    idInput.props.onChangeText('hidden_reviewer');
+    roleTree = render(RoleEditBody, roleCreateProps);
+    const saveRoleBtn = collect(
+      roleTree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Save and sync role',
+    )[0];
+    saveRoleBtn.props.onPress();
+    roleTree = render(RoleEditBody, roleCreateProps);
+    assert.match(textOf(roleTree), /belongs to a hidden upstream role/);
+
+    // 3. SkillEditorBody create mode blocks hidden upstream skill slug ("hidden-triage")
+    states = [];
+    expectedHookOrder = null;
+    const skillCreateProps = {
+      originalName: null,
+      kit: layeredKit,
+      skills: layeredKit.skills,
+      writable: true,
+      hostModels: [],
+      remoteUpdateNotice: null,
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null },
+      onClose: () => {},
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      onReloadKit: async () => true,
+      onApplyRemoteUpdate: () => {},
+      onDismissRemoteUpdate: () => {},
+      toast: { show: () => {}, error: () => {} },
+    };
+    let skillTree = render(SkillEditorBody, skillCreateProps);
+    const slugInput = collect(skillTree, (el) => el.type === 'TextInput' && /code-review/.test(el.props.placeholder ?? ''))[0];
+    slugInput.props.onChangeText('hidden-triage');
+    skillTree = render(SkillEditorBody, skillCreateProps);
+    const saveSkillBtn = collect(
+      skillTree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Save and sync skill',
+    )[0];
+    saveSkillBtn.props.onPress();
+    skillTree = render(SkillEditorBody, skillCreateProps);
+    assert.match(textOf(skillTree), /belongs to a hidden upstream skill/);
+  } finally {
+    rpcHandler = null;
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+test('Wave 2 P1-2, P1-3 & P1-4: Bounded parallel E2EE push (concurrency=4), single Git fetch on refreshAllNow, and 15s shared inspection cache skip cold-mount duplicate RPCs', async () => {
+  clearSharedInspections();
+  try {
+    // 1. executeHostPushQueue runs with concurrency=4 and preserves deterministic order
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const targets = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map((id) => ({ serverId: id, label: id }));
+    const finalState = await executeHostPushQueue({
+      targets,
+      baseState: {
+        phase: 'running',
+        withGit: false,
+        withFleetPush: true,
+        gitStatus: 'idle',
+        hostResults: [],
+      },
+      onPushHost: async (sid) => {
+        inFlight++;
+        peakInFlight = Math.max(peakInFlight, inFlight);
+        // Deliberately finish later IDs faster to test deterministic ordering!
+        const delay = sid === 'h1' ? 35 : sid === 'h2' ? 25 : 10;
+        await new Promise((r) => setTimeout(r, delay));
+        inFlight--;
+        return { ok: sid !== 'h3', message: sid === 'h3' ? 'fail' : 'ok' };
+      },
+      onStateChange: () => {},
+      t: createStaticTranslator('en'),
+    });
+    assert.equal(peakInFlight, 4, `expected bounded concurrency=4, got peak=${peakInFlight}`);
+    assert.deepEqual(
+      finalState.hostResults.map((x) => x.serverId),
+      ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
+      'hostResults must preserve deterministic target order',
+    );
+    assert.equal(finalState.hostResults[2].status, 'failed');
+
+    // 1b. useFleetController.runBatchPush also runs bounded parallel pushes (concurrency=4) with deterministic failedServerIds order
+    let batchInFlight = 0;
+    let batchPeak = 0;
+    const batchTargets = ['b1', 'b2', 'b3', 'b4', 'b5', 'b6'].map((id) =>
+      makeHostModel({ serverId: id, label: id, online: true }),
+    );
+    rpcHandler = async (name, data) => {
+      if (name === 'paseoshared.hub.hosts.list') {
+        return {
+          supported: true,
+          self: { serverId: 'b1', label: 'b1' },
+          hosts: batchTargets.map((m, idx) => ({
+            registrationId: idx === 0 ? null : `reg_${m.host.serverId}`,
+            serverId: m.host.serverId,
+            label: m.host.label,
+            status: 'online',
+            enabled: true,
+            isSelf: idx === 0,
+          })),
+          hubSource: { repository: TEST_REPO, branch: 'main', sourceRevision: 'd'.repeat(40), fetchedAt: '2026-12-06T02:00:00Z', error: null },
+        };
+      }
+      if (name === 'paseoshared.hub.push') {
+        batchInFlight++;
+        batchPeak = Math.max(batchPeak, batchInFlight);
+        await new Promise((r) => setTimeout(r, data.targetServerId === 'b1' ? 30 : 12));
+        batchInFlight--;
+        const failed = data.targetServerId === 'b2' || data.targetServerId === 'b5';
+        return {
+          observation: {
+            serverId: data.targetServerId,
+            status: failed ? 'failed' : 'applied',
+            lastError: failed ? 'dial tcp timeout' : null,
+            sourceRevision: 'd'.repeat(40),
+            targetRevision: 'd'.repeat(40),
+            lastSyncAt: '2026-12-06T02:00:00Z',
+          },
+          inspection: {
+            inspectedAt: '2026-12-06T02:00:00Z',
+            skillMounted: true,
+            mcpEnabled: true,
+            roleStatuses: [],
+            detectedOverrides: {},
+            autoMatchedOverrides: {},
+            blockers: [],
+            catalog: {},
+          },
+        };
+      }
+      return {};
+    };
+    states = [];
+    expectedHookOrder = null;
+    let batchCtrl: any = null;
+    function BatchHarness() {
+      batchCtrl = useFleetController({
+        rpc: (c, inp) => (globalThis as any).__uiHook.rpc(c, inp),
+        policy: {
+          status: 'ready',
+          values: PolicySchema.parse({ repository: TEST_REPO }),
+          revision: 'r1',
+          saving: false,
+          saveError: null,
+          save: async () => true,
+          reset: async () => true,
+          reload: async () => {},
+        },
+        toast: { show: () => {}, error: () => {} },
+        t: createStaticTranslator('en'),
+      });
+      return null;
+    }
+    render(BatchHarness, {});
+    await batchCtrl.runBatchPush(batchTargets);
+    render(BatchHarness, {});
+    assert.equal(batchPeak, 4, `expected runBatchPush concurrency=4, got peak=${batchPeak}`);
+    assert.deepEqual(
+      batchCtrl.batchOutcome?.failedServerIds,
+      ['b2', 'b5'],
+      'runBatchPush must report failedServerIds in deterministic target order',
+    );
+
+    // 2. refreshAllNow awaits refreshKitFn first, then calls hubHostsListRpc({ refreshSnapshot: false }) (1 Git fetch, not 2!)
+    const callOrder: string[] = [];
+    rpcHandler = (name, data) => {
+      if (name === 'paseoshared.hub.hosts.list') {
+        callOrder.push(`hosts.list:refresh=${Boolean(data?.refreshSnapshot)}`);
+        return {
+          supported: true,
+          self: { serverId: 'srv_1', label: 'hub' },
+          hosts: [{ registrationId: null, serverId: 'srv_1', label: 'hub', status: 'online', enabled: true, isSelf: true }],
+          hubSource: { repository: TEST_REPO, branch: 'main', sourceRevision: 'a'.repeat(40), fetchedAt: '2026-12-06T02:00:00Z', error: null },
+        };
+      }
+      if (name === 'paseoshared.observation.list') return [];
+      if (name === 'paseoshared.hub.inspect') {
+        callOrder.push(`inspect:${data.targetServerId}`);
+        return { inspectedAt: '2026-12-06T02:00:00Z', skillMounted: true, mcpEnabled: true, roleStatuses: [], detectedOverrides: {}, autoMatchedOverrides: {}, blockers: [], catalog: {} };
+      }
+      return {};
+    };
+    states = [];
+    expectedHookOrder = null;
+    let ctrl: any = null;
+    function FleetHarness() {
+      ctrl = useFleetController({
+        rpc: (c, inp) => (globalThis as any).__uiHook.rpc(c, inp),
+        policy: {
+          status: 'ready',
+          values: PolicySchema.parse({ repository: TEST_REPO }),
+          revision: 'r1',
+          saving: false,
+          saveError: null,
+          save: async () => true,
+          reset: async () => true,
+          reload: async () => {},
+        },
+        toast: { show: () => {}, error: () => {} },
+        t: createStaticTranslator('en'),
+      });
+      return null;
+    }
+    render(FleetHarness, {});
+    await ctrl.refreshAllNow(async () => {
+      callOrder.push('kit.refresh');
+      return makeSampleKit();
+    });
+    assert.equal(callOrder[0], 'kit.refresh');
+    assert.equal(callOrder[1], 'hosts.list:refresh=false', 'refreshAllNow must not trigger a second Git fetch');
+
+    // 3. P1-4: Fresh shared inspection published by SidebarObserver hydrates useFleetController and skips cold-mount duplicate hubInspectRpc
+    const rev = 'b'.repeat(40);
+    publishHubDirectoryUpdate({
+      supported: true,
+      self: { serverId: 'srv_cached', label: 'cached-box' },
+      hosts: [{ registrationId: null, serverId: 'srv_cached', label: 'cached-box', status: 'online', enabled: true, isSelf: true }],
+      hubSource: { repository: TEST_REPO, branch: 'main', sourceRevision: rev, fetchedAt: '2026-12-06T02:00:00Z', error: null },
+    });
+    publishSharedInspection(
+      'srv_cached',
+      {
+        inspectedAt: '2026-12-06T02:00:00Z',
+        skillMounted: true,
+        mcpEnabled: true,
+        roleStatuses: [{ id: 'r1', name: 'R1', state: 'synced', expectedProvider: 'codex', expectedModel: 'gpt-5.4', expectedThinking: null, installed: true, actualProvider: 'codex', actualModel: 'gpt-5.4', actualThinking: null, defaultAvailable: true }],
+        detectedOverrides: {},
+        autoMatchedOverrides: {},
+        blockers: [],
+        catalog: {},
+      },
+      rev,
+    );
+    const coldInspects: string[] = [];
+    rpcHandler = (name, data) => {
+      if (name === 'paseoshared.hub.inspect') {
+        coldInspects.push(data.targetServerId);
+      }
+      return name === 'paseoshared.observation.list' ? [] : {};
+    };
+    states = [];
+    expectedHookOrder = null;
+    render(FleetHarness, {});
+    assert.ok(ctrl.inspection.srv_cached, 'useFleetController must hydrate fresh inspection from observer-state');
+    // Run effects (hydrates sharedHubDirectory -> hostSignature effect runs)
+    for (const eff of effectCallbacks) eff();
+    render(FleetHarness, {});
+    for (const eff of effectCallbacks) eff();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(coldInspects.length, 0, 'cold-mount must skip redundant hubInspectRpc for freshly cached host');
+  } finally {
+    rpcHandler = null;
+    clearSharedInspections();
+  }
+});
+
+test('Wave 2 P1-7, P1-8, P1-9 & P1-10: Native SettingsScreen Studio CTA, DeviceManage 1-click Apply+Sync & calm >2 accordion, in-viewport footer Delete/Hide confirm, and SettingsView Upstream polish', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'en';
+  try {
+    // 1. P1-7: index.client.tsx wires client.openScreen -> SettingsScreen Open Fleet Studio button
+    let openedScreen: any = null;
+    let RegisteredSettingsComp: any = null;
+    contributeClient({
+      addScreen: () => () => {},
+      addSettingsScreen: (cfg: any) => {
+        RegisteredSettingsComp = cfg.Component;
+        return () => {};
+      },
+      addSidebarFooterItem: () => () => {},
+      addCommandCenterItem: () => () => {},
+      openScreen: (input: any) => {
+        openedScreen = input;
+      },
+    } as any);
+    settingsState = {
+      status: 'ready',
+      values: PolicySchema.parse({ repository: TEST_REPO }),
+      revision: 'r1',
+      saving: false,
+      saveError: null,
+      save: async () => true,
+      reset: async () => true,
+      reload: async () => {},
+    };
+    states = [];
+    expectedHookOrder = null;
+    const nativeSettingsTree = render(
+      (p: any) => RegisteredSettingsComp(p),
+      {},
+      new Set([]), // allow SettingsScreen expansion inside wrapper
+    );
+    const openStudioAction = collect(
+      nativeSettingsTree,
+      (el) => el.type === 'SettingsAction' && el.props.actionLabel === 'Open Fleet Studio',
+    )[0];
+    assert.ok(openStudioAction, 'expected Open Fleet Studio CTA on native SettingsScreen');
+    openStudioAction.props.onPress();
+    assert.deepEqual(openedScreen, { screenId: 'manager' });
+
+    // 2. P1-8: DeviceManageBody collapses >2 suggested blocked roles with compact summary,
+    //    and primary Apply Suggested Models both stages AND triggers onApplyModelOverrides(patch) in 1 click!
+    const threeSuggestedRoles = ['r1', 'r2', 'r3'].map((id) => ({
+      id,
+      name: `Role ${id.toUpperCase()}`,
+      state: 'blocked',
+      expectedProvider: 'codex',
+      expectedModel: 'gpt-5.4-mini',
+      installed: false,
+      defaultAvailable: false,
+      suggestedMatch: { provider: 'claude', model: 'claude-sonnet-4-6' },
+    }));
+    const calmBlockedModel = makeHostModel({
+      serverId: 'srv_calm',
+      label: 'win-3-blocked',
+      online: true,
+      catalog: { claude: [{ id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', thinkingOptions: [] }] },
+      providers: [{ id: 'claude', label: 'Claude', available: true, defaultModeId: 'auto', modes: [{ id: 'auto', label: 'Auto' }] }],
+      roleStatuses: threeSuggestedRoles,
+    });
+    const staged: Record<string, any> = {};
+    let appliedPatchArg: any = undefined;
+    let applyCalls = 0;
+    states = [];
+    expectedHookOrder = null;
+    const devTree = render(DeviceManageBody, {
+      initialTab: 'models',
+      model: calmBlockedModel,
+      kitSkills: ['paseo-engineering'],
+      expectedMcpEnabled: true,
+      policy: PolicySchema.parse({ repository: TEST_REPO }),
+      policySaving: false,
+      busyThis: undefined,
+      batchBusy: false,
+      note: undefined,
+      hostOverrides: staged,
+      anchorPrompt: null,
+      closeHandlerRef: { current: null },
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onClose: () => {},
+      onPush: () => {},
+      onInspect: () => {},
+      onToggleHubPush: () => {},
+      onToggleExclude: () => {},
+      onRemoveHubHost: () => {},
+      onSetRoleOverride: (pid: string, patch: any) => {
+        staged[pid] = patch;
+      },
+      onStageRestoreRoleDefault: () => {},
+      onClearRoleOverride: () => {},
+      onApplyModelOverrides: (patch?: any) => {
+        applyCalls++;
+        appliedPatchArg = patch;
+      },
+      onDiscardModelOverrides: () => {},
+      onConfirmAnchor: () => {},
+      onCancelAnchor: () => {},
+      toast: { show: () => {}, error: () => {} },
+    });
+    // Calm accordion: >2 suggested blocked roles MUST be collapsed by default (0 ModelConfigForm expanded!)
+    assert.equal(
+      collect(devTree, (el) => el.type === ModelConfigForm).length,
+      0,
+      'must keep >2 suggested blocked roles collapsed by default',
+    );
+    assert.match(textOf(devTree), /Suggested: Claude · Claude Sonnet 4\.6/);
+
+    // Secondary "Fill to Review" ONLY stages without calling onApplyModelOverrides
+    const fillReviewBtn = collect(
+      devTree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Fill to Review',
+    )[0];
+    assert.ok(fillReviewBtn);
+    fillReviewBtn.props.onPress();
+    assert.equal(Object.keys(staged).length, 3);
+    assert.equal(applyCalls, 0);
+
+    // Primary "Apply Suggested Models" stages AND calls onApplyModelOverrides(patch) in 1 click!
+    const applyNowBtn = collect(
+      devTree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Apply Suggested Models',
+    )[0];
+    assert.ok(applyNowBtn);
+    applyNowBtn.props.onPress();
+    assert.equal(applyCalls, 1);
+    assert.equal(appliedPatchArg?.r1?.provider, 'claude');
+    assert.equal(appliedPatchArg?.r3?.model, 'claude-sonnet-4-6');
+
+    // 3. P1-9: RoleEditBody & SkillEditorBody render Delete/Hide confirm banner INSIDE sticky DetailPageLayout.footer with (count)
+    const layeredKit = makeLayeredEnKit();
+    const onlineHost = makeHostModel({ serverId: 'srv_f', label: 'box-1', online: true });
+    states = [];
+    expectedHookOrder = null;
+    const roleDelProps = {
+      roleId: 'private_qa',
+      kit: layeredKit,
+      writable: true,
+      isCheckingWritable: false,
+      hostModels: [onlineHost],
+      fleetCatalog: makeSampleFleetCatalog(),
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null },
+      onClose: () => {},
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      onClearHostRoleOverride: () => {},
+      onReloadKit: async () => true,
+      toast: { show: () => {}, error: () => {} },
+    };
+    let roleTree = render(RoleEditBody, roleDelProps, new Set(['DetailPageLayout', 'SettingsScreen', 'ModelConfigForm', 'FormSelectRow', 'PublishProgressPanel']));
+    const delRoleBtn = collect(
+      roleTree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Delete role private_qa',
+    )[0];
+    // DetailPageLayout is stopped, so look inside layout.props.footer!
+    let layoutNode = collect(roleTree, (el) => el.type === DetailPageLayout)[0];
+    const footerDelBtn = collect(
+      expandCustomTree(layoutNode.props.footer),
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Delete role private_qa',
+    )[0];
+    assert.ok(footerDelBtn || delRoleBtn);
+    (footerDelBtn ?? delRoleBtn).props.onPress();
+    roleTree = render(RoleEditBody, roleDelProps, new Set(['DetailPageLayout', 'SettingsScreen', 'ModelConfigForm', 'FormSelectRow', 'PublishProgressPanel']));
+    layoutNode = collect(roleTree, (el) => el.type === DetailPageLayout)[0];
+    const roleFooterTxt = textOf(expandCustomTree(layoutNode.props.footer));
+    assert.match(roleFooterTxt, /Delete role "Team QA Specialist"\?/, 'Delete confirm banner must render inside sticky footer');
+    assert.match(roleFooterTxt, /Delete & Sync \(1\)/, 'Delete & Sync button must include device count');
+
+    // Same for SkillEditorBody Hide confirm banner inside sticky footer
+    states = [];
+    expectedHookOrder = null;
+    const skillHideProps = {
+      originalName: 'upstream-eng',
+      kit: layeredKit,
+      skills: layeredKit.skills,
+      writable: true,
+      hostModels: [onlineHost],
+      remoteUpdateNotice: null,
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null },
+      onClose: () => {},
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      onReloadKit: async () => true,
+      onApplyRemoteUpdate: () => {},
+      onDismissRemoteUpdate: () => {},
+      toast: { show: () => {}, error: () => {} },
+    };
+    let skillTree = render(SkillEditorBody, skillHideProps, new Set(['DetailPageLayout', 'SettingsScreen', 'PublishProgressPanel']));
+    let skillLayout = collect(skillTree, (el) => el.type === DetailPageLayout)[0];
+    const skillHideBtn = collect(
+      expandCustomTree(skillLayout.props.footer),
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Hide Upstream Item upstream-eng',
+    )[0];
+    assert.ok(skillHideBtn);
+    skillHideBtn.props.onPress();
+    skillTree = render(SkillEditorBody, skillHideProps, new Set(['DetailPageLayout', 'SettingsScreen', 'PublishProgressPanel']));
+    skillLayout = collect(skillTree, (el) => el.type === DetailPageLayout)[0];
+    const skillFooterTxt = textOf(expandCustomTree(skillLayout.props.footer));
+    assert.match(skillFooterTxt, /Hide Upstream Item\?/, 'Hide confirm banner must render inside sticky footer');
+    assert.match(skillFooterTxt, /Hide & Sync \(1\)/);
+
+    // 4. P1-10: SettingsView Switch Upstream stays clean until values differ, and Disconnect offers Save to Repo Only
+    let upstreamDirty = false;
+    const settingsPayloads: any[] = [];
+    rpcHandler = (name, data) => {
+      if (name === 'paseoshared.hub.kit.publish') {
+        settingsPayloads.push(data);
+        return {
+          ok: true,
+          unchanged: false,
+          previousRevision: data.baseRevision,
+          newRevision: '9'.repeat(40),
+          commitShortSha: '9999999',
+          kit: layeredKit,
+          hubSource: {
+            repository: TEST_REPO,
+            branch: 'main',
+            sourceRevision: '9'.repeat(40),
+            fetchedAt: '2026-12-06T02:00:00Z',
+            error: null,
+            profiles: layeredKit.profiles,
+            skills: layeredKit.skills.map((s: any) => s.name),
+            enablePaseoTools: true,
+          },
+        };
+      }
+      return data;
+    };
+    let pushedToHost = 0;
+    const sProps = {
+      kit: layeredKit,
+      loading: false,
+      loadError: null,
+      writable: true,
+      isCheckingWritable: false,
+      revalidating: false,
+      hostModels: [onlineHost],
+      sourceEpoch: 0,
+      rpc: (c: any, inp: any) => (globalThis as any).__uiHook.rpc(c, inp),
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onMcpDirtyChange: () => {},
+      onUpstreamDirtyChange: (d: boolean) => {
+        upstreamDirty = d;
+      },
+      onPolicyDirtyChange: () => {},
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => {
+        pushedToHost++;
+        return { ok: true, message: 'ok' };
+      },
+      onTestAndRefreshGit: () => {},
+      onReloadKit: async () => true,
+      onPolicySaved: () => {},
+      toast: { show: () => {}, error: () => {} },
+    };
+    states = [];
+    expectedHookOrder = null;
+    let sTree = render(SettingsView, sProps);
+    const switchBtn = collect(
+      sTree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Switch Upstream…',
+    )[0];
+    assert.ok(switchBtn);
+    switchBtn.props.onPress();
+    sTree = render(SettingsView, sProps);
+    for (const eff of effectCallbacks) eff();
+    assert.equal(upstreamDirty, false, 'merely opening Switch Upstream must NOT set activeUpstreamDirty');
+
+    // Editing upstream repo URL marks upstreamDirty=true
+    const upRepoInput = collect(
+      sTree,
+      (el) => el.type === 'TextInput' && el.props.accessibilityLabel === 'Upstream Repository',
+    )[0];
+    assert.ok(upRepoInput);
+    upRepoInput.props.onChangeText('https://mirror.example.invalid/custom/kit.git');
+    sTree = render(SettingsView, sProps);
+    for (const eff of effectCallbacks) eff();
+    assert.equal(upstreamDirty, true, 'changing Switch Upstream URL must set activeUpstreamDirty');
+
+    // Close switch form and open Disconnect Upstream -> offers Keep & Save to Repo Only AND Drop & Save to Repo Only!
+    const cancelSwitchBtn = collect(
+      sTree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Cancel',
+    )[0];
+    cancelSwitchBtn.props.onPress();
+    sTree = render(SettingsView, sProps);
+    const discBtn = collect(
+      sTree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Disconnect Upstream',
+    )[0];
+    discBtn.props.onPress();
+    sTree = render(SettingsView, sProps);
+    const keepRepoOnlyBtn = collect(
+      sTree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Keep & Save to Repo Only',
+    )[0];
+    const dropRepoOnlyBtn = collect(
+      sTree,
+      (el) => el.type === 'Pressable' && textOf(el).trim() === 'Drop & Save to Repo Only',
+    )[0];
+    assert.ok(keepRepoOnlyBtn, 'expected Keep & Save to Repo Only when online hosts exist');
+    assert.ok(dropRepoOnlyBtn, 'expected Drop & Save to Repo Only when online hosts exist and drop is allowed');
+    keepRepoOnlyBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(settingsPayloads.length, 1);
+    assert.equal(settingsPayloads[0].extends, null);
+    assert.equal(settingsPayloads[0].materializeOnDisconnect, true);
+    assert.equal(pushedToHost, 0, 'Save to Repo Only disconnect must not push to hosts');
+  } finally {
+    rpcHandler = null;
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});

@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+hosts.local.json
+*.log
+node_modules/
+dist/
+coverage/
+.DS_Store

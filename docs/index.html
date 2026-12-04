@@ -1,0 +1,1985 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Paseo Fleet — One Hub. Every Paseo Host. Zero Target Setup.</title>
+  <meta name="description" content="Pure Hub-First, Zero-Git multi-host agent profile and multi-runtime skill manager for Paseo. Install on 1 Hub host and sync across Linux, Windows, and macOS over E2EE." />
+  <meta property="og:title" content="Paseo Fleet — Pure Hub-First Multi-Host Agent Config Studio" />
+  <meta property="og:description" content="Install once on your Hub host. Visually manage Agent Roles & multi-runtime Skills and push over Paseo E2EE to every machine — zero Git, zero deploy keys, zero plugins on target hosts." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://scrates1.github.io/paseo-fleet/" />
+  <meta property="og:image" content="https://scrates1.github.io/paseo-fleet/assets/paseo-fleet-hero.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%236366f1'/%3E%3Cstop offset='55%25' stop-color='%2322d3ee'/%3E%3Cstop offset='100%25' stop-color='%2334d399'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%230b0f17'/%3E%3Ccircle cx='20' cy='32' r='7' fill='url(%23g)'/%3E%3Cpath d='M27 32 C35 32 36 18 46 18 M27 32 L46 32 M27 32 C35 32 36 46 46 46' stroke='url(%23g)' stroke-width='4' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='48' cy='18' r='4' fill='%2334d399'/%3E%3Ccircle cx='48' cy='32' r='4' fill='%2322d3ee'/%3E%3Ccircle cx='48' cy='46' r='4' fill='%23818cf8'/%3E%3C/svg%3E" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #06080e;
+      --bg-elev: #0b0f17;
+      --surface-1: #101624;
+      --surface-2: #161f32;
+      --border: rgba(255, 255, 255, 0.085);
+      --border-hi: rgba(129, 140, 248, 0.45);
+      --fg: #f3f6fc;
+      --fg-muted: #93a0ba;
+      --fg-dim: #616d88;
+      --accent: #6366f1;
+      --accent-hi: #818cf8;
+      --cyan: #22d3ee;
+      --emerald: #34d399;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --sans: "Inter", "Noto Sans", "Noto Sans CJK SC", "Noto Sans CJK HK", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+      --mono: "JetBrains Mono", "JetBrainsMono Nerd Font Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --radius: 16px;
+    }
+
+    html { scroll-behavior: smooth; background: var(--bg); color: var(--fg); }
+    body {
+      font-family: var(--sans);
+      background:
+        radial-gradient(960px 580px at 16% 6%, rgba(99, 102, 241, 0.17), transparent 65%),
+        radial-gradient(820px 520px at 85% 18%, rgba(34, 211, 238, 0.11), transparent 65%),
+        radial-gradient(760px 520px at 50% 62%, rgba(52, 211, 153, 0.06), transparent 68%),
+        var(--bg);
+      color: var(--fg);
+      line-height: 1.6;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Ambient drifting grid */
+    .bg-grid {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background-image:
+        linear-gradient(rgba(148, 163, 184, 0.045) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
+      background-size: 64px 64px;
+      mask-image: radial-gradient(ellipse 80% 65% at 50% 20%, black 25%, transparent 100%);
+      -webkit-mask-image: radial-gradient(ellipse 80% 65% at 50% 20%, black 25%, transparent 100%);
+    }
+
+    a { color: inherit; text-decoration: none; }
+    button { font-family: inherit; cursor: pointer; }
+    code, pre, textarea.code-input { font-family: var(--mono); }
+
+    .container {
+      position: relative;
+      z-index: 2;
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* ==================== STICKY GLASS NAV ==================== */
+    header.nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      background: rgba(6, 8, 14, 0.78);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 24px;
+      height: 66px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 17px;
+      letter-spacing: -0.02em;
+    }
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, rgba(99, 102, 241, 0.25), rgba(34, 211, 238, 0.2));
+      border: 1px solid rgba(129, 140, 248, 0.4);
+      display: grid;
+      place-items: center;
+    }
+    .brand-ver {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(99, 102, 241, 0.16);
+      color: #c7d2fe;
+      border: 1px solid rgba(129, 140, 248, 0.3);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 26px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--fg-muted);
+    }
+    .nav-links a:hover { color: var(--fg); }
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .lang-switch {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 999px;
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+      gap: 2px;
+    }
+    .lang-btn {
+      border: none;
+      background: transparent;
+      color: var(--fg-muted);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      transition: all 0.16s ease;
+    }
+    .lang-btn.active {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 9px 16px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface-1);
+      color: var(--fg);
+      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+    }
+    .btn:hover {
+      border-color: rgba(255, 255, 255, 0.22);
+      background: var(--surface-2);
+      transform: translateY(-1px);
+    }
+    .btn.primary {
+      background: linear-gradient(135deg, #6366f1, #4f46e5);
+      border-color: rgba(165, 180, 252, 0.45);
+      color: #fff;
+      box-shadow: 0 8px 26px rgba(99, 102, 241, 0.34);
+    }
+    .btn.primary:hover {
+      box-shadow: 0 12px 32px rgba(99, 102, 241, 0.48);
+    }
+    .btn.sm { padding: 6px 12px; font-size: 13px; border-radius: 8px; }
+    .btn.lg { padding: 12px 22px; font-size: 15px; border-radius: 12px; }
+
+    /* Pills & Tags */
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .tag.indigo { background: rgba(99, 102, 241, 0.18); color: #c7d2fe; border-color: rgba(129, 140, 248, 0.35); }
+    .tag.cyan { background: rgba(34, 211, 238, 0.14); color: #67e8f9; border-color: rgba(34, 211, 238, 0.32); }
+    .tag.green { background: rgba(52, 211, 153, 0.15); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.35); }
+    .tag.amber { background: rgba(251, 191, 36, 0.14); color: #fcd34d; border-color: rgba(251, 191, 36, 0.35); }
+    .tag.muted { background: rgba(148, 163, 184, 0.11); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.22); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+    .dot.green { background: var(--emerald); box-shadow: 0 0 10px rgba(52, 211, 153, 0.7); }
+    .dot.amber { background: var(--amber); box-shadow: 0 0 10px rgba(251, 191, 36, 0.7); }
+    .dot.indigo { background: var(--accent-hi); box-shadow: 0 0 10px rgba(129, 140, 248, 0.7); }
+
+    /* ==================== HERO ==================== */
+    .hero {
+      padding: 86px 0 64px;
+      text-align: center;
+    }
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 16px;
+      border-radius: 999px;
+      background: rgba(99, 102, 241, 0.13);
+      border: 1px solid rgba(129, 140, 248, 0.34);
+      color: #c7d2fe;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: 26px;
+    }
+    .hero h1 {
+      font-size: clamp(40px, 6.2vw, 72px);
+      font-weight: 850;
+      letter-spacing: -0.035em;
+      line-height: 1.07;
+      margin: 0 auto 22px;
+      max-width: 960px;
+      text-wrap: balance;
+    }
+    .grad-text {
+      background: linear-gradient(100deg, #ffffff 8%, #a5b4fc 52%, #22d3ee 96%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero-sub {
+      font-size: clamp(16px, 2vw, 20px);
+      color: var(--fg-muted);
+      max-width: 760px;
+      margin: 0 auto 34px;
+      line-height: 1.58;
+    }
+
+    /* 1-click install bar */
+    .install-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      max-width: 100%;
+      padding: 10px 12px 10px 20px;
+      border-radius: 14px;
+      background: rgba(16, 22, 36, 0.92);
+      border: 1px solid rgba(129, 140, 248, 0.36);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45), 0 0 36px rgba(99, 102, 241, 0.16);
+      margin-bottom: 28px;
+    }
+    .install-cmd {
+      font-family: var(--mono);
+      font-size: 14px;
+      color: #e2e8f0;
+      overflow-x: auto;
+      white-space: nowrap;
+      scrollbar-width: none;
+    }
+    .install-cmd::-webkit-scrollbar { display: none; }
+    .install-prompt { color: var(--emerald); font-weight: 700; margin-right: 8px; }
+    .copy-btn {
+      flex-shrink: 0;
+      padding: 8px 14px;
+      border-radius: 9px;
+      border: 1px solid rgba(129, 140, 248, 0.35);
+      background: rgba(99, 102, 241, 0.18);
+      color: #e0e7ff;
+      font-size: 13px;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    .copy-btn:hover { background: rgba(99, 102, 241, 0.32); }
+    .copy-btn.copied {
+      background: rgba(52, 211, 153, 0.22);
+      border-color: rgba(52, 211, 153, 0.5);
+      color: #6ee7b7;
+    }
+
+    .hero-cta {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 42px;
+    }
+
+    .hero-metrics {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      max-width: 920px;
+      margin: 0 auto;
+    }
+    .metric-card {
+      padding: 16px 18px;
+      border-radius: 14px;
+      background: rgba(16, 22, 36, 0.72);
+      border: 1px solid var(--border);
+      text-align: left;
+    }
+    .metric-val {
+      font-family: var(--mono);
+      font-size: 20px;
+      font-weight: 800;
+      margin-bottom: 4px;
+    }
+    .metric-label { font-size: 13px; color: var(--fg-muted); }
+
+    /* ==================== SECTION HEADERS ==================== */
+    section.block { padding: 76px 0; scroll-margin-top: 72px; }
+    .sec-head {
+      text-align: center;
+      max-width: 820px;
+      margin: 0 auto 38px;
+    }
+    .sec-kicker {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--accent-hi);
+      margin-bottom: 10px;
+    }
+    .sec-title {
+      font-size: clamp(28px, 3.6vw, 40px);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      line-height: 1.18;
+      margin-bottom: 12px;
+      text-wrap: balance;
+    }
+    .sec-sub { font-size: 16px; color: var(--fg-muted); text-wrap: balance; }
+
+    /* ==================== CINEMA VIDEO SHOWCASE ==================== */
+    .cinema-frame {
+      border-radius: 22px;
+      padding: 10px;
+      background: linear-gradient(150deg, rgba(129, 140, 248, 0.25), rgba(34, 211, 238, 0.14) 50%, rgba(52, 211, 153, 0.18));
+      box-shadow: 0 36px 100px rgba(0, 0, 0, 0.65);
+    }
+    .cinema-inner {
+      border-radius: 16px;
+      overflow: hidden;
+      background: #07090f;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      position: relative;
+    }
+    .cinema-video {
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #07090f;
+    }
+    .chapter-bar {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 18px;
+    }
+    .chapter-btn {
+      border: 1px solid var(--border);
+      background: var(--surface-1);
+      color: var(--fg-muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 14px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: all 0.15s ease;
+    }
+    .chapter-btn:hover { color: var(--fg); border-color: rgba(129, 140, 248, 0.45); }
+    .chapter-btn.active {
+      background: rgba(99, 102, 241, 0.2);
+      border-color: rgba(129, 140, 248, 0.55);
+      color: #e0e7ff;
+    }
+    .chapter-num { font-family: var(--mono); color: var(--cyan); font-size: 11.5px; }
+
+    /* ==================== INTERACTIVE STUDIO SIMULATOR ==================== */
+    .studio-shell {
+      border-radius: 20px;
+      background: var(--bg-elev);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 38px 110px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(99, 102, 241, 0.15);
+      overflow: hidden;
+    }
+    .studio-titlebar {
+      height: 46px;
+      padding: 0 18px;
+      background: #090d14;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .traffic { display: flex; gap: 7px; }
+    .tl { width: 11px; height: 11px; border-radius: 50%; }
+    .tl.r { background: #ff5f57; } .tl.y { background: #febc2e; } .tl.g { background: #28c840; }
+    .studio-tb-mid { font-size: 13px; font-weight: 600; color: var(--fg-muted); display: flex; align-items: center; gap: 8px; }
+    .studio-tb-right { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12px; color: var(--fg-muted); }
+
+    .studio-body {
+      display: grid;
+      grid-template-columns: 230px 1fr;
+      min-height: 590px;
+    }
+    .studio-rail {
+      background: #090d14;
+      border-right: 1px solid var(--border);
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .rail-brand {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 4px 10px 12px;
+      font-weight: 700; font-size: 15px;
+    }
+    .rail-group {
+      font-size: 11px; font-weight: 700; color: var(--fg-dim);
+      text-transform: uppercase; letter-spacing: 0.08em;
+      padding: 10px 10px 5px;
+    }
+    .rail-btn {
+      width: 100%;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--fg-muted);
+      padding: 9px 11px;
+      border-radius: 9px;
+      font-size: 13.5px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 3px;
+      text-align: left;
+      transition: all 0.14s ease;
+    }
+    .rail-btn:hover { background: rgba(255, 255, 255, 0.04); color: var(--fg); }
+    .rail-btn.active {
+      background: rgba(99, 102, 241, 0.17);
+      border-color: rgba(129, 140, 248, 0.34);
+      color: var(--fg);
+      font-weight: 600;
+    }
+    .rail-count {
+      font-family: var(--mono); font-size: 11px;
+      padding: 1px 7px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--fg-muted);
+    }
+    .rail-btn.active .rail-count { background: rgba(129, 140, 248, 0.28); color: #e0e7ff; }
+    .rail-foot {
+      border-top: 1px solid var(--border);
+      padding: 12px 10px 2px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+
+    .studio-main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      background: var(--bg-elev);
+    }
+    .studio-subhead {
+      padding: 14px 22px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: rgba(11, 15, 23, 0.94);
+    }
+    .studio-content {
+      flex: 1;
+      padding: 20px 22px;
+      overflow: auto;
+    }
+    .studio-footer {
+      padding: 12px 22px;
+      border-top: 1px solid var(--border);
+      background: #090d14;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .role-selector {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .chip-btn {
+      border: 1px solid var(--border);
+      background: var(--surface-1);
+      color: var(--fg-muted);
+      padding: 7px 13px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      transition: all 0.14s ease;
+    }
+    .chip-btn:hover { color: var(--fg); border-color: rgba(255, 255, 255, 0.2); }
+    .chip-btn.active {
+      background: rgba(99, 102, 241, 0.2);
+      border-color: rgba(129, 140, 248, 0.5);
+      color: #e0e7ff;
+    }
+
+    .studio-grid-2 {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 18px;
+    }
+    .panel-card {
+      border-radius: 13px;
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .panel-head {
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--fg-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .form-row {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .form-row:last-child { border-bottom: none; }
+    .form-label { font-size: 12px; font-weight: 600; color: var(--fg-muted); }
+    .form-select, .form-input {
+      width: 100%;
+      background: #090d14;
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-size: 13.5px;
+      font-family: var(--mono);
+      outline: none;
+    }
+    .form-select:focus, .form-input:focus {
+      border-color: var(--accent-hi);
+      box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.18);
+    }
+
+    .host-row {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .host-row:last-child { border-bottom: none; }
+    .host-row.adapted { background: rgba(251, 191, 36, 0.05); }
+    .host-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .host-name { font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px; }
+    .host-meta { font-family: var(--mono); font-size: 12px; color: var(--fg-muted); }
+
+    /* Split Markdown Studio */
+    .seg-ctrl {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 9px;
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+      gap: 2px;
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--fg-muted);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 6px;
+    }
+    .seg-btn.active { background: var(--accent); color: #fff; }
+    .skill-targets-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+    }
+    .target-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: #090d14;
+      color: var(--fg-muted);
+      transition: all 0.14s ease;
+    }
+    .target-toggle.on {
+      background: rgba(34, 211, 238, 0.15);
+      border-color: rgba(34, 211, 238, 0.42);
+      color: #67e8f9;
+    }
+    .split-editor {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      min-height: 310px;
+    }
+    .split-editor.mode-edit { grid-template-columns: 1fr; }
+    .split-editor.mode-preview { grid-template-columns: 1fr; }
+    textarea.code-input {
+      width: 100%;
+      min-height: 310px;
+      resize: vertical;
+      background: #080c13;
+      color: #dbeafe;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 14px 16px;
+      font-size: 13px;
+      line-height: 1.65;
+      outline: none;
+    }
+    textarea.code-input:focus { border-color: var(--accent-hi); }
+    .md-preview {
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 16px 18px;
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: #cbd5e1;
+      overflow-y: auto;
+      max-height: 360px;
+    }
+    .md-preview h1 { font-size: 19px; font-weight: 800; color: #fff; padding-bottom: 7px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
+    .md-preview h2 { font-size: 15px; font-weight: 700; color: #e2e8f0; margin: 12px 0 6px; }
+    .md-preview ul { padding-left: 18px; margin: 6px 0; }
+    .md-preview li { margin-bottom: 4px; }
+    .md-preview code {
+      font-family: var(--mono); font-size: 12px;
+      padding: 2px 6px; border-radius: 5px;
+      background: rgba(99, 102, 241, 0.18); color: #c7d2fe;
+    }
+
+    /* Progress Bars */
+    .prog-track {
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.07);
+      overflow: hidden;
+    }
+    .prog-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--cyan), var(--emerald));
+      transition: width 0.25s ease;
+    }
+
+    /* Settings highlight card */
+    .repo-card-hi {
+      border-radius: 14px;
+      padding: 18px;
+      background: linear-gradient(145deg, rgba(99, 102, 241, 0.14), var(--surface-1) 55%);
+      border: 1px solid rgba(129, 140, 248, 0.42);
+      margin-bottom: 16px;
+    }
+
+    /* ==================== FEATURES BENTO & COMPARISON ==================== */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+      margin-bottom: 52px;
+    }
+    .bento-card {
+      padding: 24px;
+      border-radius: 16px;
+      background: rgba(16, 22, 36, 0.78);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.18s ease, transform 0.18s ease;
+    }
+    .bento-card:hover {
+      border-color: rgba(129, 140, 248, 0.42);
+      transform: translateY(-2px);
+    }
+    .bento-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+      background: rgba(99, 102, 241, 0.16);
+      border: 1px solid rgba(129, 140, 248, 0.3);
+      margin-bottom: 4px;
+    }
+    .bento-title { font-size: 17px; font-weight: 700; }
+    .bento-desc { font-size: 14px; color: var(--fg-muted); line-height: 1.6; }
+
+    /* Comparison table */
+    .table-wrap {
+      border-radius: 16px;
+      overflow-x: auto;
+      background: rgba(16, 22, 36, 0.8);
+      border: 1px solid var(--border);
+    }
+    table.cmp {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 680px;
+      font-size: 14px;
+    }
+    table.cmp th, table.cmp td {
+      padding: 15px 18px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    table.cmp thead th {
+      background: rgba(9, 13, 20, 0.85);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--fg-muted);
+    }
+    table.cmp thead th.hl {
+      color: #c7d2fe;
+      background: rgba(99, 102, 241, 0.15);
+    }
+    table.cmp tbody td.hl {
+      background: rgba(99, 102, 241, 0.07);
+      font-weight: 600;
+      color: #f8fafc;
+    }
+    table.cmp tbody tr:last-child td { border-bottom: none; }
+
+    /* ==================== QUICK START ==================== */
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+    }
+    .step-card {
+      padding: 24px;
+      border-radius: 16px;
+      background: rgba(16, 22, 36, 0.82);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .step-num {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--cyan);
+      letter-spacing: 0.08em;
+    }
+    .step-title { font-size: 18px; font-weight: 700; }
+    .step-desc { font-size: 14px; color: var(--fg-muted); }
+    .code-snippet {
+      margin-top: auto;
+      padding: 11px 13px;
+      border-radius: 10px;
+      background: #080c13;
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #cbd5e1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      overflow-x: auto;
+    }
+
+    /* Companion Banner */
+    .companion {
+      margin-top: 56px;
+      padding: 30px 32px;
+      border-radius: 20px;
+      background: linear-gradient(135deg, rgba(99, 102, 241, 0.16), rgba(16, 22, 36, 0.92) 55%, rgba(34, 211, 238, 0.12));
+      border: 1px solid rgba(129, 140, 248, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 36px 0 48px;
+      margin-top: 64px;
+      color: var(--fg-dim);
+      font-size: 13.5px;
+    }
+    .foot-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .foot-links { display: flex; gap: 20px; flex-wrap: wrap; }
+    .foot-links a:hover { color: var(--fg); }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .nav-links { display: none; }
+      .hero-metrics { grid-template-columns: repeat(2, 1fr); }
+      .studio-body { grid-template-columns: 1fr; }
+      .studio-rail { border-right: none; border-bottom: 1px solid var(--border); }
+      .studio-grid-2, .split-editor, .bento, .steps-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 560px) {
+      .hero { padding: 54px 0 40px; }
+      .install-bar { flex-direction: column; align-items: stretch; padding: 12px; }
+      .hero-metrics { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+
+  <!-- STICKY NAV -->
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <circle cx="5" cy="12" r="3" fill="#818cf8" />
+            <path d="M8 12 C12 12 13 6 18 6 M8 12 L18 12 M8 12 C12 12 13 18 18 18" stroke="#22d3ee" stroke-width="2.2" stroke-linecap="round" />
+            <circle cx="19" cy="6" r="2.2" fill="#34d399" />
+            <circle cx="19" cy="12" r="2.2" fill="#22d3ee" />
+            <circle cx="19" cy="18" r="2.2" fill="#818cf8" />
+          </svg>
+        </span>
+        <span>Paseo Fleet</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+
+      <nav class="nav-links">
+        <a href="#demo" data-i18n="nav_demo">Watch Video</a>
+        <a href="#studio" data-i18n="nav_studio">Live Studio</a>
+        <a href="#architecture" data-i18n="nav_arch">Architecture</a>
+        <a href="#quickstart" data-i18n="nav_quick">Quick Start</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button class="lang-btn active" id="langEn" type="button">EN</button>
+          <button class="lang-btn" id="langZh" type="button">中文</button>
+        </div>
+        <a class="btn sm" href="https://github.com/Scrates1/paseo-fleet" target="_blank" rel="noopener">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- HERO -->
+  <main id="top" class="container">
+    <section class="hero">
+      <div class="kicker"><span class="dot green"></span> <span data-i18n="hero_kicker">PURE HUB-FIRST · ZERO-GIT TARGETS · APACHE-2.0</span></div>
+      <h1>
+        <span data-i18n="hero_h1_a">One Hub. Every Paseo Host.</span><br />
+        <span class="grad-text" data-i18n="hero_h1_b">Zero Target Setup.</span>
+      </h1>
+      <p class="hero-sub" data-i18n="hero_sub">
+        Install on <strong>1 Hub host</strong>. Visually edit Agent Profiles &amp; multi-runtime Skills in Paseo, commit atomically to your private Git repo, and push compressed snapshots over E2EE to every Linux, Windows, and macOS host — no Git, no deploy keys, no plugins on target machines.
+      </p>
+
+      <div class="install-bar">
+        <div class="install-cmd" id="heroCmd"><span class="install-prompt">$</span>paseo plugin install git:https://github.com/Scrates1/paseo-fleet.git:plugin</div>
+        <button class="copy-btn" type="button" data-copy="paseo plugin install git:https://github.com/Scrates1/paseo-fleet.git:plugin" data-i18n="copy">Copy</button>
+      </div>
+
+      <div class="hero-cta">
+        <a class="btn primary lg" href="#studio" data-i18n="cta_studio">Try Interactive Studio ↓</a>
+        <a class="btn lg" href="#demo" data-i18n="cta_video">Watch 16s Launch Film</a>
+        <a class="btn lg" href="https://github.com/Scrates1/paseo-fleet" target="_blank" rel="noopener" data-i18n="cta_github">Star on GitHub ↗</a>
+      </div>
+
+      <div class="hero-metrics">
+        <div class="metric-card">
+          <div class="metric-val" style="color:#a5b4fc;">1 Hub</div>
+          <div class="metric-label" data-i18n="m1_label">Single plugin install manages your entire fleet</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-val" style="color:#67e8f9;">0 Target Git</div>
+          <div class="metric-label" data-i18n="m2_label">No Git, SSH keys, plugins, or cron on target hosts</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-val" style="color:#6ee7b7;">4 Runtimes</div>
+          <div class="metric-label" data-i18n="m3_label">Mirror skills to Paseo, Antigravity, Codex &amp; .agents</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-val" style="color:#fcd34d;">CAS Atomic</div>
+          <div class="metric-label" data-i18n="m4_label">Isolated Git push with optimistic locking — never --force</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CINEMA VIDEO SHOWCASE -->
+    <section id="demo" class="block">
+      <div class="sec-head">
+        <div class="sec-kicker" data-i18n="demo_kicker">16-SECOND PRODUCT FILM · 1080P VP9</div>
+        <h2 class="sec-title" data-i18n="demo_title">See the Entire Hub-to-Fleet Workflow in Motion</h2>
+        <p class="sec-sub" data-i18n="demo_sub">From private Git source of truth to per-host model auto-adaptation, live split Markdown skill authoring, and parallel E2EE push.</p>
+      </div>
+
+      <div class="cinema-frame">
+        <div class="cinema-inner">
+          <video id="demoVideo" class="cinema-video" autoplay loop muted playsinline controls poster="assets/paseo-fleet-hero.png">
+            <source src="assets/paseo-fleet-demo.webm" type="video/webm" />
+            <img src="assets/paseo-fleet-demo.webp" alt="Paseo Fleet Demo" style="width:100%; display:block;" />
+          </video>
+        </div>
+      </div>
+
+      <div class="chapter-bar" id="chapterBar">
+        <button class="chapter-btn active" type="button" data-seek="0.2"><span class="chapter-num">01</span> <span data-i18n="ch1">E2EE Topology</span></button>
+        <button class="chapter-btn" type="button" data-seek="3.5"><span class="chapter-num">02</span> <span data-i18n="ch2">Roles &amp; Adaptation</span></button>
+        <button class="chapter-btn" type="button" data-seek="7.1"><span class="chapter-num">03</span> <span data-i18n="ch3">Split Skills Studio</span></button>
+        <button class="chapter-btn" type="button" data-seek="10.9"><span class="chapter-num">04</span> <span data-i18n="ch4">CAS + E2EE Push</span></button>
+        <button class="chapter-btn" type="button" data-seek="14.2"><span class="chapter-num">05</span> <span data-i18n="ch5">1-Command Install</span></button>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE STUDIO SIMULATOR -->
+    <section id="studio" class="block">
+      <div class="sec-head">
+        <div class="sec-kicker" data-i18n="studio_kicker">INTERACTIVE PLAYGROUND · NO INSTALL REQUIRED</div>
+        <h2 class="sec-title" data-i18n="studio_title">Test-Drive Paseo Fleet Studio Right Here</h2>
+        <p class="sec-sub" data-i18n="studio_sub">Switch default models to watch per-host auto-adaptation react live, edit Markdown skills with split preview, inspect declared <code>skill_targets</code> runtimes, and click Save &amp; Sync to run a two-stage atomic push.</p>
+      </div>
+
+      <div class="studio-shell">
+        <div class="studio-titlebar">
+          <div class="traffic"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span></div>
+          <div class="studio-tb-mid">
+            <span class="dot indigo"></span>
+            <span data-i18n="studio_bar">Paseo Fleet · Interactive Studio Simulator</span>
+          </div>
+          <div class="studio-tb-right">
+            <span>my-paseo-config · main</span>
+            <span class="tag green" id="simSha">#7e3b19c</span>
+          </div>
+        </div>
+
+        <div class="studio-body">
+          <!-- Left Rail -->
+          <aside class="studio-rail">
+            <div>
+              <div class="rail-brand">
+                <span data-i18n="rail_title">Shared Config</span>
+                <span class="tag indigo" style="font-size:11px; padding:1px 7px;">Hub</span>
+              </div>
+              <div class="rail-group" data-i18n="rail_ws">Workspace</div>
+              <button class="rail-btn active" type="button" data-tab="roles">
+                <span>◈ <span data-i18n="tab_roles">Agent Roles</span></span>
+                <span class="rail-count">3</span>
+              </button>
+              <button class="rail-btn" type="button" data-tab="skills">
+                <span>❖ <span data-i18n="tab_skills">Shared Skills</span></span>
+                <span class="rail-count">3</span>
+              </button>
+              <button class="rail-btn" type="button" data-tab="devices">
+                <span>▣ <span data-i18n="tab_devices">Fleet Devices</span></span>
+                <span class="rail-count">3</span>
+              </button>
+              <div class="rail-group" data-i18n="rail_cfg">Configuration</div>
+              <button class="rail-btn" type="button" data-tab="settings">
+                <span>⚙ <span data-i18n="tab_settings">Sync Settings</span></span>
+              </button>
+            </div>
+
+            <div class="rail-foot">
+              <div style="display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600; color:#6ee7b7;">
+                <span class="dot green"></span>
+                <span id="simFleetStatus" data-i18n="rail_synced">3/3 Hosts Synced</span>
+              </div>
+              <div style="font-family:var(--mono); font-size:11px; color:var(--fg-dim);">Pure Hub-First · Auto 15m</div>
+            </div>
+          </aside>
+
+          <!-- Main Interactive Canvas -->
+          <div class="studio-main">
+            <div class="studio-subhead">
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <strong id="simViewTitle" style="font-size:16px;">Auto Dev · Coordinator</strong>
+                <span class="tag muted" id="simViewBadge" style="font-family:var(--mono);">profiles.json</span>
+              </div>
+              <div id="simHeaderRight" style="display:flex; align-items:center; gap:8px;"></div>
+            </div>
+
+            <div class="studio-content" id="simCanvas"></div>
+
+            <div class="studio-footer">
+              <div id="simDirtyHint" style="font-size:13px; color:var(--fg-muted);"></div>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <button class="btn sm" id="simResetBtn" type="button" data-i18n="sim_reset">Reset Demo</button>
+                <button class="btn primary sm" id="simPublishBtn" type="button" data-i18n="sim_publish">Save &amp; Sync (3)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ARCHITECTURE & COMPARISON -->
+    <section id="architecture" class="block">
+      <div class="sec-head">
+        <div class="sec-kicker" data-i18n="arch_kicker">ENGINEERED FOR REAL MULTI-MACHINE FLEETS</div>
+        <h2 class="sec-title" data-i18n="arch_title">Why Pure Hub-First Beats Dotfile Managers</h2>
+        <p class="sec-sub" data-i18n="arch_sub">Designed specifically for heterogeneous Linux, Windows, and intranet environments where target machines shouldn't hold Git credentials or background cron jobs.</p>
+      </div>
+
+      <div class="bento">
+        <div class="bento-card">
+          <div class="bento-icon">⚡</div>
+          <div class="bento-title" data-i18n="f1_t">Zero Target Dependencies</div>
+          <div class="bento-desc" data-i18n="f1_d">Target hosts need zero plugins, zero Git binaries, zero SSH deploy keys, and zero scheduled tasks. The Hub bundles <code>sync.py</code> and streams compressed snapshots over Paseo's native E2EE channel.</div>
+        </div>
+        <div class="bento-card">
+          <div class="bento-icon">🧠</div>
+          <div class="bento-title" data-i18n="f2_t">Per-Host Model Auto-Adaptation</div>
+          <div class="bento-desc" data-i18n="f2_d">Intranet host missing <code>gpt-5.4</code>? Paseo Fleet probes each host's available providers and silently falls back via <code>fallbackModels</code>, writing overrides strictly to local <code>host.json</code> without polluting Git.</div>
+        </div>
+        <div class="bento-card">
+          <div class="bento-icon">❖</div>
+          <div class="bento-title" data-i18n="f3_t">4-Runtime Skill Mirroring</div>
+          <div class="bento-desc" data-i18n="f3_d">Sync full skill folders (<code>SKILL.md</code>, <code>scripts/</code> with POSIX <code>0700 +x</code>, <code>references/</code>) simultaneously across Paseo, Antigravity, Codex, and <code>~/.agents/skills</code> via <code>skill_targets</code>.</div>
+        </div>
+        <div class="bento-card">
+          <div class="bento-icon">🔒</div>
+          <div class="bento-title" data-i18n="f4_t">Two-Stage Atomic CAS Publish</div>
+          <div class="bento-desc" data-i18n="f4_d">Every edit commits in an isolated Hub workspace using compare-and-swap optimistic locking (never <code>--force</code>), then pushes in parallel to online hosts. Partial failures are reported per host.</div>
+        </div>
+        <div class="bento-card">
+          <div class="bento-icon">✨</div>
+          <div class="bento-title" data-i18n="f5_t">Layered Upstream Inheritance (extends)</div>
+          <div class="bento-desc" data-i18n="f5_d">Initialize an empty private repo inheriting <code>Scrates1/paseo-engineering</code> (auto-matched to EN / 中文). Unmodified items auto-update with upstream; edit or freeze any role/skill into a Copy-on-Write <strong>Private Override</strong> or reset back anytime.</div>
+        </div>
+        <div class="bento-card">
+          <div class="bento-icon">🪟</div>
+          <div class="bento-title" data-i18n="f6_t">Native Bilingual UI &amp; Cross-Platform Transport</div>
+          <div class="bento-desc" data-i18n="f6_d">Follows Paseo's native English &amp; Simplified Chinese locale in real time, and ships hardened Linux, macOS, and Windows ConPTY 28 KB framed stdin streaming with zero target plugins.</div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="cmp">
+          <thead>
+            <tr>
+              <th data-i18n="cmp_dim">Capability</th>
+              <th data-i18n="cmp_manual">Manual Copy / Export</th>
+              <th data-i18n="cmp_dot">chezmoi / Dotfiles</th>
+              <th class="hl">Paseo Fleet</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-i18n="cmp_r1">Target host prerequisites</td>
+              <td data-i18n="cmp_r1_a">Manual edits on every box</td>
+              <td data-i18n="cmp_r1_b">Git + SSH key + CLI on every box</td>
+              <td class="hl" data-i18n="cmp_r1_c">Zero Git · Zero Plugin · Zero Keys</td>
+            </tr>
+            <tr>
+              <td data-i18n="cmp_r2">Intranet / air-gapped hosts</td>
+              <td data-i18n="cmp_r2_a">Painful copy-paste</td>
+              <td data-i18n="cmp_r2_b">Fails without GitHub reachability</td>
+              <td class="hl" data-i18n="cmp_r2_c">Works over Paseo E2EE channel</td>
+            </tr>
+            <tr>
+              <td data-i18n="cmp_r3">Heterogeneous model availability</td>
+              <td data-i18n="cmp_r3_a">Breaks or drifts silently</td>
+              <td data-i18n="cmp_r3_b">Complex Go templates per host</td>
+              <td class="hl" data-i18n="cmp_r3_c">Auto-probe + local host.json fallback</td>
+            </tr>
+            <tr>
+              <td data-i18n="cmp_r4">Visual Roles &amp; Split Markdown Skills</td>
+              <td data-i18n="cmp_r4_a">None</td>
+              <td data-i18n="cmp_r4_b">Text editor + manual git push</td>
+              <td class="hl" data-i18n="cmp_r4_c">Built-in Studio + 1-click CAS Publish</td>
+            </tr>
+            <tr>
+              <td data-i18n="cmp_r5">Multi-runtime skill mirroring</td>
+              <td data-i18n="cmp_r5_a">Manual symlinks</td>
+              <td data-i18n="cmp_r5_b">Custom scripts per OS</td>
+              <td class="hl" data-i18n="cmp_r5_c">Built-in Paseo / Antigravity / Codex / .agents</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 3-STEP QUICK START -->
+    <section id="quickstart" class="block">
+      <div class="sec-head">
+        <div class="sec-kicker" data-i18n="qs_kicker">UP AND RUNNING IN 60 SECONDS</div>
+        <h2 class="sec-title" data-i18n="qs_title">Three Steps to Fleet-Wide Sync</h2>
+        <p class="sec-sub" data-i18n="qs_sub">Zero hand-edited JSON. Zero setup on target devices.</p>
+      </div>
+
+      <div class="steps-grid">
+        <div class="step-card">
+          <div class="step-num">STEP 01</div>
+          <div class="step-title" data-i18n="s1_t">Install Once on Your Hub</div>
+          <div class="step-desc" data-i18n="s1_d">Run one command on the single Paseo host that has Git access to your private config repo.</div>
+          <div class="code-snippet">
+            <span>paseo plugin install git:https://github.com/Scrates1/paseo-fleet.git:plugin</span>
+            <button class="copy-btn" style="padding:4px 9px; font-size:11.5px;" type="button" data-copy="paseo plugin install git:https://github.com/Scrates1/paseo-fleet.git:plugin" data-i18n="copy">Copy</button>
+          </div>
+        </div>
+
+        <div class="step-card">
+          <div class="step-num">STEP 02</div>
+          <div class="step-title" data-i18n="s2_t">Connect &amp; 1-Click Inherit</div>
+          <div class="step-desc" data-i18n="s2_d">Paste any empty private Git URL and click <strong>Initialize Repository</strong> — defaults to inheriting <strong>paseo-engineering</strong> (auto-matched to your Paseo language), or try Read-Only in 1 click without a repo.</div>
+          <div class="code-snippet">
+            <span>git@github.com:&lt;you&gt;/my-paseo-config.git</span>
+            <span class="tag indigo" style="font-size:11px;">Empty Repo OK</span>
+          </div>
+        </div>
+
+        <div class="step-card">
+          <div class="step-num">STEP 03</div>
+          <div class="step-title" data-i18n="s3_t">Customize Copy-on-Write &amp; Push</div>
+          <div class="step-desc" data-i18n="s3_d">Unmodified items stay synced with upstream updates; edit or freeze any role/skill as a <strong>Private Override</strong> and hit <strong>Save &amp; Sync</strong> to push over E2EE.</div>
+          <div class="code-snippet">
+            <span>CAS Git Commit → Parallel E2EE Push (3/3 ✓)</span>
+            <span class="tag green" style="font-size:11px;">Zero Target Git</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Companion Spotlight -->
+      <div class="companion">
+        <div style="max-width:680px;">
+          <div class="sec-kicker" style="margin-bottom:6px;" data-i18n="comp_kicker">BUILT-IN DEFAULT UPSTREAM TEMPLATE</div>
+          <h3 style="font-size:22px; font-weight:800; margin-bottom:8px;" data-i18n="comp_title">Inherits paseo-engineering Out of the Box</h3>
+          <p style="font-size:14.5px; color:var(--fg-muted);" data-i18n="comp_desc">
+            <strong>Scrates1/paseo-engineering</strong> ships standard EN &amp; 中文 manifests and acts as Paseo Fleet's default upstream base (<code>extends</code>). Receive battle-tested multi-agent workflows, repo hardening, and release skills automatically across every machine — and override or hide any item privately anytime.
+          </p>
+        </div>
+        <a class="btn primary" href="https://github.com/Scrates1/paseo-engineering" target="_blank" rel="noopener" data-i18n="comp_btn">Explore paseo-engineering ↗</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container foot-inner">
+      <div>
+        <strong style="color:var(--fg);">Paseo Fleet</strong> · <span data-i18n="foot_lic">Apache-2.0 Open Source · Built by Scrates1</span>
+      </div>
+      <div class="foot-links">
+        <a href="https://github.com/Scrates1/paseo-fleet" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/Scrates1/paseo-fleet/blob/main/README_zh.md" target="_blank" rel="noopener">中文文档</a>
+        <a href="https://github.com/Scrates1/paseo-fleet/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+        <a href="https://github.com/Scrates1/paseo-fleet/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    /* ==================== I18N DICTIONARY ==================== */
+    const I18N = {
+      en: {
+        nav_demo: "Watch Video",
+        nav_studio: "Live Studio",
+        nav_arch: "Architecture",
+        nav_quick: "Quick Start",
+        hero_kicker: "PURE HUB-FIRST · ZERO-GIT TARGETS · APACHE-2.0",
+        hero_h1_a: "One Hub. Every Paseo Host.",
+        hero_h1_b: "Zero Target Setup.",
+        hero_sub: "Install on <strong>1 Hub host</strong>. Visually edit Agent Profiles &amp; multi-runtime Skills in Paseo, commit atomically to your private Git repo, and push compressed snapshots over E2EE to every Linux, Windows, and macOS host — no Git, no deploy keys, no plugins on target machines.",
+        copy: "Copy",
+        copied: "✓ Copied",
+        cta_studio: "Try Interactive Studio ↓",
+        cta_video: "Watch 16s Launch Film",
+        cta_github: "Star on GitHub ↗",
+        m1_label: "Single plugin install manages your entire fleet",
+        m2_label: "No Git, SSH keys, plugins, or cron on target hosts",
+        m3_label: "Mirror skills to Paseo, Antigravity, Codex & .agents",
+        m4_label: "Isolated Git push with optimistic locking — never <span style=\"white-space:nowrap;\">--force</span>",
+        demo_kicker: "16-SECOND PRODUCT FILM · 1080P VP9",
+        demo_title: "See the Entire Hub-to-Fleet Workflow in Motion",
+        demo_sub: "From private Git source of truth to per-host model auto-adaptation, live split Markdown skill authoring, and parallel E2EE push.",
+        ch1: "E2EE Topology",
+        ch2: "Roles & Adaptation",
+        ch3: "Split Skills Studio",
+        ch4: "CAS + E2EE Push",
+        ch5: "1-Command Install",
+        studio_kicker: "INTERACTIVE PLAYGROUND · NO INSTALL REQUIRED",
+        studio_title: "Test-Drive Paseo Fleet Studio Right Here",
+        studio_sub: "Switch default models to watch per-host auto-adaptation react live, edit Markdown skills with split preview, inspect declared <code>skill_targets</code> runtimes, and click Save &amp; Sync to run a two-stage atomic push.",
+        studio_bar: "Paseo Fleet · Interactive Studio Simulator",
+        rail_title: "Shared Config",
+        rail_ws: "Workspace",
+        rail_cfg: "Configuration",
+        tab_roles: "Agent Roles",
+        tab_skills: "Shared Skills",
+        tab_devices: "Fleet Devices",
+        tab_settings: "Sync Settings",
+        rail_synced: "3/3 Hosts Synced",
+        sim_reset: "Reset Demo",
+        sim_publish: "Save & Sync (3)",
+        arch_kicker: "ENGINEERED FOR REAL MULTI-MACHINE FLEETS",
+        arch_title: "Why Pure Hub-First Beats Dotfile Managers",
+        arch_sub: "Designed specifically for heterogeneous Linux, Windows, and intranet environments where target machines shouldn't hold Git credentials or background cron jobs.",
+        f1_t: "Zero Target Dependencies",
+        f1_d: "Target hosts need zero plugins, zero Git binaries, zero SSH deploy keys, and zero scheduled tasks. The Hub bundles <code>sync.py</code> and streams compressed snapshots over Paseo's native E2EE channel.",
+        f2_t: "Per-Host Model Auto-Adaptation",
+        f2_d: "Intranet host missing <code>gpt-5.4</code>? Paseo Fleet probes each host's available providers and silently falls back via <code>fallbackModels</code>, writing overrides strictly to local <code>host.json</code> without polluting Git.",
+        f3_t: "4-Runtime Skill Mirroring",
+        f3_d: "Sync full skill folders (<code>SKILL.md</code>, <code>scripts/</code> with POSIX <code>0700 +x</code>, <code>references/</code>) simultaneously across Paseo, Antigravity, Codex, and <code>~/.agents/skills</code> via <code>skill_targets</code>.",
+        f4_t: "Two-Stage Atomic CAS Publish",
+        f4_d: "Every edit commits in an isolated Hub workspace using compare-and-swap optimistic locking (never <code>--force</code>), then pushes in parallel to online hosts. Partial failures are reported per host.",
+        f5_t: "Layered Upstream Inheritance (extends)",
+        f5_d: "Initialize an empty private repo inheriting <code>Scrates1/paseo-engineering</code> (auto-matched to EN / 中文). Unmodified items auto-update with upstream; edit or freeze any role/skill into a Copy-on-Write <strong>Private Override</strong> or reset back anytime.",
+        f6_t: "Native Bilingual UI & Cross-Platform Transport",
+        f6_d: "Follows Paseo's native English &amp; Simplified Chinese locale in real time, and ships hardened Linux, macOS, and Windows ConPTY 28 KB framed stdin streaming with zero target plugins.",
+        cmp_dim: "Capability",
+        cmp_manual: "Manual Copy / Export",
+        cmp_dot: "chezmoi / Dotfiles",
+        cmp_r1: "Target host prerequisites",
+        cmp_r1_a: "Manual edits on every box",
+        cmp_r1_b: "Git + SSH key + CLI on every box",
+        cmp_r1_c: "Zero Git · Zero Plugin · Zero Keys",
+        cmp_r2: "Intranet / air-gapped hosts",
+        cmp_r2_a: "Painful copy-paste",
+        cmp_r2_b: "Fails without GitHub reachability",
+        cmp_r2_c: "Works over Paseo E2EE channel",
+        cmp_r3: "Heterogeneous model availability",
+        cmp_r3_a: "Breaks or drifts silently",
+        cmp_r3_b: "Complex Go templates per host",
+        cmp_r3_c: "Auto-probe + local host.json fallback",
+        cmp_r4: "Visual Roles & Split Markdown Skills",
+        cmp_r4_a: "None",
+        cmp_r4_b: "Text editor + manual git push",
+        cmp_r4_c: "Built-in Studio + 1-click CAS Publish",
+        cmp_r5: "Multi-runtime skill mirroring",
+        cmp_r5_a: "Manual symlinks",
+        cmp_r5_b: "Custom scripts per OS",
+        cmp_r5_c: "Built-in Paseo / Antigravity / Codex / .agents",
+        qs_kicker: "UP AND RUNNING IN 60 SECONDS",
+        qs_title: "Three Steps to Fleet-Wide Sync",
+        qs_sub: "Zero hand-edited JSON. Zero setup on target devices.",
+        s1_t: "Install Once on Your Hub",
+        s1_d: "Run one command on the single Paseo host that has Git access to your private config repo.",
+        s2_t: "Connect & 1-Click Inherit",
+        s2_d: "Paste any empty private Git URL and click <strong>Initialize Repository</strong> — defaults to inheriting <strong>paseo-engineering</strong> (auto-matched to your Paseo language), or try Read-Only in 1 click without a repo.",
+        s3_t: "Customize Copy-on-Write & Push",
+        s3_d: "Unmodified items stay synced with upstream updates; edit or freeze any role/skill as a <strong>Private Override</strong> and hit <strong>Save &amp; Sync</strong> to push over E2EE.",
+        comp_kicker: "BUILT-IN DEFAULT UPSTREAM TEMPLATE",
+        comp_title: "Inherits paseo-engineering Out of the Box",
+        comp_desc: "<strong>Scrates1/paseo-engineering</strong> ships standard EN &amp; 中文 manifests and acts as Paseo Fleet's default upstream base (<code>extends</code>). Receive battle-tested multi-agent workflows, repo hardening, and release skills automatically across every machine — and override or hide any item privately anytime.",
+        comp_btn: "Explore paseo-engineering ↗",
+        foot_lic: "Apache-2.0 Open Source · Built by Scrates1",
+      },
+      zh: {
+        nav_demo: "演示视频",
+        nav_studio: "在线体验",
+        nav_arch: "核心架构",
+        nav_quick: "快速上手",
+        hero_kicker: "PURE HUB-FIRST · 目标机零 GIT · APACHE-2.0 开源",
+        hero_h1_a: "一次 Hub 安装，全网秒级同步。",
+        hero_h1_b: "目标机零 Git、零插件。",
+        hero_sub: "仅在 <strong>1 台 Hub 设备</strong>安装插件。在 Paseo 内可视化编辑 Agent 角色与多运行时共享技能，原子化提交至你的私有 Git 仓库，并通过 Paseo 原生 E2EE 通道直推至每台 Linux、Windows 与 macOS 设备——目标机免装插件、免配 Git、免配密钥、免配定时任务。",
+        copy: "复制",
+        copied: "✓ 已复制",
+        cta_studio: "立即在线体验 Studio ↓",
+        cta_video: "观看 16 秒产品演示片",
+        cta_github: "前往 GitHub 点 Star ↗",
+        m1_label: "仅需在 1 台 Hub 设备安装即可统管全机群",
+        m2_label: "目标机免 Git、免 SSH 密钥、免插件、免 Cron",
+        m3_label: "同时镜像至 Paseo、Antigravity、Codex 与 .agents",
+        m4_label: "隔离工作区 + CAS 乐观锁提交，绝不使用 --force",
+        demo_kicker: "16 秒产品宣传片 · 1080P VP9 高清渲染",
+        demo_title: "一览从私有 Git 到全机群 E2EE 同步的完整闭环",
+        demo_sub: "涵盖 Hub 拓扑直推、异构设备模型自动适配、实时分屏 Markdown 技能编辑与两阶段原子发布。",
+        ch1: "E2EE 拓扑",
+        ch2: "角色与按机适配",
+        ch3: "分屏技能 Studio",
+        ch4: "CAS + 并行推送",
+        ch5: "一行安装",
+        studio_kicker: "浏览器交互式演练场 · 无需安装即可把玩",
+        studio_title: "现在就在浏览器里试用 Paseo Fleet Studio",
+        studio_sub: "试着切换默认模型观察异构设备如何实时自动降级，在分屏编辑器里直接敲 Markdown 技能并预览 <code>profiles.json</code> 声明的 4 个目标运行时，最后点「保存并同步」体验两阶段原子发布。",
+        studio_bar: "Paseo Fleet · 在线交互式 Studio 模拟器",
+        rail_title: "共享配置",
+        rail_ws: "工作区",
+        rail_cfg: "配置",
+        tab_roles: "Agent 角色",
+        tab_skills: "共享技能",
+        tab_devices: "同步设备",
+        tab_settings: "同步设置",
+        rail_synced: "3/3 设备已同步",
+        sim_reset: "重置演练状态",
+        sim_publish: "保存并同步 (3)",
+        arch_kicker: "为真实多机异构研发环境打造",
+        arch_title: "为什么 Pure Hub-First 远胜传统 Dotfiles 方案",
+        arch_sub: "专为跨 Linux、Windows、macOS 与内网隔离机群设计，彻底告别每台机器重复配 SSH 密钥与手写模板的噩梦。",
+        f1_t: "目标机真正零依赖",
+        f1_d: "目标机无需安装任何插件、Git、Deploy Key 或后台 Cron。Hub 内置 <code>sync.py</code> 引擎，通过 Paseo 原生 E2EE 通道将压缩快照流式送达并落地。",
+        f2_t: "异构设备模型自动适配",
+        f2_d: "内网机未开通 <code>gpt-5.4</code>？Hub 自动探测每台设备可用模型并按 <code>fallbackModels</code> 静默降级，覆写仅存于本机 <code>host.json</code>，绝不污染 Git 仓库。",
+        f3_t: "4 运行时技能同步镜像",
+        f3_d: "完整同步 <code>SKILL.md</code>、<code>scripts/</code>（自动授予 POSIX <code>0700 +x</code>）与 <code>references/</code>，并支持按 <code>skill_targets</code> 一键镜像至 Paseo、Antigravity、Codex 与 <code>~/.agents/skills</code>。",
+        f4_t: "两阶段原子 CAS 发布",
+        f4_d: "所有修改先在 Hub 隔离工作区完成 CAS 乐观锁提交（绝不 <code>--force</code>），再并发推送给在线设备；单机异常精准上报且不阻塞其余设备。",
+        f5_t: "声明式上游继承（extends）与转私有",
+        f5_d: "空仓库默认一键继承 <code>Scrates1/paseo-engineering</code>（自动匹配中/英语言包）。未改项随上游自动升级，编辑或冻结任意角色/技能即按 Copy-on-Write 转为<strong>私有覆写</strong>，随时一键恢复跟随上游。",
+        f6_t: "原生中英双语 & 跨平台传输加固",
+        f6_d: "接入 Paseo 原生多语言 API 实时跟随系统语言切换，并针对 Linux、macOS 与 Windows ConPTY 28 KB 帧分片流式传输完成全链路端到端验证。",
+        cmp_dim: "能力维度",
+        cmp_manual: "手动复制 / 导出",
+        cmp_dot: "chezmoi / Dotfiles",
+        cmp_r1: "目标机前置依赖",
+        cmp_r1_a: "每台机器手动改配置",
+        cmp_r1_b: "每台机器都要装 Git + 配 SSH 密钥",
+        cmp_r1_c: "零 Git · 零插件 · 零密钥",
+        cmp_r2: "内网 / 受限网络机器",
+        cmp_r2_a: "手工拷贝极易漂移",
+        cmp_r2_b: "连不上 GitHub 即同步失效",
+        cmp_r2_c: "经 Paseo E2EE 通道直推可达",
+        cmp_r3: "各机可用模型不一致",
+        cmp_r3_a: "直接报错或配置分叉",
+        cmp_r3_b: "需手写复杂 Go 模板",
+        cmp_r3_c: "自动探测 + 本地 host.json 降级",
+        cmp_r4: "可视化角色 & 分屏技能编辑",
+        cmp_r4_a: "无",
+        cmp_r4_b: "文本编辑 + 手动 git push",
+        cmp_r4_c: "内置 Studio + 一键 CAS 原子发布",
+        cmp_r5: "多 Agent 运行时技能同步",
+        cmp_r5_a: "手动建软链",
+        cmp_r5_b: "按 OS 维护自定义脚本",
+        cmp_r5_c: "原生支持 Paseo / Antigravity / Codex / .agents",
+        qs_kicker: "60 秒即可投入日常使用",
+        qs_title: "三步完成全机群共享配置同步",
+        qs_sub: "无需手写任何 JSON，目标设备无需任何操作。",
+        s1_t: "在 Hub 安装插件",
+        s1_d: "仅需在唯一能访问私有配置仓库的 Hub 主机上执行一行安装命令。",
+        s2_t: "空仓一键继承初始化",
+        s2_d: "粘贴任意空私有仓库 URL 并点击<strong>一键初始化配置仓库</strong>——默认继承 <strong>paseo-engineering</strong>（自动匹配中/英文），也可无需建仓直接一键只读体验。",
+        s3_t: "按需转私有并一键直推",
+        s3_d: "未修改项随上游自动同步更新；编辑或冻结任意角色/技能即存为<strong>私有覆写</strong>，点<strong>保存并同步</strong>秒推全网在线设备。",
+        comp_kicker: "内置默认上游继承模板",
+        comp_title: "开箱默认继承 paseo-engineering",
+        comp_desc: "<strong>Scrates1/paseo-engineering</strong> 根目录原生提供标准中英文 <code>profiles.json</code>，作为 Paseo Fleet 默认上游基础仓（<code>extends</code>）。多 Agent 协作流、仓库商业化加固与供应链发版技能随上游自动更新到每一台机器，也可随时按条目转为私有覆写或隐藏。",
+        comp_btn: "探索 paseo-engineering ↗",
+        foot_lic: "Apache-2.0 开源协议 · Scrates1 出品",
+      },
+    };
+
+    let lang = (localStorage.getItem("pf_lang") || (navigator.language.startsWith("zh") ? "zh" : "en"));
+    if (!I18N[lang]) lang = "en";
+
+    function t(key) { return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key; }
+
+    function applyLang() {
+      document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+      document.getElementById("langEn").classList.toggle("active", lang === "en");
+      document.getElementById("langZh").classList.toggle("active", lang === "zh");
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.getAttribute("data-i18n");
+        if (I18N[lang][key] !== undefined) el.innerHTML = I18N[lang][key];
+      });
+      renderSimulator();
+    }
+
+    document.getElementById("langEn").addEventListener("click", () => { lang = "en"; localStorage.setItem("pf_lang", "en"); applyLang(); });
+    document.getElementById("langZh").addEventListener("click", () => { lang = "zh"; localStorage.setItem("pf_lang", "zh"); applyLang(); });
+
+    /* ==================== COPY BUTTONS ==================== */
+    document.querySelectorAll("[data-copy]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const text = btn.getAttribute("data-copy");
+        try { await navigator.clipboard.writeText(text); } catch {}
+        btn.classList.add("copied");
+        btn.textContent = t("copied");
+        setTimeout(() => {
+          btn.classList.remove("copied");
+          btn.textContent = t("copy");
+        }, 1600);
+      });
+    });
+
+    /* ==================== VIDEO CHAPTER SEEK ==================== */
+    const demoVideo = document.getElementById("demoVideo");
+    const chapterBtns = Array.from(document.querySelectorAll(".chapter-btn"));
+    chapterBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sec = parseFloat(btn.getAttribute("data-seek") || "0");
+        if (demoVideo && Number.isFinite(sec)) {
+          demoVideo.currentTime = sec;
+          demoVideo.play().catch(() => {});
+        }
+        chapterBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      });
+    });
+    if (demoVideo) {
+      demoVideo.addEventListener("timeupdate", () => {
+        const cur = demoVideo.currentTime;
+        const idx = cur < 3.2 ? 0 : cur < 6.8 ? 1 : cur < 10.6 ? 2 : cur < 14.0 ? 3 : 4;
+        chapterBtns.forEach((b, i) => b.classList.toggle("active", i === idx));
+      });
+    }
+
+    /* ==================== INTERACTIVE STUDIO SIMULATOR ==================== */
+    function makeInitialState() {
+      return {
+        tab: "roles",
+        sha: "#7e3b19c",
+        dirty: false,
+        publishing: false,
+        publishStage: 0, // 0 idle, 1 git, 2 e2ee, 3 done
+        hostProgress: [0, 0, 0],
+        selectedRole: 0,
+        selectedSkill: 0,
+        skillMode: "split", // edit | split | preview
+        autoSync: true,
+        repoUrl: "git@github.com:your-org/my-paseo-config.git",
+        emptyRepoBootstrapped: false,
+        hosts: [
+          { id: "hub-linux", os: "Ubuntu 24.04 · Hub", isHub: true, models: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "claude-sonnet-4-6", "gemini-2.5-pro"], latency: "12ms" },
+          { id: "workstation-win", os: "Windows 11 · ConPTY", isHub: false, models: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "claude-sonnet-4-6", "gemini-2.5-pro"], latency: "48ms" },
+          { id: "intranet-linux", os: "Ubuntu Intranet · Air-Gapped", isHub: false, models: ["gpt-5.2", "claude-sonnet-4-6"], latency: "64ms" },
+        ],
+        roles: [
+          {
+            id: "auto-dev",
+            name: "Auto Dev · Coordinator",
+            provider: "Codex",
+            model: "gpt-5.3-codex",
+            defaultModel: "gpt-5.3-codex",
+            effort: "High",
+            defaultEffort: "High",
+            mode: "auto-review",
+            origin: "upstream",
+            fallbacks: ["gpt-5.3-codex", "gpt-5.2"],
+          },
+          {
+            id: "deep-review",
+            name: "Deep Review · Auditor",
+            provider: "Claude",
+            model: "claude-sonnet-4-6",
+            defaultModel: "claude-sonnet-4-6",
+            effort: "Max",
+            defaultEffort: "Max",
+            mode: "read-only",
+            origin: "upstream",
+            fallbacks: ["claude-sonnet-4-6", "gpt-5.2"],
+          },
+          {
+            id: "quick-fix",
+            name: "Quick Fix · Worker",
+            provider: "Gemini",
+            model: "gemini-2.5-pro",
+            defaultModel: "gemini-2.5-pro",
+            effort: "Medium",
+            defaultEffort: "Medium",
+            mode: "workspace-write",
+            origin: "private",
+            fallbacks: ["gpt-5.2"],
+          },
+        ],
+        skills: [
+          {
+            id: "paseo-engineering",
+            companion: ["scripts/flow.py (0700 +x)", "references/ ×5"],
+            targets: { paseo: true, antigravity: true, codex: true, agents: true },
+            content: `---\nname: paseo-engineering\ndescription: Root-cause triage, isolated worktrees & cross-model review\n---\n\n# Paseo Engineering Workflow\n\n## Guardrails\n- Enforce \`scripts/flow.py\` deterministic gates\n- Isolate each worker in a dedicated worktree\n- Require cross-family reviewer before merge\n- Mirror skills across Paseo, Antigravity, Codex & .agents`,
+          },
+          {
+            id: "repo-hardening",
+            companion: ["scripts/check_privacy.py (0700 +x)"],
+            targets: { paseo: true, antigravity: true, codex: false, agents: true },
+            content: `---\nname: repo-hardening\ndescription: Commercial-grade OSS hygiene & privacy scan\n---\n\n# Repo Hardening Checklist\n\n## Gates\n- Pin every GitHub Action to a 40-char commit SHA\n- Verify \`git archive\` excludes dev-only assets\n- Scan all tracked files for private paths or tokens`,
+          },
+          {
+            id: "release-engineering",
+            companion: ["scripts/release_tool.py (0700 +x)"],
+            targets: { paseo: true, antigravity: false, codex: true, agents: true },
+            content: `---\nname: release-engineering\ndescription: SemVer verification, SHA-256 manifests & SLSA attestations\n---\n\n# Release Engineering\n\n## Steps\n- Validate \`VERSION\`, \`CHANGELOG.md\`, and tag parity\n- Emit SHA-256 checksums and SLSA build provenance`,
+          },
+        ],
+      };
+    }
+
+    let state = makeInitialState();
+
+    function resolveModelForHost(role, host) {
+      if (host.models.includes(role.model)) {
+        return { model: role.model, adapted: false };
+      }
+      for (const fb of role.fallbacks) {
+        if (host.models.includes(fb)) {
+          return { model: fb, adapted: true };
+        }
+      }
+      return { model: host.models[0], adapted: true };
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function renderSimpleMarkdown(md) {
+      const stripped = md.replace(/^---[\s\S]*?---\s*/m, "");
+      const lines = stripped.split(/\r?\n/);
+      let out = "";
+      let inUl = false;
+      const inlineFmt = (s) => escapeHtml(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          if (inUl) { out += "</ul>"; inUl = false; }
+          continue;
+        }
+        if (trimmed.startsWith("# ")) {
+          if (inUl) { out += "</ul>"; inUl = false; }
+          out += `<h1>${inlineFmt(trimmed.slice(2))}</h1>`;
+        } else if (trimmed.startsWith("## ")) {
+          if (inUl) { out += "</ul>"; inUl = false; }
+          out += `<h2>${inlineFmt(trimmed.slice(3))}</h2>`;
+        } else if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+          if (!inUl) { out += "<ul>"; inUl = true; }
+          out += `<li>${inlineFmt(trimmed.slice(2))}</li>`;
+        } else {
+          if (inUl) { out += "</ul>"; inUl = false; }
+          out += `<p>${inlineFmt(trimmed)}</p>`;
+        }
+      }
+      if (inUl) out += "</ul>";
+      return out || `<p style="color:var(--fg-dim);">Empty preview</p>`;
+    }
+
+    function renderSimulator() {
+      document.querySelectorAll(".rail-btn").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-tab") === state.tab);
+      });
+      document.getElementById("simSha").textContent = state.sha;
+
+      const titleEl = document.getElementById("simViewTitle");
+      const badgeEl = document.getElementById("simViewBadge");
+      const headRight = document.getElementById("simHeaderRight");
+      const canvas = document.getElementById("simCanvas");
+      const dirtyHint = document.getElementById("simDirtyHint");
+      const pubBtn = document.getElementById("simPublishBtn");
+
+      pubBtn.disabled = state.publishing;
+      pubBtn.textContent = state.publishing
+        ? (lang === "zh" ? "正在同步中…" : "Publishing…")
+        : t("sim_publish");
+
+      if (state.publishing || state.publishStage === 3) {
+        dirtyHint.innerHTML = state.publishStage === 3
+          ? (lang === "zh" ? `<span style="color:#6ee7b7;">✓ 两阶段原子发布完成 · 已提交 ${state.sha} 并同步 3 台设备</span>` : `<span style="color:#6ee7b7;">✓ Two-stage atomic publish complete · committed ${state.sha} &amp; synced 3 hosts</span>`)
+          : (lang === "zh" ? `<span style="color:#67e8f9;">● 正在执行隔离区 CAS 提交与 E2EE 并发推送…</span>` : `<span style="color:#67e8f9;">● Running isolated CAS commit &amp; parallel E2EE push…</span>`);
+      } else if (state.dirty) {
+        dirtyHint.innerHTML = lang === "zh"
+          ? `<span style="color:#c7d2fe;">● 有未发布修改 — 点击右侧「保存并同步 (3)」模拟原子发布</span>`
+          : `<span style="color:#c7d2fe;">● Unsaved changes — click "Save &amp; Sync (3)" to run atomic CAS + E2EE push</span>`;
+      } else {
+        dirtyHint.textContent = lang === "zh"
+          ? "提示：可切换任意角色模型、实时编辑 Markdown 技能或点击保存并同步"
+          : "Tip: Change any role's model, type live Markdown in Shared Skills, or click Save & Sync";
+      }
+
+      // If actively publishing or showing publish result
+      if (state.publishing || state.publishStage === 3) {
+        titleEl.textContent = lang === "zh" ? "两阶段原子发布与同步" : "Two-Stage Atomic Publish";
+        badgeEl.textContent = state.publishStage === 3 ? state.sha : "CAS + E2EE";
+        headRight.innerHTML = state.publishStage === 3
+          ? `<button class="btn sm" id="backFromPub" type="button">${lang === "zh" ? "返回编辑视图" : "Back to Studio"}</button>`
+          : `<span class="tag cyan">${lang === "zh" ? "并发执行中" : "In Progress"}</span>`;
+        const gitPct = state.publishStage >= 2 ? 100 : 55;
+        const gitDone = state.publishStage >= 2;
+        canvas.innerHTML = `
+          <div style="display:flex; flex-direction:column; gap:14px;">
+            <div class="panel-card" style="padding:16px; ${gitDone ? 'border-color:rgba(52,211,153,0.42);' : ''}">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <strong style="font-size:14.5px; display:flex; align-items:center; gap:8px;">
+                  <span class="dot ${gitDone ? 'green' : 'indigo'}"></span>
+                  ${lang === "zh" ? "阶段 1 · 隔离工作区 Git 提交（CAS 乐观锁，绝不 --force）" : "Stage 1 · Isolated Workspace Git Commit (CAS lock, never --force)"}
+                </strong>
+                <span class="tag ${gitDone ? 'green' : 'indigo'}">${gitDone ? `✓ main ${state.sha}` : (lang === "zh" ? "提交中…" : "Committing…")}</span>
+              </div>
+              <div class="prog-track"><div class="prog-fill" style="width:${gitPct}%;"></div></div>
+            </div>
+
+            <div class="panel-card" style="padding:16px; ${state.publishStage === 3 ? 'border-color:rgba(52,211,153,0.42);' : ''}">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                <strong style="font-size:14.5px; display:flex; align-items:center; gap:8px;">
+                  <span class="dot ${state.publishStage === 3 ? 'green' : 'indigo'}"></span>
+                  ${lang === "zh" ? "阶段 2 · E2EE 压缩快照并发直推（目标机零 Git · 零插件）" : "Stage 2 · Parallel E2EE Compressed Snapshot Push (Zero-Git Targets)"}
+                </strong>
+                <span class="tag ${state.publishStage === 3 ? 'green' : 'cyan'}">${state.publishStage === 3 ? (lang === "zh" ? "✓ 3/3 已同步" : "✓ 3/3 Synced") : (lang === "zh" ? "推送中…" : "Streaming…")}</span>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:10px;">
+                ${state.hosts.map((h, i) => {
+                  const pct = state.hostProgress[i] || 0;
+                  const done = pct >= 100;
+                  return `
+                    <div style="padding:11px 13px; border-radius:10px; background:#090d14; border:1px solid var(--border);">
+                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:7px; font-size:13.5px;">
+                        <span><strong>${h.id}</strong> <span style="color:var(--fg-dim); font-size:12px;">· ${h.os}</span></span>
+                        <span class="tag ${done ? 'green' : pct > 0 ? 'cyan' : 'muted'}">${done ? (lang === "zh" ? "✓ 已同步" : "✓ Synced") : pct > 0 ? `${pct}%` : (lang === "zh" ? "排队中" : "Queued")}</span>
+                      </div>
+                      <div class="prog-track"><div class="prog-fill" style="width:${pct}%;"></div></div>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+          </div>
+        `;
+        const backBtn = document.getElementById("backFromPub");
+        if (backBtn) {
+          backBtn.addEventListener("click", () => { state.publishStage = 0; renderSimulator(); });
+        }
+        return;
+      }
+
+      if (state.tab === "roles") {
+        const role = state.roles[state.selectedRole];
+        titleEl.textContent = role.name;
+        badgeEl.textContent = role.origin === "upstream"
+          ? (lang === "zh" ? "内置 · 跟随上游" : "Inherited · Follows Upstream")
+          : role.origin === "override"
+            ? (lang === "zh" ? "私有覆写 · 已脱离上游" : "Private Override · Detached")
+            : (lang === "zh" ? "私有" : "Private");
+        headRight.innerHTML = role.origin === "override"
+          ? `<button class="btn sm" id="simResetUpstreamRole" type="button">${lang === "zh" ? "恢复跟随上游" : "Reset to Upstream"}</button>`
+          : `<span class="tag ${role.origin === 'upstream' ? 'indigo' : 'green'}">${role.origin === "upstream" ? (lang === "zh" ? "上游 paseo-engineering" : "From paseo-engineering") : (lang === "zh" ? "可编辑保存" : "Editable")}</span>`;
+        const resetRoleBtn = document.getElementById("simResetUpstreamRole");
+        if (resetRoleBtn) {
+          resetRoleBtn.addEventListener("click", () => {
+            role.model = role.defaultModel;
+            role.effort = role.defaultEffort;
+            role.origin = "upstream";
+            state.dirty = true;
+            renderSimulator();
+          });
+        }
+
+        const models = ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "claude-sonnet-4-6", "gemini-2.5-pro"];
+        const efforts = ["Low", "Medium", "High", "Max"];
+
+        canvas.innerHTML = `
+          <div class="role-selector">
+            ${state.roles.map((r, idx) => `<button class="chip-btn ${idx === state.selectedRole ? 'active' : ''}" type="button" data-role="${idx}">${escapeHtml(r.name)}</button>`).join("")}
+          </div>
+          <div class="studio-grid-2">
+            <div class="panel-card">
+              <div class="panel-head">
+                <span>${lang === "zh" ? "默认模型与权限配置" : "Default Model & Permissions"}</span>
+                <span style="font-family:var(--mono); color:var(--accent-hi);">${escapeHtml(role.id)}</span>
+              </div>
+              <div class="form-row">
+                <label class="form-label" for="simModelSel">${lang === "zh" ? "默认模型（试着切换到 gpt-5.4 观察右侧降级！）" : "Default Model (try gpt-5.4 to watch right-side adaptation!)"}</label>
+                <select id="simModelSel" class="form-select">
+                  ${models.map((m) => `<option value="${m}" ${m === role.model ? "selected" : ""}>${m}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-row">
+                <label class="form-label" for="simEffortSel">${lang === "zh" ? "思考强度" : "Reasoning Effort"}</label>
+                <select id="simEffortSel" class="form-select">
+                  ${efforts.map((e) => `<option value="${e}" ${e === role.effort ? "selected" : ""}>${e}</option>`).join("")}
+                </select>
+              </div>
+              <div class="form-row">
+                <span class="form-label">${lang === "zh" ? "回退候选链 (fallbackModels)" : "Fallback Chain (fallbackModels)"}</span>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  ${role.fallbacks.map((fb) => `<span class="tag indigo" style="font-family:var(--mono);">${escapeHtml(fb)}</span>`).join("")}
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <div class="panel-head">
+                <span>${lang === "zh" ? "运行在（3 台在线设备）" : "Running On (3 Online Devices)"}</span>
+                <span style="color:var(--emerald);">${lang === "zh" ? "实时探测适配" : "Live Auto-Probe"}</span>
+              </div>
+              ${state.hosts.map((h) => {
+                const res = resolveModelForHost(role, h);
+                return `
+                  <div class="host-row ${res.adapted ? 'adapted' : ''}">
+                    <div class="host-top">
+                      <span class="host-name">
+                        <span class="dot ${res.adapted ? 'amber' : 'green'}"></span>
+                        ${h.id}
+                        ${h.isHub ? `<span class="tag indigo" style="font-size:10.5px; padding:1px 6px;">Hub</span>` : ""}
+                      </span>
+                      <span class="tag ${res.adapted ? 'amber' : (state.dirty ? 'cyan' : 'green')}">
+                        ${res.adapted
+                          ? (lang === "zh" ? "本机适配 · 自动降级" : "Adapted · Fallback")
+                          : (state.dirty ? (lang === "zh" ? "将同步为新默认" : "Will Sync New Default") : (lang === "zh" ? "跟随默认" : "Follows Default"))}
+                      </span>
+                    </div>
+                    <div class="host-meta">${escapeHtml(res.model)} · ${escapeHtml(role.mode)} · effort=${escapeHtml(role.effort)}</div>
+                    ${res.adapted ? `<div style="font-size:11.5px; color:var(--fg-dim);">${lang === "zh" ? `该机未开通 ${role.model}，覆写仅保存在本地 host.json，绝不污染 Git` : `${role.model} unavailable here — override stays local in host.json, never pollutes Git`}</div>` : ""}
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          </div>
+        `;
+
+        canvas.querySelectorAll("[data-role]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.selectedRole = Number(btn.getAttribute("data-role"));
+            renderSimulator();
+          });
+        });
+        document.getElementById("simModelSel").addEventListener("change", (e) => {
+          role.model = e.target.value;
+          if (role.origin === "upstream") role.origin = "override";
+          state.dirty = true;
+          renderSimulator();
+        });
+        document.getElementById("simEffortSel").addEventListener("change", (e) => {
+          role.effort = e.target.value;
+          if (role.origin === "upstream") role.origin = "override";
+          state.dirty = true;
+          renderSimulator();
+        });
+      } else if (state.tab === "skills") {
+        const skill = state.skills[state.selectedSkill];
+        titleEl.textContent = skill.id;
+        badgeEl.textContent = "SKILL.md";
+        headRight.innerHTML = `
+          <div class="seg-ctrl">
+            <button class="seg-btn ${state.skillMode === 'edit' ? 'active' : ''}" type="button" data-smode="edit">${lang === "zh" ? "编辑" : "Edit"}</button>
+            <button class="seg-btn ${state.skillMode === 'split' ? 'active' : ''}" type="button" data-smode="split">${lang === "zh" ? "分屏" : "Split"}</button>
+            <button class="seg-btn ${state.skillMode === 'preview' ? 'active' : ''}" type="button" data-smode="preview">${lang === "zh" ? "预览" : "Preview"}</button>
+          </div>
+        `;
+        headRight.querySelectorAll("[data-smode]").forEach((b) => {
+          b.addEventListener("click", () => {
+            state.skillMode = b.getAttribute("data-smode");
+            renderSimulator();
+          });
+        });
+
+        const targetMeta = [
+          ["paseo", "Paseo"],
+          ["antigravity", "Antigravity"],
+          ["codex", "Codex"],
+          ["agents", ".agents"],
+        ];
+
+        canvas.innerHTML = `
+          <div class="role-selector">
+            ${state.skills.map((s, idx) => `<button class="chip-btn ${idx === state.selectedSkill ? 'active' : ''}" type="button" data-skill="${idx}">❖ ${escapeHtml(s.id)}</button>`).join("")}
+          </div>
+
+          <div class="skill-targets-bar">
+            <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+              <span style="font-size:12px; color:var(--fg-muted); font-weight:600;">${lang === "zh" ? "伴生文件：" : "Companion:"}</span>
+              ${skill.companion.map((c) => `<span class="tag amber" style="font-family:var(--mono); font-size:11.5px;">${escapeHtml(c)}</span>`).join("")}
+            </div>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span style="font-size:12px; color:var(--fg-muted); font-weight:600;">${lang === "zh" ? "skill_targets (profiles.json)：" : "skill_targets (profiles.json):"}</span>
+              ${targetMeta.map(([k, label]) => `<span class="target-toggle ${skill.targets[k] ? 'on' : ''}" style="cursor:default;" aria-label="${label}">${skill.targets[k] ? '✓ ' : ''}${label}</span>`).join("")}
+            </div>
+          </div>
+
+          <div class="split-editor mode-${state.skillMode}">
+            ${state.skillMode !== "preview" ? `<textarea id="simSkillArea" class="code-input" spellcheck="false">${escapeHtml(skill.content)}</textarea>` : ""}
+            ${state.skillMode !== "edit" ? `<div id="simSkillPreview" class="md-preview">${renderSimpleMarkdown(skill.content)}</div>` : ""}
+          </div>
+        `;
+
+        canvas.querySelectorAll("[data-skill]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.selectedSkill = Number(btn.getAttribute("data-skill"));
+            renderSimulator();
+          });
+        });
+        const ta = document.getElementById("simSkillArea");
+        if (ta) {
+          ta.addEventListener("input", () => {
+            skill.content = ta.value;
+            state.dirty = true;
+            const prev = document.getElementById("simSkillPreview");
+            if (prev) prev.innerHTML = renderSimpleMarkdown(skill.content);
+            dirtyHint.innerHTML = lang === "zh"
+              ? `<span style="color:#c7d2fe;">● 技能已编辑 · 实时分屏预览已同步</span>`
+              : `<span style="color:#c7d2fe;">● Skill edited · live split preview synced</span>`;
+          });
+        }
+      } else if (state.tab === "devices") {
+        titleEl.textContent = lang === "zh" ? "同步设备机群" : "Fleet Devices";
+        badgeEl.textContent = "3 Online · E2EE";
+        headRight.innerHTML = `<button class="btn sm" id="simDevicesSyncAll" type="button">${lang === "zh" ? "立即同步全部在线设备" : "Sync All Online"}</button>`;
+        document.getElementById("simDevicesSyncAll").addEventListener("click", runPublishSimulation);
+
+        canvas.innerHTML = `
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            ${state.hosts.map((h) => `
+              <div class="panel-card" style="padding:16px;">
+                <div class="host-top" style="margin-bottom:8px;">
+                  <div class="host-name">
+                    <span class="dot green"></span>
+                    <span>${h.id}</span>
+                    ${h.isHub ? `<span class="tag indigo">Hub Host</span>` : `<span class="tag cyan">${lang === "zh" ? "零 Git 目标机" : "Zero-Git Target"}</span>`}
+                  </div>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="tag muted" style="font-family:var(--mono);">${h.latency}</span>
+                    <span class="tag green">✓ ${state.sha}</span>
+                  </div>
+                </div>
+                <div class="host-meta">${h.os} · ${lang === "zh" ? "可用模型：" : "Models: "}${h.models.join(", ")}</div>
+              </div>
+            `).join("")}
+          </div>
+        `;
+      } else if (state.tab === "settings") {
+        titleEl.textContent = lang === "zh" ? "同步设置" : "Sync Settings";
+        badgeEl.textContent = "Hub Policy";
+        headRight.innerHTML = `<span class="tag green">${lang === "zh" ? "内置 sync.py 已就绪" : "Bundled sync.py Ready"}</span>`;
+
+        canvas.innerHTML = `
+          <div class="repo-card-hi">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+              <strong style="font-size:15px;">${lang === "zh" ? "配置仓库（Git）" : "Config Repository (Git)"}</strong>
+              <span class="tag ${state.emptyRepoBootstrapped ? 'green' : 'indigo'}">${state.emptyRepoBootstrapped ? (lang === "zh" ? "✓ 已自动初始化 Starter 套件" : "✓ Starter Kit Bootstrapped") : (lang === "zh" ? "支持空仓库一键初始化" : "Empty Repo 1-Click Init")}</span>
+            </div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+              <input id="simRepoInput" class="form-input" style="flex:1; min-width:240px;" value="${escapeHtml(state.repoUrl)}" />
+              <button class="btn primary sm" id="simInitRepoBtn" type="button">${lang === "zh" ? "模拟一键初始化空仓库" : "Simulate 1-Click Init"}</button>
+            </div>
+            <div style="font-size:12.5px; color:var(--fg-muted);">
+              ${state.emptyRepoBootstrapped
+                ? (lang === "zh" ? "✓ 已写入极简 profiles.json（extends: Scrates1/paseo-engineering · 语言包：简体中文），上游更新自动跟随，随时可按条目转为私有覆写！" : "✓ Wrote thin profiles.json (extends: Scrates1/paseo-engineering · locale: en) — unmodified items auto-update with upstream while custom edits stay private!")
+                : (lang === "zh" ? "首次使用只需新建空私有仓库，默认一键继承 Scrates1/paseo-engineering（也可选极简独立模式适配纯内网）。" : "First-time setup: connect an empty private Git repo and inherit Scrates1/paseo-engineering in 1 click (or choose Minimal Standalone for air-gapped intranets).")}
+            </div>
+          </div>
+
+          <div class="panel-card" style="padding:16px; margin-bottom:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px;">
+              <strong style="font-size:14.5px;">${lang === "zh" ? "上游继承（extends）" : "Upstream Inheritance (extends)"}</strong>
+              <span class="tag green">✓ Scrates1/paseo-engineering · main · #53eeda8</span>
+            </div>
+            <div style="font-size:12.5px; color:var(--fg-muted);">
+              ${lang === "zh" ? "限制 maxDepth = 1 供应链边界；上游离线时自动回退本地缓存镜像，绝不阻塞私有修改提交。" : "Strict maxDepth = 1 supply-chain boundary; falls back cleanly to cached upstream mirror when offline without blocking private commits."}
+            </div>
+          </div>
+
+          <div class="panel-card" style="padding:16px; display:flex; flex-direction:row; justify-content:space-between; align-items:center; gap:14px;">
+            <div>
+              <strong style="font-size:14.5px; display:block; margin-bottom:4px;">${lang === "zh" ? "自动同步到在线设备（每 15 分钟）" : "Auto-sync to Online Devices (Every 15m)"}</strong>
+              <span style="font-size:13px; color:var(--fg-muted);">${lang === "zh" ? "由 Hub 统一轮询并增量直推，目标机无需运行任何后台守护任务。" : "Driven strictly by the Hub host; target machines run zero background daemons."}</span>
+            </div>
+            <button class="btn sm ${state.autoSync ? 'primary' : ''}" id="simAutoToggle" type="button">${state.autoSync ? "ON" : "OFF"}</button>
+          </div>
+        `;
+
+        document.getElementById("simRepoInput").addEventListener("input", (e) => {
+          state.repoUrl = e.target.value;
+          state.dirty = true;
+        });
+        document.getElementById("simInitRepoBtn").addEventListener("click", () => {
+          state.emptyRepoBootstrapped = true;
+          state.sha = "#1b9e40a";
+          renderSimulator();
+        });
+        document.getElementById("simAutoToggle").addEventListener("click", () => {
+          state.autoSync = !state.autoSync;
+          state.dirty = true;
+          renderSimulator();
+        });
+      }
+    }
+
+    function runPublishSimulation() {
+      if (state.publishing) return;
+      state.publishing = true;
+      state.publishStage = 1;
+      state.hostProgress = [0, 0, 0];
+      renderSimulator();
+
+      setTimeout(() => {
+        const hex = Math.floor(Math.random() * 0xfffffff).toString(16).padStart(7, "0");
+        state.sha = `#${hex}`;
+        state.publishStage = 2;
+        state.hostProgress = [38, 25, 18];
+        renderSimulator();
+      }, 550);
+
+      setTimeout(() => {
+        state.hostProgress = [100, 74, 58];
+        renderSimulator();
+      }, 1050);
+
+      setTimeout(() => {
+        state.hostProgress = [100, 100, 100];
+        state.publishing = false;
+        state.publishStage = 3;
+        state.dirty = false;
+        renderSimulator();
+      }, 1600);
+    }
+
+    document.querySelectorAll(".rail-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.publishStage = 0;
+        state.tab = btn.getAttribute("data-tab");
+        renderSimulator();
+      });
+    });
+
+    document.getElementById("simPublishBtn").addEventListener("click", runPublishSimulation);
+    document.getElementById("simResetBtn").addEventListener("click", () => {
+      state = makeInitialState();
+      renderSimulator();
+    });
+
+    applyLang();
+  </script>
+</body>
+</html>

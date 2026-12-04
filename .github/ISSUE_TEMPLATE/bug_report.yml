@@ -1,0 +1,46 @@
+name: Bug Report
+description: Report a defect in Paseo Fleet plugin, sync engine, or documentation
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! **Never paste pairing URLs, API keys, Git tokens, or full `config.json` files** in public issues.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the unexpected behavior clearly.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Install paseo-fleet on Hub host...
+        2. Configure repository...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Hub OS, Target OS(es), Paseo version(s), and Paseo Fleet version
+      placeholder: "Hub: Ubuntu 24.04 (Paseo 0.16.1), Target: Windows 11 (Paseo 0.16.1), Paseo Fleet 0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs / error message
+      description: Output from `paseo plugin logs paseo-fleet` (redact any hostnames or URLs if sensitive)
+      render: text

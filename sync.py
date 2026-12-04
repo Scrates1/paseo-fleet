@@ -1,0 +1,905 @@
+#!/usr/bin/env python3
+"""Preview or apply shared Paseo profiles and a skill; Python 3.10+, stdlib only."""
+
+import argparse
+import copy
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+START = "<!-- paseo-shared:start -->"
+END = "<!-- paseo-shared:end -->"
+CONFIG_FIELDS = ("daemon.agentProfiles", "daemon.appendSystemPrompt",
+                 "daemon.mcp.enabled", "daemon.mcp.injectIntoAgents")
+ALLOWED_SKILL_TARGETS = ("paseo", "antigravity", "codex", "agents")
+IGNORED_SKILL_DIRS = frozenset({"__pycache__"})
+IGNORED_SKILL_FILES = frozenset({".DS_Store"})
+IGNORED_SKILL_SUFFIXES = (".pyc", ".pyo")
+MANAGED_COPY_MARKER = ".paseo-fleet-managed"
+SKILL_PLACEHOLDER_RE = re.compile(r"\{\{SKILL_PATH:([A-Za-z0-9][A-Za-z0-9._-]{0,63})\}\}")
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def json_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
+
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def effective_profiles(bundle, host):
+    profiles = copy.deepcopy(bundle["profiles"])
+    if not profiles or not isinstance(profiles, list):
+        raise ValueError("profiles must be a nonempty list")
+    ids = [p["id"] for p in profiles]
+    if len(set(ids)) != len(ids):
+        raise ValueError("Duplicate profile IDs")
+    overrides = host.get("profile_overrides")
+    if overrides is None:
+        overrides = {}
+    if not isinstance(overrides, dict):
+        raise ValueError("profile_overrides must be an object")
+    if set(overrides) - set(ids):
+        raise ValueError("Override refers to an unknown profile ID")
+    for profile in profiles:
+        orig_provider = profile.get("provider")
+        changes = overrides.get(profile["id"])
+        if changes is None:
+            changes = {}
+        if not isinstance(changes, dict):
+            raise ValueError("A host override must be an object")
+        if "id" in changes:
+            raise ValueError("A host override cannot change a profile ID")
+        if (
+            isinstance(changes.get("provider"), str)
+            and changes["provider"].strip()
+            and changes["provider"] != orig_provider
+            and "featureValues" not in changes
+        ):
+            profile.pop("featureValues", None)
+        for key, value in changes.items():
+            if value is None:
+                profile.pop(key, None)
+            elif key == "featureValues":
+                if not isinstance(value, dict):
+                    raise ValueError("featureValues override must be an object")
+                profile[key] = {**(profile.get(key) or {}), **value}
+            else:
+                profile[key] = value
+        for key in ("id", "name", "provider", "model"):
+            if not isinstance(profile.get(key), str) or not profile[key].strip():
+                raise ValueError(f"Profile requires a nonempty {key}")
+        for opt_key in ("modeId", "thinkingOptionId"):
+            if opt_key in profile and (
+                not isinstance(profile[opt_key], str) or not profile[opt_key].strip()
+            ):
+                raise ValueError(f"Profile {opt_key} must be a nonempty string")
+    return profiles
+
+
+def normalize_skill_targets(raw):
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("skill_targets must be a list of target names")
+    seen = set()
+    targets = []
+    for item in raw:
+        if not isinstance(item, str) or item not in ALLOWED_SKILL_TARGETS:
+            raise ValueError(f"Unsupported skill target: {item!r}")
+        if item not in seen:
+            seen.add(item)
+            targets.append(item)
+    return targets
+
+
+def normalize_custom_prompt(raw):
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("append_system_prompt must be a string")
+    if START in raw or END in raw:
+        raise ValueError("append_system_prompt must not include paseo-shared markers")
+    stripped = raw.strip()
+    return stripped if stripped else None
+
+
+def normalize_prompt_locale(raw):
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("prompt_locale must be a string")
+    stripped = raw.strip()
+    if not stripped:
+        return None
+    if stripped not in ("en", "zh-CN"):
+        raise ValueError(f"Unsupported prompt_locale: {raw!r}")
+    return stripped
+
+
+def is_executable_skill_script(relative):
+    rel = PurePosixPath(relative)
+    return (
+        len(rel.parts) >= 3
+        and "scripts" in rel.parts[1:-1]
+        and rel.suffix.lower() in (".py", ".sh")
+    )
+
+
+def skill_file_mode(relative):
+    return 0o700 if (os.name != "nt" and is_executable_skill_script(relative)) else 0o600
+
+
+def render_custom_prompt(template, release, skill_entries):
+    by_name = {name: path for name, path in skill_entries}
+
+    def replace_named(match):
+        name = match.group(1)
+        if name not in by_name:
+            raise ValueError(f"Unknown skill in append_system_prompt: {name}")
+        return by_name[name].as_posix()
+
+    rendered = SKILL_PLACEHOLDER_RE.sub(replace_named, template)
+    rendered = rendered.replace("{{SKILLS_DIR}}", (release / "skills").as_posix())
+    if "{{SKILL_PATH}}" in rendered:
+        if not skill_entries:
+            raise ValueError("Cannot expand {{SKILL_PATH}} without skills")
+        rendered = rendered.replace("{{SKILL_PATH}}", skill_entries[0][1].as_posix())
+    return rendered.strip()
+
+
+def merge_prompt(prompt, skill_path=None, extra_skills=None, custom_prompt=None, prompt_locale=None):
+    if prompt.count(START) != prompt.count(END) or prompt.count(START) > 1:
+        raise ValueError("Malformed paseo-shared prompt markers")
+    if START in prompt:
+        if prompt.index(START) > prompt.index(END):
+            raise ValueError("Reversed paseo-shared prompt markers")
+        prompt = prompt[:prompt.index(START)] + prompt[prompt.index(END) + len(END):]
+    # Clean up legacy standalone single-line entry if present on older hosts.
+    prompt = "\n".join(line for line in prompt.splitlines() if not (
+        line.startswith("Paseo 自动开发入口：")
+        and "/SKILL.md" in line
+        and line.endswith("被委派的子 Agent 仅执行收到的任务，不再次启动完整协调流程。")
+    )).strip()
+    skills_list = []
+    seen_paths = set()
+    if skill_path is not None:
+        name = skill_path.parent.name or "shared"
+        skills_list.append((name, skill_path))
+        seen_paths.add(skill_path.as_posix())
+    if extra_skills:
+        for name, path in extra_skills:
+            if path.as_posix() not in seen_paths:
+                skills_list.append((name, path))
+                seen_paths.add(path.as_posix())
+    effective_locale = normalize_prompt_locale(prompt_locale)
+    if effective_locale is None:
+        if custom_prompt and custom_prompt.strip():
+            effective_locale = "zh-CN" if CJK_RE.search(custom_prompt) else "en"
+        else:
+            effective_locale = "zh-CN"
+    lines = []
+    if custom_prompt and custom_prompt.strip():
+        custom_text = custom_prompt.strip()
+        lines.append(custom_text)
+        remaining = [(n, p) for n, p in skills_list if p.as_posix() not in custom_text]
+        if remaining:
+            if effective_locale == "en":
+                listed = "; ".join(f"{name}: {path.as_posix()}" for name, path in remaining)
+                lines.append(f"Additional available shared skills (read the corresponding SKILL.md as needed): {listed}")
+            else:
+                listed = "；".join(f"{name}: {path.as_posix()}" for name, path in remaining)
+                lines.append(f"其他可用共享技能（按需读取对应 SKILL.md）：{listed}")
+    elif skills_list:
+        if effective_locale == "en":
+            listed = "; ".join(f"{name}: {path.as_posix()}" for name, path in skills_list)
+            lines.append(f"Available shared skills (read the corresponding SKILL.md as needed): {listed}")
+        else:
+            listed = "；".join(f"{name}: {path.as_posix()}" for name, path in skills_list)
+            lines.append(f"可用共享技能（按需读取对应 SKILL.md）：{listed}")
+    block = f"{START}\n" + "\n".join(lines) + f"\n{END}"
+    return f"{prompt}\n\n{block}" if prompt else block
+
+
+def merge_config(
+    current,
+    profiles,
+    skill_path,
+    enable_tools,
+    extra_skills=None,
+    removed_profile_ids=None,
+    custom_prompt=None,
+    prompt_locale=None,
+):
+    merged = copy.deepcopy(current)
+    if not isinstance(merged, dict):
+        raise ValueError("Existing config must be a JSON object")
+    if merged.get("daemon") is None:
+        merged["daemon"] = {}
+    daemon = merged["daemon"]
+    if not isinstance(daemon, dict):
+        raise ValueError("Existing config daemon field must be an object")
+    existing = [] if daemon.get("agentProfiles") is None else daemon["agentProfiles"]
+    if not isinstance(existing, list):
+        raise ValueError("Existing config daemon.agentProfiles must be a list")
+    existing_ids = [p["id"] for p in existing]
+    if len(set(existing_ids)) != len(existing_ids):
+        raise ValueError("Existing config has duplicate profile IDs")
+    replacements = {p["id"]: p for p in profiles}
+    removed = set(removed_profile_ids or ()) - set(replacements)
+    kept_existing = [p for p in existing if p["id"] not in removed]
+    kept_ids = {p["id"] for p in kept_existing}
+    daemon["agentProfiles"] = [replacements.get(p["id"], p) for p in kept_existing]
+    daemon["agentProfiles"].extend(p for p in profiles if p["id"] not in kept_ids)
+    prompt_val = "" if daemon.get("appendSystemPrompt") is None else daemon["appendSystemPrompt"]
+    if not isinstance(prompt_val, str):
+        raise ValueError("Existing config daemon.appendSystemPrompt must be a string")
+    daemon["appendSystemPrompt"] = merge_prompt(
+        prompt_val,
+        skill_path,
+        extra_skills,
+        custom_prompt=custom_prompt,
+        prompt_locale=prompt_locale,
+    )
+    if enable_tools:
+        if daemon.get("mcp") is None:
+            daemon["mcp"] = {}
+        if not isinstance(daemon["mcp"], dict):
+            raise ValueError("Existing config daemon.mcp must be an object")
+        daemon["mcp"].update(enabled=True, injectIntoAgents=True)
+    return merged
+
+
+def cli_command(cli):
+    """Use Electron's executable directly for the bundled Windows CLI."""
+    cli = Path(cli)
+    env = os.environ.copy()
+    env.pop("PASEO_HOST", None)
+    if os.name == "nt" and cli.name.lower() == "paseo.cmd":
+        resources = cli.parent.parent
+        executable = resources.parent / "Paseo.exe"
+        runner = resources / "app.asar.unpacked/dist/daemon/node-entrypoint-runner.js"
+        if executable.is_file() and runner.is_file():
+            env.update(ELECTRON_RUN_AS_NODE="1", PASEO_NODE_ENV="production",
+                       PASEO_DESKTOP_MANAGED="1", PASEO_CLI=str(cli))
+            return [str(executable), "--disable-warning=DEP0040", str(runner),
+                    "node-script", str(resources / "app.asar/node_modules/@getpaseo/cli/dist/index.js")], env
+    return [str(cli)], env
+
+
+def call_cli(cli, home, *args):
+    command, env = cli_command(cli)
+    arguments = [*args, "--home", str(home), "--json"]
+    if command[0].lower().endswith((".bat", ".cmd")) and any(
+        re.search(r'[&|<>^%!\r\n"]', part) for part in [command[0], *arguments]
+    ):
+        raise ValueError("Unsafe batch-wrapper argument; use a native CLI executable")
+    result = subprocess.run(command + arguments, capture_output=True, text=True,
+                            encoding="utf-8", timeout=60, env=env, check=False)
+    if result.returncode:
+        # Provider diagnostics can contain sensitive configuration; don't echo them.
+        raise RuntimeError(f"Paseo {' '.join(args[:3])} failed (exit {result.returncode})")
+    try:
+        return json.loads(result.stdout)
+    except ValueError as exc:
+        raise RuntimeError("Paseo returned non-JSON output; check CLI compatibility") from exc
+
+
+def check_runtime(cli, home, host, profiles):
+    status = call_cli(cli, home, "daemon", "status")
+    if status.get("connectedDaemon") != "reachable":
+        raise RuntimeError("Target daemon is not reachable")
+    if Path(status.get("home", "")).resolve() != home.resolve():
+        raise RuntimeError("CLI resolved a different Paseo home")
+    expected = host.get("expected_server_id")
+    if expected and status.get("serverId") != expected:
+        raise RuntimeError("Target server ID does not match expected_server_id")
+    # Daemon status can retain identity while its optional details time out.
+    # Query the provider endpoint instead of treating omitted details as failure.
+    providers = call_cli(cli, home, "provider", "ls")
+    available = {
+        p["provider"]
+        for p in providers
+        if p.get("status") in ("available", "ready", "loading")
+        and p.get("enabled") is not False
+        and str(p.get("enabled", "")).lower() != "disabled"
+    }
+    for provider in sorted({p["provider"] for p in profiles}):
+        if provider not in available:
+            raise RuntimeError(f"Provider unavailable: {provider}")
+        models = {m["id"]: m for m in call_cli(cli, home, "provider", "models", provider)}
+        for profile in (p for p in profiles if p["provider"] == provider):
+            model = models.get(profile["model"])
+            if model is None:
+                raise RuntimeError(f"Model unavailable: {provider}/{profile['model']}")
+            thinking = profile.get("thinkingOptionId")
+            if thinking and thinking not in model.get("thinkingOptionIds", []):
+                raise RuntimeError(f"Thinking option unavailable for {profile['id']}: {thinking}")
+    return {"serverId": status.get("serverId"), "version": status.get("daemonVersion")}
+
+
+def atomic_write(path, content, mode=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise ValueError(f"Refusing to replace a symlink: {path}")
+    permissions = mode if mode is not None else (path.stat().st_mode & 0o777 if path.exists() else 0o600)
+    fd, temp_name = tempfile.mkstemp(prefix=".paseo-shared-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temp_name, permissions)
+        os.replace(temp_name, path)
+        if os.name != "nt":
+            directory = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+
+def host_home(host):
+    return Path(host.get("paseo_home") or os.environ.get("PASEO_HOME") or Path.home() / ".paseo").expanduser().resolve()
+
+
+def host_user_home(host):
+    return Path(host.get("user_home") or Path.home()).expanduser().resolve()
+
+
+def resolve_skill_target_dir(target, home, user_home):
+    if target == "paseo":
+        return home / "skills"
+    if target == "antigravity":
+        return user_home / ".gemini" / "config" / "skills"
+    if target == "codex":
+        return user_home / ".codex" / "skills"
+    if target == "agents":
+        return user_home / ".agents" / "skills"
+    raise ValueError(f"Unsupported skill target: {target!r}")
+
+
+def is_managed_target_entry(dst, releases_root):
+    if dst.is_symlink():
+        try:
+            raw_target = Path(os.readlink(dst))
+            resolved = (dst.parent / raw_target).resolve() if not raw_target.is_absolute() else raw_target.resolve()
+            resolved.relative_to(releases_root.resolve())
+            return True
+        except (OSError, ValueError):
+            return False
+    if dst.is_dir():
+        return (dst / MANAGED_COPY_MARKER).is_file()
+    return False
+
+
+def skill_target_in_sync(dst, src, digest):
+    if dst.is_symlink():
+        try:
+            return dst.resolve() == src.resolve()
+        except OSError:
+            return False
+    if dst.is_dir():
+        marker = dst / MANAGED_COPY_MARKER
+        try:
+            return marker.is_file() and marker.read_text(encoding="utf-8").strip() == digest
+        except OSError:
+            return False
+    return False
+
+
+def check_skill_targets_need_sync(home, host, digest, desired_targets, prev_managed_targets):
+    user_home = host_user_home(host)
+    releases_root = home / "shared-config/releases"
+    release_skills = releases_root / digest / "skills"
+    for target, skills in desired_targets.items():
+        target_dir = resolve_skill_target_dir(target, home, user_home)
+        for skill_name in skills:
+            if not skill_target_in_sync(target_dir / skill_name, release_skills / skill_name, digest):
+                return True
+    for target, prev_skills in (prev_managed_targets or {}).items():
+        keep = set(desired_targets.get(target, ()))
+        target_dir = resolve_skill_target_dir(target, home, user_home)
+        for skill_name in prev_skills:
+            if skill_name not in keep and is_managed_target_entry(target_dir / skill_name, releases_root):
+                return True
+    return False
+
+
+def sync_skill_targets(home, host, digest, desired_targets, prev_managed_targets):
+    user_home = host_user_home(host)
+    releases_root = home / "shared-config/releases"
+    release_skills = releases_root / digest / "skills" if digest else None
+
+    for target, skills in (desired_targets or {}).items():
+        if not release_skills:
+            continue
+        target_dir = resolve_skill_target_dir(target, home, user_home)
+        if target_dir.is_symlink():
+            raise ValueError(f"Refusing symlink skill target directory: {target_dir}")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for skill_name in skills:
+            src = release_skills / skill_name
+            if not src.is_dir():
+                raise RuntimeError(f"Missing release skill directory: {src}")
+            dst = target_dir / skill_name
+            if skill_target_in_sync(dst, src, digest):
+                continue
+            if dst.exists() and not dst.is_symlink() and not dst.is_dir():
+                raise ValueError(f"Refusing to overwrite non-directory skill target entry: {dst}")
+            if os.name != "nt":
+                tmp_link = target_dir / f".paseo-fleet-link-{os.getpid()}-{skill_name}"
+                try:
+                    tmp_link.unlink(missing_ok=True)
+                    tmp_link.symlink_to(src, target_is_directory=True)
+                    if dst.is_dir() and not dst.is_symlink():
+                        shutil.rmtree(dst)
+                    os.replace(tmp_link, dst)
+                    continue
+                except OSError:
+                    tmp_link.unlink(missing_ok=True)
+            # Windows or symlink-unavailable fallback: clean atomic-ish directory copy with managed marker.
+            tmp_dir = Path(tempfile.mkdtemp(prefix=f".paseo-fleet-copy-{skill_name}-", dir=target_dir))
+            try:
+                shutil.copytree(src, tmp_dir, dirs_exist_ok=True)
+                (tmp_dir / MANAGED_COPY_MARKER).write_text(f"{digest}\n", encoding="utf-8")
+                if dst.is_symlink() or dst.is_file():
+                    dst.unlink()
+                elif dst.is_dir():
+                    shutil.rmtree(dst)
+                os.replace(tmp_dir, dst)
+            except Exception:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                raise
+
+    for target, prev_skills in (prev_managed_targets or {}).items():
+        if target not in ALLOWED_SKILL_TARGETS:
+            continue
+        keep = set((desired_targets or {}).get(target, ()))
+        target_dir = resolve_skill_target_dir(target, home, user_home)
+        if target_dir.is_symlink() or not target_dir.is_dir():
+            continue
+        for skill_name in prev_skills:
+            if skill_name in keep:
+                continue
+            dst = target_dir / skill_name
+            if not is_managed_target_entry(dst, releases_root):
+                continue
+            if dst.is_symlink():
+                dst.unlink()
+            elif dst.is_dir():
+                shutil.rmtree(dst)
+
+
+@contextmanager
+def process_lock(path):
+    """OS-owned locks survive neither process death nor reboot; never unlink them."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if path.is_symlink():
+        raise ValueError("Refusing a symlink lock file")
+    with path.open("a+b") as stream:
+        if path.stat().st_size == 0:
+            stream.write(b"\0")
+            stream.flush()
+        stream.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise RuntimeError("Another configuration update is running") from error
+        try:
+            yield
+        finally:
+            stream.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def field_value(config, path):
+    value = config
+    for part in path.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return {"set": False}
+        value = value[part]
+    return {"set": True, "value": value}
+
+
+def load_config(home):
+    path = home / "config.json"
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Existing regular Paseo config.json required")
+    return read_json(path)
+
+
+def plan_install(bundle, host):
+    home = host_home(host)
+    profiles = effective_profiles(bundle, host)
+    if not isinstance(bundle.get("enable_paseo_tools"), bool):
+        raise ValueError("enable_paseo_tools must be boolean")
+    if not isinstance(bundle.get("files"), dict):
+        raise ValueError("Bundle requires a files object")
+    custom_prompt_tpl = normalize_custom_prompt(bundle.get("append_system_prompt"))
+    prompt_locale = normalize_prompt_locale(bundle.get("prompt_locale"))
+    skill_targets = normalize_skill_targets(bundle.get("skill_targets"))
+    digest_payload = {
+        "profiles": profiles,
+        "files": bundle["files"],
+        "enable_paseo_tools": bundle["enable_paseo_tools"],
+    }
+    if custom_prompt_tpl is not None:
+        digest_payload["append_system_prompt"] = custom_prompt_tpl
+    if prompt_locale is not None:
+        digest_payload["prompt_locale"] = prompt_locale
+    if skill_targets:
+        digest_payload["skill_targets"] = skill_targets
+    digest = hashlib.sha256(json_bytes(digest_payload)).hexdigest()
+    release = home / "shared-config/releases" / digest
+    files = {}
+    file_modes = {}
+    for relative, content in bundle["files"].items():
+        rel = PurePosixPath(relative)
+        if (not rel.parts or rel.is_absolute() or ".." in rel.parts or "\\" in relative
+                or ":" in relative or len(rel.parts) < 2
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", rel.parts[0])
+                or not isinstance(content, str)):
+            raise ValueError("Skill path must stay inside a valid skill directory")
+        path = release / "skills" / rel
+        for parent in (path, *path.parents):
+            if parent == home:
+                break
+            if parent.is_symlink():
+                raise ValueError("Symlinks are not allowed in a skill release")
+        if path.exists() and path.read_bytes() != content.encode("utf-8"):
+            raise RuntimeError("Immutable skill release was modified; restore or investigate it")
+        mode = skill_file_mode(relative)
+        if not path.exists():
+            files[path] = content.encode("utf-8")
+            file_modes[path] = mode
+        elif os.name != "nt" and is_executable_skill_script(relative) and not os.access(path, os.X_OK):
+            files[path] = content.encode("utf-8")
+            file_modes[path] = mode
+    skill_mds = sorted(
+        PurePosixPath(p).parts[0]
+        for p in bundle["files"]
+        if len(PurePosixPath(p).parts) == 2 and PurePosixPath(p).parts[1] == "SKILL.md"
+    )
+    if not skill_mds:
+        raise ValueError("Bundle requires at least one <skill>/SKILL.md")
+    skill_entries = [(name, release / "skills" / name / "SKILL.md") for name in skill_mds]
+    rendered_custom_prompt = (
+        render_custom_prompt(custom_prompt_tpl, release, skill_entries)
+        if custom_prompt_tpl is not None
+        else None
+    )
+    marker = home / "shared-config/installed.json"
+    installed = read_json(marker) if marker.exists() else None
+    prev_managed_raw = installed.get("managed_profile_ids") if isinstance(installed, dict) else None
+    prev_managed = {
+        pid for pid in (prev_managed_raw if isinstance(prev_managed_raw, list) else [])
+        if isinstance(pid, str) and pid
+    }
+    prev_managed_targets = (
+        installed.get("managed_skill_targets")
+        if isinstance(installed, dict) and isinstance(installed.get("managed_skill_targets"), dict)
+        else {}
+    )
+    desired_targets = {target: list(skill_mds) for target in skill_targets}
+    current_ids = [p["id"] for p in profiles]
+    removed_profile_ids = sorted(prev_managed - set(current_ids))
+    current = load_config(home)
+    merged = merge_config(
+        current,
+        profiles,
+        None,
+        bundle["enable_paseo_tools"],
+        skill_entries,
+        removed_profile_ids=removed_profile_ids,
+        custom_prompt=rendered_custom_prompt,
+        prompt_locale=prompt_locale,
+    )
+    entries = [{"path": path, "before": field_value(current, path), "after": field_value(merged, path)}
+               for path in CONFIG_FIELDS if field_value(current, path) != field_value(merged, path)]
+    record = {
+        "version": 2,
+        "digest": digest,
+        "source_revision": bundle.get("source_revision"),
+        "skill_path": str(skill_entries[0][1]),
+        "managed_profile_ids": current_ids,
+        "skills": skill_mds,
+        **({"managed_skill_targets": desired_targets} if desired_targets else {}),
+    }
+    if record["source_revision"] is None and isinstance(installed, dict):
+        if installed.get("digest") == digest:
+            record["source_revision"] = installed.get("source_revision")
+    needs_target_sync = check_skill_targets_need_sync(
+        home, host, digest, desired_targets, prev_managed_targets
+    )
+    return {
+        "home": home,
+        "profiles": profiles,
+        "removed_profile_ids": removed_profile_ids,
+        "files": files,
+        "file_modes": file_modes,
+        "entries": entries,
+        "record": record,
+        "desired_targets": desired_targets,
+        "prev_managed_targets": prev_managed_targets,
+        "needs_target_sync": needs_target_sync,
+    }
+
+
+def check_reload_result(result, managed_paths=None):
+    # Unknown successful response formats are rejected, rather than misreported as applied.
+    if not isinstance(result, dict) or any(not isinstance(result.get(key), list) for key in (
+        "appliedPaths", "restartRequiredPaths", "overrideControlledPaths"
+    )):
+        raise RuntimeError("Unrecognized Paseo reload response; check CLI compatibility")
+    blocked = result["restartRequiredPaths"] + result["overrideControlledPaths"]
+    if managed_paths is not None:
+        # Reload reports daemon-wide pending changes, including unrelated plugins.
+        # Parent and child paths still conflict with fields owned by this transaction.
+        blocked = [path for path in blocked if any(
+            path == managed or path.startswith(managed + ".") or managed.startswith(path + ".")
+            for managed in managed_paths
+        )]
+    if blocked:
+        raise RuntimeError("Reload requires a restart or has deployment overrides; no automatic restart")
+    if result.get("success") is False or result.get("ok") is False:
+        raise RuntimeError("Paseo rejected reload")
+    return result
+
+
+def reload_checked(cli, home, managed_paths=None):
+    return check_reload_result(call_cli(cli, home, "reload"), managed_paths)
+
+
+def get_cli(host):
+    env_cli = os.environ.get("PASEO_CLI")
+    cli = (
+        host.get("paseo_cli")
+        or (shutil.which(env_cli) if env_cli else None)
+        or (env_cli if env_cli and Path(env_cli).is_file() else None)
+        or shutil.which("paseo")
+    )
+    if not cli:
+        raise RuntimeError("Paseo CLI not found; set paseo_cli for this Host")
+    return cli
+
+
+def installation_status(host):
+    state = host_home(host) / "shared-config"
+    pending = read_json(state / "pending.json") if (state / "pending.json").exists() else None
+    installed = read_json(state / "installed.json") if (state / "installed.json").exists() else None
+    return {"status": "recovery_required" if pending else "unchanged", "installed": installed,
+            "pending_digest": pending["record"]["digest"] if pending else None}
+
+
+def set_field(cli, home, path, value):
+    if path not in CONFIG_FIELDS:
+        raise ValueError("Journal contains an unmanaged field")
+    if value["set"]:
+        result = call_cli(cli, home, "daemon", "config", "set", path,
+                          json.dumps(value["value"], ensure_ascii=False))
+    else:
+        result = call_cli(cli, home, "daemon", "config", "unset", path)
+    check_reload_result(result, [path])
+
+
+def resume_transaction(cli, home, host, rollback=False):
+    state_dir = home / "shared-config"
+    pending_path = state_dir / "pending.json"
+    if not pending_path.exists():
+        return {"status": "unchanged"}
+    pending = read_json(pending_path)
+    if pending.get("version") != 2:
+        raise ValueError("Unsupported pending journal version")
+    pinned_host = {**host, "expected_server_id": pending["server_id"]}
+    if host.get("expected_server_id") and host["expected_server_id"] != pending["server_id"]:
+        raise RuntimeError("Pending transaction belongs to another server ID")
+    rolling_back = rollback or pending.get("direction") == "rollback"
+    runtime = check_runtime(cli, home, pinned_host, [] if rolling_back else pending["profiles"])
+    entries = pending["entries"]
+    for entry in entries:
+        if entry["path"] not in CONFIG_FIELDS:
+            raise ValueError("Journal contains an unmanaged field")
+        current = field_value(load_config(home), entry["path"])
+        if current not in (entry["before"], entry["after"]):
+            raise RuntimeError(f"Config conflict at {entry['path']}; pending journal retained")
+    if rolling_back and pending.get("direction") != "rollback":
+        pending["direction"] = "rollback"
+        atomic_write(pending_path, json_bytes(pending))
+    desired = "before" if rolling_back else "after"
+    for entry in reversed(entries) if rolling_back else entries:
+        current = field_value(load_config(home), entry["path"])
+        if current == entry[desired]:
+            continue
+        if current not in (entry["before"], entry["after"]):
+            raise RuntimeError(f"Config conflict at {entry['path']}; pending journal retained")
+        set_field(cli, home, entry["path"], entry[desired])
+    reload_checked(cli, home, [entry["path"] for entry in entries])
+    actual = load_config(home)
+    if any(field_value(actual, e["path"]) != e[desired] for e in entries):
+        raise RuntimeError("Config read-back verification failed; pending journal retained")
+    if not rolling_back:
+        effective = call_cli(cli, home, "daemon", "config", "get", "daemon.agentProfiles")
+        profiles = {p["id"]: p for p in (effective.get("value") or [])}
+        if any(profiles.get(p["id"]) != p for p in pending["profiles"]):
+            raise RuntimeError("Profile read-back verification failed; pending journal retained")
+        removed_ids = set(pending.get("removed_profile_ids") or ())
+        if any(pid in profiles for pid in removed_ids):
+            raise RuntimeError("Profile removal read-back verification failed; pending journal retained")
+        for relative, expected in pending["skill_hashes"].items():
+            path = home / "shared-config/releases" / pending["record"]["digest"] / "skills" / relative
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                raise RuntimeError("Skill release verification failed; pending journal retained")
+    installed = pending["previous_installed"] if rolling_back else pending["record"]
+    prev_targets = (
+        pending["previous_installed"].get("managed_skill_targets")
+        if isinstance(pending.get("previous_installed"), dict)
+        and isinstance(pending["previous_installed"].get("managed_skill_targets"), dict)
+        else {}
+    )
+    next_targets = (
+        pending["record"].get("managed_skill_targets")
+        if isinstance(pending.get("record"), dict)
+        and isinstance(pending["record"].get("managed_skill_targets"), dict)
+        else {}
+    )
+    if rolling_back:
+        prev_digest = (
+            pending["previous_installed"].get("digest")
+            if isinstance(pending.get("previous_installed"), dict)
+            else None
+        )
+        sync_skill_targets(home, host, prev_digest, prev_targets, next_targets)
+    else:
+        sync_skill_targets(home, host, pending["record"]["digest"], next_targets, prev_targets)
+    marker = state_dir / "installed.json"
+    if installed is None:
+        marker.unlink(missing_ok=True)
+    else:
+        atomic_write(marker, json_bytes(installed))
+    pending_path.unlink()
+    return {"status": "rolled_back" if rolling_back else "recovered", "runtime": runtime,
+            "digest": (installed.get("digest") if installed else None) if rolling_back else pending["record"]["digest"]}
+
+
+def recover(host, rollback=False):
+    home = host_home(host)
+    cli = get_cli(host)
+    with process_lock(home / "shared-config/apply.lock"):
+        return resume_transaction(cli, home, host, rollback)
+
+
+def install(bundle, host, apply=False):
+    home = host_home(host)
+    cli = get_cli(host)
+    state = home / "shared-config"
+    if not apply:
+        if (state / "pending.json").exists():
+            return installation_status(host)
+        plan = plan_install(bundle, host)
+        runtime = check_runtime(cli, home, host, plan["profiles"])
+        marker = state / "installed.json"
+        previous = read_json(marker) if marker.exists() else None
+        changed = bool(plan["files"] or plan["entries"] or plan["needs_target_sync"] or previous != plan["record"])
+        return {"status": "preview" if changed else "unchanged", "runtime": runtime,
+                "digest": plan["record"]["digest"], "source_revision": plan["record"]["source_revision"],
+                "config_fields": [e["path"] for e in plan["entries"]],
+                "files": [str(p) for p in plan["files"]]}
+    with process_lock(state / "apply.lock"):
+        recovery = None
+        if (state / "pending.json").exists():
+            recovery = resume_transaction(cli, home, host)
+        profiles = effective_profiles(bundle, host)
+        runtime = check_runtime(cli, home, host, profiles)
+        # Re-plan after slow provider checks so concurrent UI edits are preserved cleanly without wedging pending.json.
+        plan = plan_install(bundle, host)
+        marker = state / "installed.json"
+        previous = read_json(marker) if marker.exists() else None
+        report = {"status": "applied", "runtime": runtime,
+                  "digest": plan["record"]["digest"], "source_revision": plan["record"]["source_revision"],
+                  "config_fields": [e["path"] for e in plan["entries"]],
+                  "files": [str(p) for p in plan["files"]]}
+        if not plan["files"] and not plan["entries"] and not plan["needs_target_sync"] and previous == plan["record"]:
+            if recovery is not None:
+                return {
+                    **report,
+                    **recovery,
+                    "status": "recovered",
+                    **({"recovery": "rolled_back"} if recovery.get("status") == "rolled_back" else {}),
+                }
+            return {**report, "status": "unchanged"}
+        for path, content in plan["files"].items():
+            atomic_write(path, content, mode=plan["file_modes"].get(path))
+        pending = {"version": 2, "direction": "apply", "server_id": runtime["serverId"],
+                   "record": plan["record"], "previous_installed": previous,
+                   "profiles": plan["profiles"], "removed_profile_ids": plan["removed_profile_ids"],
+                   "entries": plan["entries"],
+                   "skill_hashes": {p: hashlib.sha256(s.encode("utf-8")).hexdigest()
+                                   for p, s in bundle["files"].items()}}
+        atomic_write(state / "pending.json", json_bytes(pending))
+        resume_transaction(cli, home, host)
+        return report
+
+
+def load_bundle(root):
+    bundle = read_json(root / "profiles.json")
+    if bundle.get("version") != 1 or not isinstance(bundle.get("enable_paseo_tools"), bool):
+        raise ValueError("Unsupported profiles.json version or missing enable_paseo_tools")
+    skills_root = root / "skills"
+    if not skills_root.is_dir() or skills_root.is_symlink():
+        raise ValueError("Missing skills directory")
+    files = {}
+    for dirpath, dirnames, filenames in os.walk(skills_root):
+        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_SKILL_DIRS)
+        filenames.sort()
+        current = Path(dirpath)
+        if current.is_symlink():
+            raise ValueError("Symlinks are not allowed in skills")
+        for d in list(dirnames):
+            if (current / d).is_symlink():
+                raise ValueError("Symlinks are not allowed in skills")
+        for fname in filenames:
+            if fname in IGNORED_SKILL_FILES or fname.endswith(IGNORED_SKILL_SUFFIXES):
+                continue
+            full = current / fname
+            if full.is_symlink() or not full.is_file():
+                raise ValueError("Symlinks are not allowed in skills")
+            rel = full.relative_to(skills_root).as_posix()
+            files[rel] = full.read_text(encoding="utf-8")
+    bundle["files"] = files
+    return bundle
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--local", action="store_true", help="Optional legacy alias; local mode is always used")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--apply", action="store_true", help="Write files and reload; default is preview only")
+    action.add_argument("--dry-run", action="store_true", help="Explicit preview (the default)")
+    action.add_argument("--status", action="store_true", help="Read installation status")
+    action.add_argument("--recover", action="store_true", help="Resume an interrupted transaction")
+    action.add_argument("--rollback", action="store_true", help="Roll back an interrupted transaction without overwriting conflicts")
+    parser.add_argument("--host-config", type=Path, required=True, help="Local Host JSON path")
+    parser.add_argument("--bundle", type=Path, help="Published configuration bundle")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parent
+    host = read_json(args.host_config)
+    if not host.get("expected_server_id"):
+        raise ValueError("Local sync requires expected_server_id")
+    if args.status:
+        report = installation_status(host)
+    elif args.recover or args.rollback:
+        report = recover(host, args.rollback)
+    else:
+        report = install(read_json(args.bundle) if args.bundle else load_bundle(root), host, args.apply)
+    print(json.dumps(report, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        sys.exit(main())
+    except Exception as error:
+        print(json.dumps({"status": "failed", "error": str(error)}, ensure_ascii=False))
+        sys.exit(1)

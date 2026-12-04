@@ -1,0 +1,8 @@
+{
+  "id": "paseo-fleet",
+  "name": "Paseo Fleet",
+  "description": "Hub-first fleet sync and visual studio for Paseo agent profiles and skills",
+  "requirements": {
+    "paseo": ">=0.15.2"
+  }
+}

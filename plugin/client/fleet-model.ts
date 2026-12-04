@@ -1,0 +1,605 @@
+import { DEFAULT_SHARED_PROFILES } from "../shared/manifest.ts";
+import type { ExtendsConfig, Operation, UpstreamLayerInfo } from "../shared/contracts.ts";
+import { isRepositoryConfigured, type EnrollmentPolicy } from "../shared/settings.ts";
+import type {
+  AutoModelMatch,
+  ProviderCatalogEntry,
+  RoleInspection,
+} from "../shared/remote-ops.ts";
+import { createStaticTranslator, type TranslateFn } from "./i18n-resources.ts";
+
+const defaultZhTranslator = createStaticTranslator("zh-CN");
+
+export const BLOCKER_LABELS: Record<string, string> = {
+  MODEL_OVERRIDE_REQUIRED: "默认模型在此设备不可用，请选择本机适配模型",
+  PASEO_CLI_MISSING: "未检测到 Paseo 客户端或后台服务未运行",
+  PENDING_CONFLICT: "存在未完成的本地配置冲突，请先检查该设备的配置状态",
+};
+
+export const SYNC_STATUS_LABELS: Record<string, string> = {
+  applied: "已更新配置",
+  unchanged: "已是最新",
+  recovered: "恢复并完成",
+  failed: "同步失败",
+  recovery_required: "待恢复同步",
+};
+
+export const OP_LABELS: Record<Operation, string> = {
+  hub_push: "正在同步配置…",
+};
+
+export type FilterKind =
+  | "all"
+  | "attention"
+  | "synced"
+  | "scheduled"
+  | "unconfirmed"
+  | "offline_excluded";
+
+export interface LiveHostInspection {
+  inspectedAt: string;
+  paseoHome?: string;
+  installedDigest?: string;
+  skillMounted: boolean;
+  mcpEnabled: boolean;
+  roleStatuses: RoleInspection[];
+  detectedOverrides: Record<string, AutoModelMatch>;
+  autoMatchedOverrides?: Record<string, AutoModelMatch>;
+  blockers: any[];
+  catalog: Record<string, any[]>;
+  providers?: ProviderCatalogEntry[];
+}
+
+export interface HubHost {
+  serverId: string;
+  hasRealServerId: boolean;
+  label: string;
+  status: "connecting" | "online" | "offline" | "error" | "disabled";
+  isSelf: boolean;
+  autoAligning?: boolean;
+  registrationId: string | null;
+  targetDescription?: string;
+  errorMessage?: string | null;
+}
+
+export interface HubSourceInfo {
+  repository: string;
+  branch: string;
+  sourceRevision: string | null;
+  privateRevision?: string | null;
+  fetchedAt: string | null;
+  error: string | null;
+  profiles?: any[];
+  skills?: string[];
+  enablePaseoTools?: boolean;
+  extends?: ExtendsConfig | null;
+  upstream?: UpstreamLayerInfo | null;
+}
+
+export interface HubDirectoryState {
+  supported: boolean;
+  self: { serverId: string; label: string } | null;
+  hosts: Array<{
+    registrationId: string | null;
+    serverId: string | null;
+    label: string;
+    status: "online" | "offline" | "connecting" | "error" | "disabled";
+    enabled: boolean;
+    isSelf: boolean;
+    autoAligning?: boolean;
+    targetDescription?: string;
+    lastOnlineAt?: string | null;
+    errorMessage?: string | null;
+  }>;
+  hubSource: HubSourceInfo | null;
+}
+
+export interface InspectState {
+  state: "loading" | "ready" | "error";
+  error?: string;
+}
+
+export interface HostBusyState {
+  operation: Operation | "remove";
+  label: string;
+}
+
+export interface HostNote {
+  ok: boolean;
+  text: string;
+  at: string;
+}
+
+export interface BatchOutcome {
+  finishedAt: string;
+  total: number;
+  succeeded: number;
+  failedServerIds: string[];
+  anchorNeededServerIds?: string[];
+}
+
+export interface AnchorPromptState {
+  serverId: string;
+  hostLabel: string;
+  overridePatch?: Record<string, any>;
+  forceRefreshSnapshot?: boolean;
+}
+
+export interface HostViewModel {
+  host: HubHost;
+  r: any;
+  live: LiveHostInspection | undefined;
+  inspectState: InspectState | undefined;
+  online: boolean;
+  excluded: boolean;
+  hubPushPaused: boolean;
+  hubPushIncluded: boolean;
+  hubAutoPushOn: boolean;
+  effectiveDigest: string | undefined;
+  hasDeployment: boolean;
+  targetRev: string | null;
+  sourceRev: string | null;
+  versionBehind: boolean;
+  isPausedBehind: boolean;
+  hasFailure: boolean;
+  needsAnchorConfirmation: boolean;
+  allBlockers: string[];
+  unresolvedModelBlockers: any[];
+  autoAdaptableBlockers: any[];
+  hostHasAnyModels: boolean;
+  hasPendingOverrideEdits: boolean;
+  expectedRolesCount: number;
+  rolesReadyCount: number;
+  allRolesHealthy: boolean;
+  adaptedRoles: RoleInspection[];
+  driftedRoles: RoleInspection[];
+  isConfirmedSynced: boolean;
+  needsAttention: boolean;
+  isUnconfirmed: boolean;
+}
+
+export interface FleetStats {
+  syncableTargets: HostViewModel[];
+  attentionCount: number;
+  syncedCount: number;
+  unconfirmedCount: number;
+  pausedHubCount: number;
+  offlineOrExcludedCount: number;
+  onlineActiveCount: number;
+  managedTotalCount: number;
+  autoPushActiveCount: number;
+}
+
+export function shortSha(sha?: string | null): string | null {
+  if (!sha || typeof sha !== "string") return null;
+  if (sha.includes("+")) {
+    const parts = sha.split("+").filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0].slice(0, 7)}+${parts[1].slice(0, 7)}`;
+    }
+  }
+  return sha.slice(0, 7);
+}
+
+export function shortRepo(url: string): string {
+  return url.replace(/^https?:\/\//, "").replace(/^git@([^:]+):/, "$1/").replace(/\.git$/, "");
+}
+
+export function formatLocalTime(
+  iso?: string | null,
+  t?: TranslateFn,
+  locale?: string,
+): string {
+  const tr = t ?? defaultZhTranslator;
+  if (!iso) return tr("time.noRecord");
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  const timeStr = date.toLocaleTimeString(locale ? [locale] : [], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  if (sameDay) return tr("time.todayAt", { time: timeStr });
+  return tr("time.monthDayAt", {
+    month: date.getMonth() + 1,
+    day: date.getDate(),
+    time: timeStr,
+  });
+}
+
+export function describeBlocker(code: string, t?: TranslateFn): string {
+  const tr = t ?? defaultZhTranslator;
+  switch (code) {
+    case "MODEL_OVERRIDE_REQUIRED":
+      return tr("errors.blocker.MODEL_OVERRIDE_REQUIRED");
+    case "PASEO_CLI_MISSING":
+      return tr("errors.blocker.PASEO_CLI_MISSING");
+    case "PENDING_CONFLICT":
+      return tr("errors.blocker.PENDING_CONFLICT");
+    default:
+      return BLOCKER_LABELS[code] ?? code;
+  }
+}
+
+export function translateBlockers(codes?: readonly string[], t?: TranslateFn): string | null {
+  if (!codes || codes.length === 0) return null;
+  const tr = t ?? defaultZhTranslator;
+  return codes.map((code) => describeBlocker(code, tr)).join(tr("common.listSeparator"));
+}
+
+export function describeSyncStatus(status: string, t?: TranslateFn): string {
+  const tr = t ?? defaultZhTranslator;
+  switch (status) {
+    case "applied":
+      return tr("errors.syncStatus.applied");
+    case "unchanged":
+      return tr("errors.syncStatus.unchanged");
+    case "recovered":
+      return tr("errors.syncStatus.recovered");
+    case "failed":
+      return tr("errors.syncStatus.failed");
+    case "recovery_required":
+      return tr("errors.syncStatus.recovery_required");
+    default:
+      return SYNC_STATUS_LABELS[status] ?? status;
+  }
+}
+
+export function describeOperation(operation: Operation, t?: TranslateFn): string {
+  const tr = t ?? defaultZhTranslator;
+  switch (operation) {
+    case "hub_push":
+      return tr("errors.operation.hub_push");
+    default:
+      return OP_LABELS[operation] ?? String(operation);
+  }
+}
+
+export function buildHostStatusText(
+  vm: HostViewModel,
+  options?: { busy?: HostBusyState; t?: TranslateFn; repoConfigured?: boolean },
+): string {
+  const tr = options?.t ?? defaultZhTranslator;
+  if (options?.busy?.label) return options.busy.label;
+  if (vm.excluded) return tr("devices.statusExcluded");
+  if (vm.host.status === "error") return tr("devices.statusError");
+  if (vm.host.status === "connecting" || !vm.host.hasRealServerId) return tr("devices.statusConnecting");
+  if (vm.host.status === "disabled") return tr("devices.statusDisabled");
+  if (!vm.online) return tr("devices.statusOffline");
+  if (options?.repoConfigured === false) return tr("devices.statusUnconfigured");
+  if (vm.host.autoAligning) return tr("devices.statusAutoAligning");
+  if (vm.isPausedBehind) return tr("devices.statusPausedBehind");
+  if (vm.needsAttention) {
+    return vm.versionBehind && !vm.hasFailure && vm.allBlockers.length === 0 && vm.driftedRoles.length === 0
+      ? tr("devices.statusBehind")
+      : tr("devices.statusAttention");
+  }
+  if (vm.isConfirmedSynced) return tr("devices.statusSynced");
+  if (vm.isUnconfirmed) return tr("devices.statusUnconfirmed");
+  return tr("devices.statusOnline");
+}
+
+/**
+ * Compares two ISO-8601 timestamps accurately across '+00:00' vs 'Z' and timezone offsets.
+ * Returns > 0 if a is newer than b, < 0 if older, 0 if equal.
+ */
+export function compareIsoTime(a?: string | null, b?: string | null): number {
+  const sa = typeof a === "string" ? a : "";
+  const sb = typeof b === "string" ? b : "";
+  if (!sa && !sb) return 0;
+  if (!sa) return -1;
+  if (!sb) return 1;
+  const ta = Date.parse(sa);
+  const tb = Date.parse(sb);
+  if (!Number.isNaN(ta) && !Number.isNaN(tb)) {
+    return ta === tb ? 0 : ta > tb ? 1 : -1;
+  }
+  return sa.localeCompare(sb);
+}
+
+/**
+ * Monotonic merge: ignores stale observations whose lastObservedAt is older than the existing record.
+ */
+export function mergeObservationRecord(existing: any, incoming: any): any {
+  if (!incoming) return existing;
+  if (!existing) return incoming;
+  if (
+    typeof incoming.lastObservedAt === "string" &&
+    incoming.lastObservedAt.length > 0 &&
+    typeof existing.lastObservedAt === "string" &&
+    existing.lastObservedAt.length > 0 &&
+    compareIsoTime(incoming.lastObservedAt, existing.lastObservedAt) < 0
+  ) {
+    return existing;
+  }
+  return { ...existing, ...incoming };
+}
+
+export function computeFleetTargetRevision(
+  cache: Record<string, any>,
+  hubSource: HubSourceInfo | null,
+): { revision: string | null; observedAt: string } {
+  const obsTargetTimestamp = (r: any): string =>
+    typeof r?.lastSyncAt === "string" && r.lastSyncAt.length > 0
+      ? r.lastSyncAt
+      : typeof r?.lastObservedAt === "string"
+        ? r.lastObservedAt
+        : "";
+  const sortedTargetObs: any[] = Object.values(cache)
+    .filter((r: any) => typeof r?.targetRevision === "string" && r.targetRevision.length >= 7)
+    .sort((a: any, b: any) => compareIsoTime(obsTargetTimestamp(b), obsTargetTimestamp(a)));
+
+  if (hubSource?.sourceRevision) {
+    // Pure Hub-First: hubSource is authoritative unless an observation records a strictly newer push (lastSyncAt).
+    const newestSyncedObs = sortedTargetObs.find(
+      (r: any) => typeof r?.lastSyncAt === "string" && r.lastSyncAt.length > 0,
+    );
+    if (
+      newestSyncedObs &&
+      hubSource.fetchedAt &&
+      compareIsoTime(newestSyncedObs.lastSyncAt, hubSource.fetchedAt) > 0
+    ) {
+      return {
+        revision: newestSyncedObs.targetRevision,
+        observedAt: newestSyncedObs.lastSyncAt,
+      };
+    }
+    return { revision: hubSource.sourceRevision, observedAt: hubSource.fetchedAt ?? "" };
+  }
+  if (sortedTargetObs[0]?.targetRevision) {
+    return {
+      revision: sortedTargetObs[0].targetRevision,
+      observedAt: obsTargetTimestamp(sortedTargetObs[0]),
+    };
+  }
+  return {
+    revision: null,
+    observedAt: "",
+  };
+}
+
+export function buildHubHosts(hubDirectory: HubDirectoryState): HubHost[] {
+  if (!hubDirectory.supported) return [];
+  const out: HubHost[] = [];
+  const seen = new Set<string>();
+  for (const h of hubDirectory.hosts) {
+    const hasReal = Boolean(h.serverId);
+    const key = h.serverId ?? `reg:${h.registrationId ?? h.label}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      serverId: key,
+      hasRealServerId: hasReal,
+      label: h.label || key,
+      status: h.status,
+      isSelf: h.isSelf,
+      autoAligning: Boolean(h.autoAligning),
+      registrationId: h.registrationId,
+      targetDescription: h.targetDescription,
+      errorMessage: h.errorMessage,
+    });
+  }
+  return out;
+}
+
+export function deriveHostViewModel(params: {
+  host: HubHost;
+  observation: any;
+  live: LiveHostInspection | undefined;
+  inspectState: InspectState | undefined;
+  policy: EnrollmentPolicy;
+  hubProfilesCount: number;
+  expectedMcpEnabled?: boolean;
+  fleetTargetRevision: string | null;
+  fleetTargetObservedAt: string;
+  pendingOverrides: Record<string, any> | undefined;
+}): HostViewModel {
+  const {
+    host: h,
+    observation: r,
+    live,
+    inspectState,
+    policy: values,
+    hubProfilesCount,
+    expectedMcpEnabled = true,
+    fleetTargetRevision,
+    fleetTargetObservedAt,
+    pendingOverrides,
+  } = params;
+
+  const online = h.status === "online" && h.hasRealServerId;
+  const excluded = values.excludedServerIds.includes(h.serverId);
+
+  const cacheNewer =
+    Boolean(r?.installedDigest) &&
+    (!live?.installedDigest || compareIsoTime(r?.lastObservedAt, live?.inspectedAt) >= 0);
+  const effectiveDigest: string | undefined = cacheNewer
+    ? r?.installedDigest
+    : (live?.installedDigest ?? r?.installedDigest);
+
+  const hasDeployment = Boolean(effectiveDigest || r?.sourceRevision);
+
+  const obsTargetStrictlyNewer = Boolean(
+    r?.targetRevision &&
+      r?.lastSyncAt &&
+      fleetTargetObservedAt &&
+      compareIsoTime(r.lastSyncAt, fleetTargetObservedAt) > 0,
+  );
+  const targetRev: string | null =
+    fleetTargetRevision && !obsTargetStrictlyNewer
+      ? fleetTargetRevision
+      : (r?.targetRevision ?? fleetTargetRevision);
+  const sourceRev: string | null = r?.sourceRevision ?? null;
+  const versionBehind = Boolean(hasDeployment && sourceRev && targetRev && sourceRev !== targetRev);
+  const needsAnchorConfirmation = Boolean(
+    r?.lastError && /ANCHOR_CONFIRMATION_REQUIRED|初始化工作区/.test(String(r.lastError)),
+  );
+  const hasFailure = Boolean(r?.lastError) || r?.status === "failed";
+
+  const hardLiveBlockers = (live?.blockers ?? []).filter((b: any) => !b.autoMatch);
+  const allBlockers: string[] = [
+    ...new Set([...(r?.blockers ?? []), ...hardLiveBlockers.map((b: any) => b.code)]),
+  ];
+  const unresolvedModelBlockers = (live?.blockers ?? []).filter((b: any) => {
+    const staged = pendingOverrides?.[b.profileId];
+    if (staged && typeof staged === "object" && staged.model && (staged.provider ?? b.provider)) {
+      return false;
+    }
+    return !b.autoMatch?.model;
+  });
+  const autoAdaptableBlockers = (live?.blockers ?? []).filter(
+    (b: any) => !pendingOverrides?.[b.profileId]?.model && Boolean(b.autoMatch?.model),
+  );
+  const hostHasAnyModels = Boolean(
+    Object.values(live?.catalog ?? {}).some((arr) => Array.isArray(arr) && arr.length > 0) ||
+      (live?.providers ?? []).some((p) => p.available && p.modelCount > 0),
+  );
+  const hasPendingOverrideEdits = Boolean(pendingOverrides && Object.keys(pendingOverrides).length > 0);
+
+  const expectedRolesCount =
+    live && live.roleStatuses.length > 0
+      ? live.roleStatuses.length
+      : hubProfilesCount || DEFAULT_SHARED_PROFILES.length;
+  const rolesReadyCount =
+    live?.roleStatuses?.filter(
+      (role) => role.installed && (role.state === "synced" || role.state === "adapted"),
+    ).length ?? 0;
+  const allRolesHealthy =
+    Boolean(live) &&
+    expectedRolesCount > 0 &&
+    rolesReadyCount === expectedRolesCount &&
+    live!.skillMounted &&
+    (!expectedMcpEnabled || live!.mcpEnabled);
+  const adaptedRoles = live?.roleStatuses?.filter((role) => role.state === "adapted") ?? [];
+  const driftedRoles = live?.roleStatuses?.filter((role) => role.state === "drifted") ?? [];
+
+  const repoConfigured = isRepositoryConfigured(values.repository);
+  const hubPushPaused = values.hubAutoPushPausedServerIds.includes(h.serverId);
+  const hubPushIncluded = Boolean(h.hasRealServerId && !excluded && !hubPushPaused);
+  const hubAutoPushOn = Boolean(hubPushIncluded && values.hubAutoPush);
+
+  const isPausedBehind = Boolean(repoConfigured && !excluded && hubPushPaused && versionBehind);
+  const liveUnhealthy = Boolean(repoConfigured && live && !allRolesHealthy && !isPausedBehind);
+
+  const isConfirmedSynced = Boolean(
+    repoConfigured &&
+      !excluded &&
+      h.status !== "error" &&
+      hasDeployment &&
+      !hasFailure &&
+      allBlockers.length === 0 &&
+      driftedRoles.length === 0 &&
+      autoAdaptableBlockers.length === 0 &&
+      !versionBehind &&
+      sourceRev &&
+      targetRev &&
+      sourceRev === targetRev &&
+      (!live || allRolesHealthy),
+  );
+
+  const needsAttention = Boolean(
+    !excluded &&
+      (h.status === "error" ||
+        (repoConfigured &&
+          online &&
+          !h.autoAligning &&
+          (!hasDeployment ||
+            hasFailure ||
+            allBlockers.length > 0 ||
+            autoAdaptableBlockers.length > 0 ||
+            (versionBehind && !hubPushPaused) ||
+            driftedRoles.length > 0 ||
+            liveUnhealthy))),
+  );
+
+  const isUnconfirmed = Boolean(
+    repoConfigured && !excluded && !needsAttention && !isConfirmedSynced && !isPausedBehind && online && !h.autoAligning,
+  );
+
+  return {
+    host: h,
+    r,
+    live,
+    inspectState,
+    online,
+    excluded,
+    hubPushPaused,
+    hubPushIncluded,
+    hubAutoPushOn,
+    effectiveDigest,
+    hasDeployment,
+    targetRev,
+    sourceRev,
+    versionBehind,
+    isPausedBehind,
+    hasFailure,
+    needsAnchorConfirmation,
+    allBlockers,
+    unresolvedModelBlockers,
+    autoAdaptableBlockers,
+    hostHasAnyModels,
+    hasPendingOverrideEdits,
+    expectedRolesCount,
+    rolesReadyCount,
+    allRolesHealthy,
+    adaptedRoles,
+    driftedRoles,
+    isConfirmedSynced,
+    needsAttention,
+    isUnconfirmed,
+  };
+}
+
+export function sortHostModels(models: readonly HostViewModel[]): HostViewModel[] {
+  const tierOf = (m: HostViewModel): number => {
+    if (m.excluded) return 4;
+    if (m.host.status === "error") return 0;
+    if (!m.host.hasRealServerId) return 1;
+    if (!m.online) return 3;
+    if (m.needsAttention) return 0;
+    return 2;
+  };
+  const isHardIssue = (m: HostViewModel): boolean =>
+    m.host.status === "error" ||
+    m.unresolvedModelBlockers.length > 0 ||
+    m.hasFailure ||
+    m.allBlockers.length > 0;
+
+  return [...models].sort((a, b) => {
+    const ta = tierOf(a);
+    const tb = tierOf(b);
+    if (ta !== tb) return ta - tb;
+    if (ta === 0) {
+      const ha = isHardIssue(a) ? 0 : 1;
+      const hb = isHardIssue(b) ? 0 : 1;
+      if (ha !== hb) return ha - hb;
+    }
+    if (a.host.isSelf !== b.host.isSelf) return a.host.isSelf ? -1 : 1;
+    const byLabel = a.host.label.localeCompare(b.host.label, undefined, { numeric: true });
+    if (byLabel !== 0) return byLabel;
+    return a.host.serverId.localeCompare(b.host.serverId);
+  });
+}
+
+export function computeFleetStats(models: readonly HostViewModel[]): FleetStats {
+  const syncableTargets = models.filter(
+    (m) => m.online && m.host.hasRealServerId && !m.excluded && !m.hubPushPaused,
+  );
+  return {
+    syncableTargets,
+    attentionCount: models.filter((m) => m.needsAttention).length,
+    syncedCount: models.filter((m) => m.isConfirmedSynced).length,
+    unconfirmedCount: models.filter((m) => m.isUnconfirmed).length,
+    pausedHubCount: models.filter(
+      (m) => m.host.hasRealServerId && !m.excluded && m.hubPushPaused,
+    ).length,
+    offlineOrExcludedCount: models.filter((m) => !m.online || m.excluded).length,
+    onlineActiveCount: models.filter((m) => m.online && !m.excluded).length,
+    managedTotalCount: models.filter((m) => !m.excluded).length,
+    autoPushActiveCount: models.filter((m) => m.hubAutoPushOn).length,
+  };
+}

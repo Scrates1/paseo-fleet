@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  hygiene-and-plugin-tests:
+    name: Hygiene & Plugin Tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Privacy & secret leak scan
+        run: python3 scripts/check_privacy.py --repo .
+
+      - name: Verify embedded sync.py parity
+        run: node scripts/sync-embedded-sync-py.mjs --check
+
+      - name: Verify release metadata consistency
+        run: python3 scripts/release_tool.py verify --repo .
+
+      - name: Run Python target-host adapter tests
+        run: python3 -B -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Install Zod for plugin test runner
+        run: npm --prefix plugin install --no-save --no-audit --no-fund zod@^4.0.0
+
+      - name: Run TypeScript plugin tests
+        run: node --experimental-strip-types --test plugin/tests/*.test.ts
+
+      - name: Check whitespace and conflict markers
+        run: git diff --check
+
+  sync-adapter-windows:
+    name: Sync Adapter Tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Run Python target-host adapter tests on Windows
+        run: python -B -m unittest discover -s tests -p "test_*.py" -v

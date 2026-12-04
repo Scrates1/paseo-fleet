@@ -1,0 +1,26 @@
+{
+  "name": "paseo-fleet",
+  "version": "0.1.0",
+  "description": "Hub-first fleet sync and visual studio for Paseo agent profiles and skills",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Scrates1/paseo-fleet.git",
+    "directory": "plugin"
+  },
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "check:embedded-sync": "node ../scripts/sync-embedded-sync-py.mjs --check"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.15.2",
+    "zod": "^4.0.0",
+    "typescript": "^5.8.0",
+    "@types/react": "^19.0.0",
+    "@types/node": "^22.0.0",
+    "react": "^19.0.0",
+    "react-native": "^0.81.0"
+  }
+}

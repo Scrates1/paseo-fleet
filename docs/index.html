@@ -11,37 +11,37 @@
   <meta property="og:url" content="https://scrates1.github.io/paseo-fleet/" />
   <meta property="og:image" content="https://scrates1.github.io/paseo-fleet/assets/paseo-fleet-hero.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%236366f1'/%3E%3Cstop offset='55%25' stop-color='%2322d3ee'/%3E%3Cstop offset='100%25' stop-color='%2334d399'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%230b0f17'/%3E%3Ccircle cx='20' cy='32' r='7' fill='url(%23g)'/%3E%3Cpath d='M27 32 C35 32 36 18 46 18 M27 32 L46 32 M27 32 C35 32 36 46 46 46' stroke='url(%23g)' stroke-width='4' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='48' cy='18' r='4' fill='%2334d399'/%3E%3Ccircle cx='48' cy='32' r='4' fill='%2322d3ee'/%3E%3Ccircle cx='48' cy='46' r='4' fill='%23818cf8'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23131316' stroke='%232e2e35' stroke-width='2'/%3E%3Ccircle cx='20' cy='32' r='7' fill='%23e07a3c'/%3E%3Cpath d='M27 32 C35 32 36 18 46 18 M27 32 L46 32 M27 32 C35 32 36 46 46 46' stroke='%23f2f2f5' stroke-width='3.5' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='48' cy='18' r='4' fill='%233ba55d'/%3E%3Ccircle cx='48' cy='32' r='4' fill='%233ba55d'/%3E%3Ccircle cx='48' cy='46' r='4' fill='%233ba55d'/%3E%3C/svg%3E" />
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
-      --bg: #06080e;
-      --bg-elev: #0b0f17;
-      --surface-1: #101624;
-      --surface-2: #161f32;
-      --border: rgba(255, 255, 255, 0.085);
-      --border-hi: rgba(129, 140, 248, 0.45);
-      --fg: #f3f6fc;
-      --fg-muted: #93a0ba;
-      --fg-dim: #616d88;
-      --accent: #6366f1;
-      --accent-hi: #818cf8;
-      --cyan: #22d3ee;
-      --emerald: #34d399;
-      --amber: #fbbf24;
-      --rose: #fb7185;
+      /* Paseo Native Monochrome Charcoal + Terracotta Brand Palette */
+      --bg: #0c0c0e;
+      --bg-elev: #131316;
+      --surface-1: #1a1a1e;
+      --surface-2: #242429;
+      --border: #2e2e35;
+      --border-hi: rgba(224, 122, 60, 0.5);
+      --fg: #f2f2f5;
+      --fg-muted: #9a9aa6;
+      --fg-dim: #6c6c78;
+      --accent: #e07a3c;
+      --accent-hi: #f08c4e;
+      --cyan: #e07a3c;
+      --emerald: #3ba55d;
+      --amber: #d99b26;
+      --rose: #e05252;
       --sans: "Inter", "Noto Sans", "Noto Sans CJK SC", "Noto Sans CJK HK", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
       --mono: "JetBrains Mono", "JetBrainsMono Nerd Font Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      --radius: 16px;
+      --radius: 12px;
     }
 
     html { scroll-behavior: smooth; background: var(--bg); color: var(--fg); }
     body {
       font-family: var(--sans);
       background:
-        radial-gradient(960px 580px at 16% 6%, rgba(99, 102, 241, 0.17), transparent 65%),
-        radial-gradient(820px 520px at 85% 18%, rgba(34, 211, 238, 0.11), transparent 65%),
-        radial-gradient(760px 520px at 50% 62%, rgba(52, 211, 153, 0.06), transparent 68%),
+        radial-gradient(960px 540px at 18% 6%, rgba(224, 122, 60, 0.09), transparent 65%),
+        radial-gradient(820px 520px at 84% 18%, rgba(59, 165, 93, 0.06), transparent 65%),
         var(--bg);
       color: var(--fg);
       line-height: 1.6;
@@ -82,7 +82,7 @@
       z-index: 50;
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
-      background: rgba(6, 8, 14, 0.78);
+      background: rgba(12, 12, 14, 0.84);
       border-bottom: 1px solid var(--border);
     }
     .nav-inner {
@@ -107,8 +107,8 @@
       width: 28px;
       height: 28px;
       border-radius: 8px;
-      background: linear-gradient(135deg, rgba(99, 102, 241, 0.25), rgba(34, 211, 238, 0.2));
-      border: 1px solid rgba(129, 140, 248, 0.4);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
       display: grid;
       place-items: center;
     }
@@ -117,10 +117,10 @@
       font-size: 11px;
       font-weight: 600;
       padding: 2px 7px;
-      border-radius: 999px;
-      background: rgba(99, 102, 241, 0.16);
-      color: #c7d2fe;
-      border: 1px solid rgba(129, 140, 248, 0.3);
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--fg-muted);
+      border: 1px solid var(--border);
     }
     .nav-links {
       display: flex;
@@ -156,8 +156,8 @@
       transition: all 0.16s ease;
     }
     .lang-btn.active {
-      background: var(--accent);
-      color: #fff;
+      background: var(--surface-2);
+      color: var(--fg);
     }
 
     .btn {
@@ -165,77 +165,87 @@
       align-items: center;
       justify-content: center;
       gap: 8px;
-      padding: 9px 16px;
-      border-radius: 10px;
-      font-size: 14px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13.5px;
       font-weight: 600;
       border: 1px solid var(--border);
-      background: var(--surface-1);
+      background: var(--surface-2);
       color: var(--fg);
-      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+      transition: border-color 0.14s ease, background 0.14s ease, opacity 0.14s ease;
     }
     .btn:hover {
-      border-color: rgba(255, 255, 255, 0.22);
-      background: var(--surface-2);
-      transform: translateY(-1px);
+      border-color: #464652;
+      background: #2c2c33;
     }
     .btn.primary {
-      background: linear-gradient(135deg, #6366f1, #4f46e5);
-      border-color: rgba(165, 180, 252, 0.45);
-      color: #fff;
-      box-shadow: 0 8px 26px rgba(99, 102, 241, 0.34);
+      background: var(--fg);
+      border-color: var(--fg);
+      color: #131316;
     }
     .btn.primary:hover {
-      box-shadow: 0 12px 32px rgba(99, 102, 241, 0.48);
+      background: #ffffff;
+      border-color: #ffffff;
     }
-    .btn.sm { padding: 6px 12px; font-size: 13px; border-radius: 8px; }
-    .btn.lg { padding: 12px 22px; font-size: 15px; border-radius: 12px; }
+    .btn.ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--fg-muted);
+    }
+    .btn.ghost:hover {
+      background: var(--surface-2);
+      color: var(--fg);
+    }
+    .btn.sm { padding: 5px 11px; font-size: 12.5px; border-radius: 7px; }
+    .btn.lg { padding: 11px 20px; font-size: 14.5px; border-radius: 9px; }
 
-    /* Pills & Tags */
+    /* Pills & QuietTags (1:1 ui-primitives.tsx) */
     .tag {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      font-size: 12px;
+      gap: 5px;
+      font-size: 11.5px;
       font-weight: 600;
-      padding: 3px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--fg-muted);
       white-space: nowrap;
     }
-    .tag.indigo { background: rgba(99, 102, 241, 0.18); color: #c7d2fe; border-color: rgba(129, 140, 248, 0.35); }
-    .tag.cyan { background: rgba(34, 211, 238, 0.14); color: #67e8f9; border-color: rgba(34, 211, 238, 0.32); }
-    .tag.green { background: rgba(52, 211, 153, 0.15); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.35); }
-    .tag.amber { background: rgba(251, 191, 36, 0.14); color: #fcd34d; border-color: rgba(251, 191, 36, 0.35); }
-    .tag.muted { background: rgba(148, 163, 184, 0.11); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.22); }
-    .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
-    .dot.green { background: var(--emerald); box-shadow: 0 0 10px rgba(52, 211, 153, 0.7); }
-    .dot.amber { background: var(--amber); box-shadow: 0 0 10px rgba(251, 191, 36, 0.7); }
-    .dot.indigo { background: var(--accent-hi); box-shadow: 0 0 10px rgba(129, 140, 248, 0.7); }
+    .tag.indigo, .tag.accent { background: rgba(224, 122, 60, 0.14); color: var(--accent); }
+    .tag.cyan { background: var(--surface-2); color: var(--fg); }
+    .tag.green { background: rgba(59, 165, 93, 0.15); color: var(--emerald); }
+    .tag.amber { background: rgba(217, 155, 38, 0.15); color: var(--amber); }
+    .tag.muted { background: var(--surface-2); color: var(--fg-muted); }
+    .tag.outlined { background: var(--bg-elev); border: 1px solid var(--border); color: var(--fg); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; display: inline-block; background: var(--fg-dim); }
+    .dot.green { background: var(--emerald); }
+    .dot.amber { background: var(--amber); }
+    .dot.indigo, .dot.accent { background: var(--accent); }
 
     /* ==================== HERO ==================== */
     .hero {
-      padding: 86px 0 64px;
+      padding: 82px 0 60px;
       text-align: center;
     }
     .kicker {
       display: inline-flex;
       align-items: center;
       gap: 9px;
-      padding: 7px 16px;
+      padding: 6px 15px;
       border-radius: 999px;
-      background: rgba(99, 102, 241, 0.13);
-      border: 1px solid rgba(129, 140, 248, 0.34);
-      color: #c7d2fe;
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+      color: var(--fg-muted);
       font-family: var(--mono);
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 600;
       letter-spacing: 0.06em;
       text-transform: uppercase;
-      margin-bottom: 26px;
+      margin-bottom: 24px;
     }
     .hero h1 {
-      font-size: clamp(40px, 6.2vw, 72px);
+      font-size: clamp(40px, 6.2vw, 70px);
       font-weight: 850;
       letter-spacing: -0.035em;
       line-height: 1.07;
@@ -244,10 +254,7 @@
       text-wrap: balance;
     }
     .grad-text {
-      background: linear-gradient(100deg, #ffffff 8%, #a5b4fc 52%, #22d3ee 96%);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
+      color: var(--accent);
     }
     .hero-sub {
       font-size: clamp(16px, 2vw, 20px);
@@ -263,39 +270,39 @@
       align-items: center;
       gap: 14px;
       max-width: 100%;
-      padding: 10px 12px 10px 20px;
-      border-radius: 14px;
-      background: rgba(16, 22, 36, 0.92);
-      border: 1px solid rgba(129, 140, 248, 0.36);
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45), 0 0 36px rgba(99, 102, 241, 0.16);
+      padding: 10px 12px 10px 18px;
+      border-radius: 12px;
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
       margin-bottom: 28px;
     }
     .install-cmd {
       font-family: var(--mono);
-      font-size: 14px;
-      color: #e2e8f0;
+      font-size: 13.5px;
+      color: var(--fg);
       overflow-x: auto;
       white-space: nowrap;
       scrollbar-width: none;
     }
     .install-cmd::-webkit-scrollbar { display: none; }
-    .install-prompt { color: var(--emerald); font-weight: 700; margin-right: 8px; }
+    .install-prompt { color: var(--accent); font-weight: 700; margin-right: 8px; }
     .copy-btn {
       flex-shrink: 0;
-      padding: 8px 14px;
-      border-radius: 9px;
-      border: 1px solid rgba(129, 140, 248, 0.35);
-      background: rgba(99, 102, 241, 0.18);
-      color: #e0e7ff;
-      font-size: 13px;
+      padding: 7px 13px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--fg);
+      font-size: 12.5px;
       font-weight: 600;
       transition: all 0.15s ease;
     }
-    .copy-btn:hover { background: rgba(99, 102, 241, 0.32); }
+    .copy-btn:hover { background: #2e2e36; }
     .copy-btn.copied {
-      background: rgba(52, 211, 153, 0.22);
-      border-color: rgba(52, 211, 153, 0.5);
-      color: #6ee7b7;
+      background: rgba(59, 165, 93, 0.2);
+      border-color: rgba(59, 165, 93, 0.45);
+      color: var(--emerald);
     }
 
     .hero-cta {
@@ -316,8 +323,8 @@
     }
     .metric-card {
       padding: 16px 18px;
-      border-radius: 14px;
-      background: rgba(16, 22, 36, 0.72);
+      border-radius: 12px;
+      background: var(--surface-1);
       border: 1px solid var(--border);
       text-align: left;
     }
@@ -357,23 +364,24 @@
 
     /* ==================== CINEMA VIDEO SHOWCASE ==================== */
     .cinema-frame {
-      border-radius: 22px;
-      padding: 10px;
-      background: linear-gradient(150deg, rgba(129, 140, 248, 0.25), rgba(34, 211, 238, 0.14) 50%, rgba(52, 211, 153, 0.18));
-      box-shadow: 0 36px 100px rgba(0, 0, 0, 0.65);
+      border-radius: 16px;
+      padding: 6px;
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+      box-shadow: 0 36px 100px rgba(0, 0, 0, 0.7);
     }
     .cinema-inner {
-      border-radius: 16px;
+      border-radius: 12px;
       overflow: hidden;
-      background: #07090f;
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: #0b0b0d;
+      border: 1px solid var(--border);
       position: relative;
     }
     .cinema-video {
       display: block;
       width: 100%;
       aspect-ratio: 16 / 9;
-      background: #07090f;
+      background: #0b0b0d;
     }
     .chapter-bar {
       display: flex;
@@ -396,96 +404,96 @@
       gap: 7px;
       transition: all 0.15s ease;
     }
-    .chapter-btn:hover { color: var(--fg); border-color: rgba(129, 140, 248, 0.45); }
+    .chapter-btn:hover { color: var(--fg); border-color: #464652; }
     .chapter-btn.active {
-      background: rgba(99, 102, 241, 0.2);
-      border-color: rgba(129, 140, 248, 0.55);
-      color: #e0e7ff;
+      background: var(--surface-2);
+      border-color: var(--accent);
+      color: var(--fg);
     }
-    .chapter-num { font-family: var(--mono); color: var(--cyan); font-size: 11.5px; }
+    .chapter-num { font-family: var(--mono); color: var(--accent); font-size: 11.5px; }
 
-    /* ==================== INTERACTIVE STUDIO SIMULATOR ==================== */
+    /* ==================== 1:1 PASEO NATIVE INTERACTIVE STUDIO ==================== */
     .studio-shell {
-      border-radius: 20px;
+      border-radius: 16px;
       background: var(--bg-elev);
-      border: 1px solid rgba(255, 255, 255, 0.11);
-      box-shadow: 0 38px 110px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(99, 102, 241, 0.15);
+      border: 1px solid #3a3a44;
+      box-shadow: 0 40px 110px rgba(0, 0, 0, 0.72);
       overflow: hidden;
     }
     .studio-titlebar {
-      height: 46px;
-      padding: 0 18px;
-      background: #090d14;
+      height: 42px;
+      padding: 0 16px;
+      background: #111114;
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
     }
-    .traffic { display: flex; gap: 7px; }
+    .traffic { display: flex; gap: 7px; width: 90px; }
     .tl { width: 11px; height: 11px; border-radius: 50%; }
     .tl.r { background: #ff5f57; } .tl.y { background: #febc2e; } .tl.g { background: #28c840; }
-    .studio-tb-mid { font-size: 13px; font-weight: 600; color: var(--fg-muted); display: flex; align-items: center; gap: 8px; }
-    .studio-tb-right { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12px; color: var(--fg-muted); }
+    .studio-tb-mid { font-size: 12.5px; font-weight: 600; color: var(--fg-muted); display: flex; align-items: center; gap: 8px; }
+    .studio-tb-right { width: 90px; display: flex; justify-content: flex-end; }
 
     .studio-body {
       display: grid;
-      grid-template-columns: 230px 1fr;
+      grid-template-columns: 214px 1fr;
       min-height: 590px;
     }
     .studio-rail {
-      background: #090d14;
+      background: var(--surface-1);
       border-right: 1px solid var(--border);
-      padding: 16px 12px;
+      padding: 14px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       gap: 16px;
     }
+    .rail-brand-wrap {
+      padding: 0 4px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
     .rail-brand {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 4px 10px 12px;
-      font-weight: 700; font-size: 15px;
+      font-weight: 700; font-size: 15px; color: var(--fg);
     }
     .rail-group {
-      font-size: 11px; font-weight: 700; color: var(--fg-dim);
-      text-transform: uppercase; letter-spacing: 0.08em;
-      padding: 10px 10px 5px;
+      font-size: 11px; font-weight: 600; color: var(--fg-muted);
+      padding: 8px 8px 4px;
     }
     .rail-btn {
       width: 100%;
-      border: 1px solid transparent;
+      border: none;
       background: transparent;
       color: var(--fg-muted);
-      padding: 9px 11px;
-      border-radius: 9px;
-      font-size: 13.5px;
-      font-weight: 500;
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 400;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 3px;
+      margin-bottom: 2px;
       text-align: left;
-      transition: all 0.14s ease;
+      transition: background 0.12s ease, color 0.12s ease;
     }
-    .rail-btn:hover { background: rgba(255, 255, 255, 0.04); color: var(--fg); }
+    .rail-btn:hover { background: var(--bg-elev); color: var(--fg); }
     .rail-btn.active {
-      background: rgba(99, 102, 241, 0.17);
-      border-color: rgba(129, 140, 248, 0.34);
+      background: var(--surface-2);
       color: var(--fg);
       font-weight: 600;
     }
+    .rail-btn-left { display: inline-flex; align-items: center; gap: 8px; }
     .rail-count {
-      font-family: var(--mono); font-size: 11px;
-      padding: 1px 7px; border-radius: 999px;
-      background: rgba(255, 255, 255, 0.06);
+      font-size: 12px;
       color: var(--fg-muted);
     }
-    .rail-btn.active .rail-count { background: rgba(129, 140, 248, 0.28); color: #e0e7ff; }
     .rail-foot {
       border-top: 1px solid var(--border);
-      padding: 12px 10px 2px;
-      display: flex; flex-direction: column; gap: 6px;
+      padding-top: 10px;
     }
 
     .studio-main {
@@ -495,24 +503,24 @@
       background: var(--bg-elev);
     }
     .studio-subhead {
-      padding: 14px 22px;
+      padding: 12px 24px;
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
       flex-wrap: wrap;
-      background: rgba(11, 15, 23, 0.94);
+      background: var(--surface-1);
     }
     .studio-content {
       flex: 1;
-      padding: 20px 22px;
+      padding: 20px 24px;
       overflow: auto;
     }
     .studio-footer {
-      padding: 12px 22px;
+      padding: 12px 24px;
       border-top: 1px solid var(--border);
-      background: #090d14;
+      background: var(--surface-1);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -522,34 +530,36 @@
 
     .role-selector {
       display: flex;
-      gap: 8px;
+      gap: 6px;
       flex-wrap: wrap;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
     .chip-btn {
       border: 1px solid var(--border);
       background: var(--surface-1);
       color: var(--fg-muted);
-      padding: 7px 13px;
-      border-radius: 9px;
-      font-size: 13px;
-      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 7px;
+      font-size: 12.5px;
+      font-weight: 500;
       transition: all 0.14s ease;
     }
-    .chip-btn:hover { color: var(--fg); border-color: rgba(255, 255, 255, 0.2); }
+    .chip-btn:hover { color: var(--fg); background: var(--surface-2); }
     .chip-btn.active {
-      background: rgba(99, 102, 241, 0.2);
-      border-color: rgba(129, 140, 248, 0.5);
-      color: #e0e7ff;
+      background: var(--surface-2);
+      border-color: #4a4a56;
+      color: var(--fg);
+      font-weight: 600;
     }
 
     .studio-grid-2 {
       display: grid;
-      grid-template-columns: 1.05fr 0.95fr;
-      gap: 18px;
+      grid-template-columns: 1.08fr 0.92fr;
+      gap: 20px;
+      align-items: start;
     }
     .panel-card {
-      border-radius: 13px;
+      border-radius: 10px;
       background: var(--surface-1);
       border: 1px solid var(--border);
       overflow: hidden;
@@ -557,10 +567,10 @@
       flex-direction: column;
     }
     .panel-head {
-      padding: 11px 16px;
+      padding: 10px 14px;
       border-bottom: 1px solid var(--border);
-      font-size: 12.5px;
-      font-weight: 700;
+      font-size: 12px;
+      font-weight: 600;
       color: var(--fg-muted);
       display: flex;
       align-items: center;
@@ -568,49 +578,48 @@
       gap: 8px;
     }
     .form-row {
-      padding: 12px 16px;
+      padding: 11px 14px;
       border-bottom: 1px solid var(--border);
       display: flex;
-      flex-direction: column;
-      gap: 6px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
     }
     .form-row:last-child { border-bottom: none; }
-    .form-label { font-size: 12px; font-weight: 600; color: var(--fg-muted); }
+    .form-label { font-size: 13px; font-weight: 500; color: var(--fg-muted); }
     .form-select, .form-input {
-      width: 100%;
-      background: #090d14;
+      background: var(--bg-elev);
       color: var(--fg);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 11px;
-      font-size: 13.5px;
-      font-family: var(--mono);
+      border-radius: 7px;
+      padding: 6px 10px;
+      font-size: 13px;
+      font-weight: 600;
       outline: none;
     }
+    .form-input { width: 100%; font-family: var(--mono); font-weight: 400; }
     .form-select:focus, .form-input:focus {
-      border-color: var(--accent-hi);
-      box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.18);
+      border-color: var(--accent);
     }
 
     .host-row {
-      padding: 13px 16px;
+      padding: 12px 14px;
       border-bottom: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 4px;
     }
     .host-row:last-child { border-bottom: none; }
-    .host-row.adapted { background: rgba(251, 191, 36, 0.05); }
     .host-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-    .host-name { font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px; }
-    .host-meta { font-family: var(--mono); font-size: 12px; color: var(--fg-muted); }
+    .host-name { font-size: 13.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+    .host-meta { padding-left: 15px; font-size: 12px; color: var(--fg-muted); }
 
     /* Split Markdown Studio */
     .seg-ctrl {
       display: inline-flex;
-      padding: 3px;
-      border-radius: 9px;
-      background: var(--surface-1);
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--bg-elev);
       border: 1px solid var(--border);
       gap: 2px;
     }
@@ -619,106 +628,78 @@
       background: transparent;
       color: var(--fg-muted);
       font-size: 12px;
-      font-weight: 600;
-      padding: 5px 11px;
+      font-weight: 500;
+      padding: 4px 11px;
       border-radius: 6px;
     }
-    .seg-btn.active { background: var(--accent); color: #fff; }
-    .skill-targets-bar {
+    .seg-btn.active { background: var(--surface-2); color: var(--fg); font-weight: 600; }
+    .split-editor {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      min-height: 330px;
+    }
+    .split-editor.mode-edit, .split-editor.mode-preview { grid-template-columns: 1fr; }
+    .pane-box {
+      border-radius: 10px;
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    textarea.code-input {
+      width: 100%;
+      flex: 1;
+      min-height: 290px;
+      resize: vertical;
+      background: var(--surface-1);
+      color: #d8d8e0;
+      border: none;
+      padding: 14px 16px;
+      font-size: 13px;
+      line-height: 1.68;
+      outline: none;
+    }
+    .md-preview {
+      flex: 1;
+      padding: 14px 18px;
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: #d0d0d8;
+      overflow-y: auto;
+      max-height: 360px;
+    }
+    .md-preview h1 { font-size: 18px; font-weight: 700; color: var(--fg); margin: 6px 0 8px; }
+    .md-preview h2 { font-size: 14.5px; font-weight: 700; color: var(--fg); margin: 12px 0 6px; }
+    .md-preview ul { padding-left: 18px; margin: 6px 0; }
+    .md-preview li { margin-bottom: 4px; }
+    .md-preview code {
+      font-family: var(--mono); font-size: 12px;
+      padding: 1px 6px; border-radius: 4px;
+      background: var(--surface-2); color: var(--fg);
+    }
+
+    .cow-banner {
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: var(--surface-1);
+      border: 1px solid var(--accent);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
       flex-wrap: wrap;
-      margin-bottom: 12px;
-      padding: 10px 14px;
-      border-radius: 10px;
-      background: var(--surface-1);
-      border: 1px solid var(--border);
-    }
-    .target-toggle {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 600;
-      border: 1px solid var(--border);
-      background: #090d14;
-      color: var(--fg-muted);
-      transition: all 0.14s ease;
-    }
-    .target-toggle.on {
-      background: rgba(34, 211, 238, 0.15);
-      border-color: rgba(34, 211, 238, 0.42);
-      color: #67e8f9;
-    }
-    .split-editor {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 14px;
-      min-height: 310px;
-    }
-    .split-editor.mode-edit { grid-template-columns: 1fr; }
-    .split-editor.mode-preview { grid-template-columns: 1fr; }
-    textarea.code-input {
-      width: 100%;
-      min-height: 310px;
-      resize: vertical;
-      background: #080c13;
-      color: #dbeafe;
-      border: 1px solid var(--border);
-      border-radius: 11px;
-      padding: 14px 16px;
-      font-size: 13px;
-      line-height: 1.65;
-      outline: none;
-    }
-    textarea.code-input:focus { border-color: var(--accent-hi); }
-    .md-preview {
-      background: var(--surface-1);
-      border: 1px solid var(--border);
-      border-radius: 11px;
-      padding: 16px 18px;
-      font-size: 13.5px;
-      line-height: 1.65;
-      color: #cbd5e1;
-      overflow-y: auto;
-      max-height: 360px;
-    }
-    .md-preview h1 { font-size: 19px; font-weight: 800; color: #fff; padding-bottom: 7px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
-    .md-preview h2 { font-size: 15px; font-weight: 700; color: #e2e8f0; margin: 12px 0 6px; }
-    .md-preview ul { padding-left: 18px; margin: 6px 0; }
-    .md-preview li { margin-bottom: 4px; }
-    .md-preview code {
-      font-family: var(--mono); font-size: 12px;
-      padding: 2px 6px; border-radius: 5px;
-      background: rgba(99, 102, 241, 0.18); color: #c7d2fe;
-    }
-
-    /* Progress Bars */
-    .prog-track {
-      height: 8px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.07);
-      overflow: hidden;
-    }
-    .prog-fill {
-      height: 100%;
-      width: 0%;
-      border-radius: 999px;
-      background: linear-gradient(90deg, var(--accent), var(--cyan), var(--emerald));
-      transition: width 0.25s ease;
+      margin-bottom: 14px;
     }
 
     /* Settings highlight card */
     .repo-card-hi {
-      border-radius: 14px;
-      padding: 18px;
-      background: linear-gradient(145deg, rgba(99, 102, 241, 0.14), var(--surface-1) 55%);
-      border: 1px solid rgba(129, 140, 248, 0.42);
-      margin-bottom: 16px;
+      border-radius: 10px;
+      padding: 16px;
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+      margin-bottom: 14px;
     }
 
     /* ==================== FEATURES BENTO & COMPARISON ==================== */
@@ -730,27 +711,26 @@
     }
     .bento-card {
       padding: 24px;
-      border-radius: 16px;
-      background: rgba(16, 22, 36, 0.78);
+      border-radius: 14px;
+      background: var(--surface-1);
       border: 1px solid var(--border);
       display: flex;
       flex-direction: column;
       gap: 10px;
-      transition: border-color 0.18s ease, transform 0.18s ease;
+      transition: border-color 0.18s ease;
     }
     .bento-card:hover {
-      border-color: rgba(129, 140, 248, 0.42);
-      transform: translateY(-2px);
+      border-color: #464652;
     }
     .bento-icon {
-      width: 38px;
-      height: 38px;
-      border-radius: 10px;
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
       display: grid;
       place-items: center;
-      font-size: 18px;
-      background: rgba(99, 102, 241, 0.16);
-      border: 1px solid rgba(129, 140, 248, 0.3);
+      font-size: 17px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
       margin-bottom: 4px;
     }
     .bento-title { font-size: 17px; font-weight: 700; }
@@ -758,9 +738,9 @@
 
     /* Comparison table */
     .table-wrap {
-      border-radius: 16px;
+      border-radius: 14px;
       overflow-x: auto;
-      background: rgba(16, 22, 36, 0.8);
+      background: var(--surface-1);
       border: 1px solid var(--border);
     }
     table.cmp {
@@ -775,19 +755,19 @@
       border-bottom: 1px solid var(--border);
     }
     table.cmp thead th {
-      background: rgba(9, 13, 20, 0.85);
+      background: var(--bg-elev);
       font-size: 13px;
       font-weight: 700;
       color: var(--fg-muted);
     }
     table.cmp thead th.hl {
-      color: #c7d2fe;
-      background: rgba(99, 102, 241, 0.15);
+      color: var(--accent);
+      background: rgba(224, 122, 60, 0.10);
     }
     table.cmp tbody td.hl {
-      background: rgba(99, 102, 241, 0.07);
+      background: rgba(224, 122, 60, 0.05);
       font-weight: 600;
-      color: #f8fafc;
+      color: var(--fg);
     }
     table.cmp tbody tr:last-child td { border-bottom: none; }
 
@@ -799,8 +779,8 @@
     }
     .step-card {
       padding: 24px;
-      border-radius: 16px;
-      background: rgba(16, 22, 36, 0.82);
+      border-radius: 14px;
+      background: var(--surface-1);
       border: 1px solid var(--border);
       display: flex;
       flex-direction: column;
@@ -810,7 +790,7 @@
       font-family: var(--mono);
       font-size: 12px;
       font-weight: 700;
-      color: var(--cyan);
+      color: var(--accent);
       letter-spacing: 0.08em;
     }
     .step-title { font-size: 18px; font-weight: 700; }
@@ -818,12 +798,12 @@
     .code-snippet {
       margin-top: auto;
       padding: 11px 13px;
-      border-radius: 10px;
-      background: #080c13;
+      border-radius: 9px;
+      background: var(--bg-elev);
       border: 1px solid var(--border);
       font-family: var(--mono);
       font-size: 12px;
-      color: #cbd5e1;
+      color: var(--fg);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -835,9 +815,9 @@
     .companion {
       margin-top: 56px;
       padding: 30px 32px;
-      border-radius: 20px;
-      background: linear-gradient(135deg, rgba(99, 102, 241, 0.16), rgba(16, 22, 36, 0.92) 55%, rgba(34, 211, 238, 0.12));
-      border: 1px solid rgba(129, 140, 248, 0.35);
+      border-radius: 16px;
+      background: linear-gradient(135deg, rgba(224, 122, 60, 0.12), var(--surface-1) 60%);
+      border: 1px solid rgba(224, 122, 60, 0.35);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -887,11 +867,11 @@
       <a class="brand" href="#top">
         <span class="brand-mark">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-            <circle cx="5" cy="12" r="3" fill="#818cf8" />
-            <path d="M8 12 C12 12 13 6 18 6 M8 12 L18 12 M8 12 C12 12 13 18 18 18" stroke="#22d3ee" stroke-width="2.2" stroke-linecap="round" />
-            <circle cx="19" cy="6" r="2.2" fill="#34d399" />
-            <circle cx="19" cy="12" r="2.2" fill="#22d3ee" />
-            <circle cx="19" cy="18" r="2.2" fill="#818cf8" />
+            <circle cx="5" cy="12" r="3" fill="#e07a3c" />
+            <path d="M8 12 C12 12 13 6 18 6 M8 12 L18 12 M8 12 C12 12 13 18 18 18" stroke="#f2f2f5" stroke-width="2" stroke-linecap="round" />
+            <circle cx="19" cy="6" r="2.2" fill="#3ba55d" />
+            <circle cx="19" cy="12" r="2.2" fill="#3ba55d" />
+            <circle cx="19" cy="18" r="2.2" fill="#3ba55d" />
           </svg>
         </span>
         <span>Paseo Fleet</span>
@@ -943,20 +923,20 @@
 
       <div class="hero-metrics">
         <div class="metric-card">
-          <div class="metric-val" style="color:#a5b4fc;">1 Hub</div>
+          <div class="metric-val" style="color:var(--fg);">1 Hub</div>
           <div class="metric-label" data-i18n="m1_label">Single plugin install manages your entire fleet</div>
         </div>
         <div class="metric-card">
-          <div class="metric-val" style="color:#67e8f9;">0 Target Git</div>
+          <div class="metric-val" style="color:var(--accent);">0 Target Git</div>
           <div class="metric-label" data-i18n="m2_label">No Git, SSH keys, plugins, or cron on target hosts</div>
         </div>
         <div class="metric-card">
-          <div class="metric-val" style="color:#6ee7b7;">4 Runtimes</div>
+          <div class="metric-val" style="color:var(--emerald);">4 Runtimes</div>
           <div class="metric-label" data-i18n="m3_label">Mirror skills to Paseo, Antigravity, Codex &amp; .agents</div>
         </div>
         <div class="metric-card">
-          <div class="metric-val" style="color:#fcd34d;">CAS Atomic</div>
-          <div class="metric-label" data-i18n="m4_label">Isolated Git push with optimistic locking — never --force</div>
+          <div class="metric-val" style="color:var(--amber);">extends + CoW</div>
+          <div class="metric-label" data-i18n="m4_label">Inherit upstream kits with Copy-on-Write overrides</div>
         </div>
       </div>
     </section>
@@ -999,65 +979,78 @@
         <div class="studio-titlebar">
           <div class="traffic"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span></div>
           <div class="studio-tb-mid">
-            <span class="dot indigo"></span>
-            <span data-i18n="studio_bar">Paseo Fleet · Interactive Studio Simulator</span>
+            <span data-i18n="studio_bar">Paseo</span>
           </div>
-          <div class="studio-tb-right">
-            <span>my-paseo-config · main</span>
-            <span class="tag green" id="simSha">#7e3b19c</span>
-          </div>
+          <div class="studio-tb-right"></div>
         </div>
 
         <div class="studio-body">
-          <!-- Left Rail -->
+          <!-- 1:1 WorkspaceNavRail -->
           <aside class="studio-rail">
             <div>
-              <div class="rail-brand">
-                <span data-i18n="rail_title">Shared Config</span>
-                <span class="tag indigo" style="font-size:11px; padding:1px 7px;">Hub</span>
+              <div class="rail-brand-wrap">
+                <div class="rail-brand">
+                  <span data-i18n="rail_title">Shared Config</span>
+                  <span style="color:var(--fg-muted); display:grid; place-items:center;" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                  </span>
+                </div>
+                <div style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--fg-muted);">
+                  <span class="dot green"></span>
+                  <span id="simFleetStatus" data-i18n="rail_synced">3/4 online synced</span>
+                </div>
               </div>
+
               <div class="rail-group" data-i18n="rail_ws">Workspace</div>
               <button class="rail-btn active" type="button" data-tab="roles">
-                <span>◈ <span data-i18n="tab_roles">Agent Roles</span></span>
+                <span class="rail-btn-left">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                  <span data-i18n="tab_roles">Agent Roles</span>
+                </span>
                 <span class="rail-count">3</span>
               </button>
               <button class="rail-btn" type="button" data-tab="skills">
-                <span>❖ <span data-i18n="tab_skills">Shared Skills</span></span>
+                <span class="rail-btn-left">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                  <span data-i18n="tab_skills">Shared Skills</span>
+                </span>
                 <span class="rail-count">3</span>
               </button>
               <button class="rail-btn" type="button" data-tab="devices">
-                <span>▣ <span data-i18n="tab_devices">Fleet Devices</span></span>
-                <span class="rail-count">3</span>
+                <span class="rail-btn-left">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                  <span data-i18n="tab_devices">Synced Devices</span>
+                </span>
+                <span class="rail-count">4</span>
               </button>
-              <div class="rail-group" data-i18n="rail_cfg">Configuration</div>
+              <div class="rail-group" data-i18n="rail_cfg" style="margin-top:10px;">Configuration</div>
               <button class="rail-btn" type="button" data-tab="settings">
-                <span>⚙ <span data-i18n="tab_settings">Sync Settings</span></span>
+                <span class="rail-btn-left">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                  <span data-i18n="tab_settings">Sync Settings</span>
+                </span>
               </button>
             </div>
 
             <div class="rail-foot">
-              <div style="display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600; color:#6ee7b7;">
-                <span class="dot green"></span>
-                <span id="simFleetStatus" data-i18n="rail_synced">3/3 Hosts Synced</span>
-              </div>
-              <div style="font-family:var(--mono); font-size:11px; color:var(--fg-dim);">Pure Hub-First · Auto 15m</div>
+              <button class="btn sm" id="simRailSyncAllBtn" type="button" style="width:100%;" data-i18n="rail_sync_btn">Sync All (3)</button>
             </div>
           </aside>
 
           <!-- Main Interactive Canvas -->
           <div class="studio-main">
             <div class="studio-subhead">
-              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                <strong id="simViewTitle" style="font-size:16px;">Auto Dev · Coordinator</strong>
-                <span class="tag muted" id="simViewBadge" style="font-family:var(--mono);">profiles.json</span>
+              <div style="display:flex; align-items:center; gap:9px; flex-wrap:wrap;">
+                <strong id="simViewTitle" style="font-size:16.5px;">Coordinator</strong>
+                <span class="tag muted" id="simViewBadge">Inherited</span>
               </div>
-              <div id="simHeaderRight" style="display:flex; align-items:center; gap:8px;"></div>
+              <div id="simHeaderRight" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"></div>
             </div>
 
             <div class="studio-content" id="simCanvas"></div>
 
             <div class="studio-footer">
-              <div id="simDirtyHint" style="font-size:13px; color:var(--fg-muted);"></div>
+              <div id="simDirtyHint" style="font-size:12.5px; color:var(--fg-muted);"></div>
               <div style="display:flex; align-items:center; gap:8px;">
                 <button class="btn sm" id="simResetBtn" type="button" data-i18n="sim_reset">Reset Demo</button>
                 <button class="btn primary sm" id="simPublishBtn" type="button" data-i18n="sim_publish">Save &amp; Sync (3)</button>
@@ -1243,7 +1236,7 @@
         m1_label: "Single plugin install manages your entire fleet",
         m2_label: "No Git, SSH keys, plugins, or cron on target hosts",
         m3_label: "Mirror skills to Paseo, Antigravity, Codex & .agents",
-        m4_label: "Isolated Git push with optimistic locking — never <span style=\"white-space:nowrap;\">--force</span>",
+        m4_label: "Inherit upstream kits with Copy-on-Write overrides",
         demo_kicker: "16-SECOND PRODUCT FILM · 1080P VP9",
         demo_title: "See the Entire Hub-to-Fleet Workflow in Motion",
         demo_sub: "From private Git source of truth to per-host model auto-adaptation, live split Markdown skill authoring, and parallel E2EE push.",
@@ -1252,18 +1245,19 @@
         ch3: "Split Skills Studio",
         ch4: "CAS + E2EE Push",
         ch5: "1-Command Install",
-        studio_kicker: "INTERACTIVE PLAYGROUND · NO INSTALL REQUIRED",
+        studio_kicker: "INTERACTIVE PLAYGROUND · 1:1 NATIVE PASEO UI",
         studio_title: "Test-Drive Paseo Fleet Studio Right Here",
-        studio_sub: "Switch default models to watch per-host auto-adaptation react live, edit Markdown skills with split preview, inspect declared <code>skill_targets</code> runtimes, and click Save &amp; Sync to run a two-stage atomic push.",
-        studio_bar: "Paseo Fleet · Interactive Studio Simulator",
+        studio_sub: "Switch default models to watch Copy-on-Write overrides and per-device adaptation react live, edit Markdown skills with split preview, and click Save &amp; Sync.",
+        studio_bar: "Paseo",
         rail_title: "Shared Config",
         rail_ws: "Workspace",
         rail_cfg: "Configuration",
         tab_roles: "Agent Roles",
         tab_skills: "Shared Skills",
-        tab_devices: "Fleet Devices",
+        tab_devices: "Synced Devices",
         tab_settings: "Sync Settings",
-        rail_synced: "3/3 Hosts Synced",
+        rail_synced: "3/4 online synced",
+        rail_sync_btn: "Sync All (3)",
         sim_reset: "Reset Demo",
         sim_publish: "Save & Sync (3)",
         arch_kicker: "ENGINEERED FOR REAL MULTI-MACHINE FLEETS",
@@ -1336,7 +1330,7 @@
         m1_label: "仅需在 1 台 Hub 设备安装即可统管全机群",
         m2_label: "目标机免 Git、免 SSH 密钥、免插件、免 Cron",
         m3_label: "同时镜像至 Paseo、Antigravity、Codex 与 .agents",
-        m4_label: "隔离工作区 + CAS 乐观锁提交，绝不使用 --force",
+        m4_label: "默认继承上游套件，按需写时复制覆写",
         demo_kicker: "16 秒产品宣传片 · 1080P VP9 高清渲染",
         demo_title: "一览从私有 Git 到全机群 E2EE 同步的完整闭环",
         demo_sub: "涵盖 Hub 拓扑直推、异构设备模型自动适配、实时分屏 Markdown 技能编辑与两阶段原子发布。",
@@ -1345,19 +1339,20 @@
         ch3: "分屏技能 Studio",
         ch4: "CAS + 并行推送",
         ch5: "一行安装",
-        studio_kicker: "浏览器交互式演练场 · 无需安装即可把玩",
-        studio_title: "现在就在浏览器里试用 Paseo Fleet Studio",
-        studio_sub: "试着切换默认模型观察异构设备如何实时自动降级，在分屏编辑器里直接敲 Markdown 技能并预览 <code>profiles.json</code> 声明的 4 个目标运行时，最后点「保存并同步」体验两阶段原子发布。",
-        studio_bar: "Paseo Fleet · 在线交互式 Studio 模拟器",
+        studio_kicker: "浏览器交互式演练场 · 1:1 还原 Paseo 原生界面",
+        studio_title: "现在就在浏览器里试用 Paseo Fleet",
+        studio_sub: "切换默认模型观察写时复制覆写与单机模型适配，在分屏编辑器里实时修改 Markdown 技能，再点击「保存并同步」体验完整闭环。",
+        studio_bar: "Paseo",
         rail_title: "共享配置",
         rail_ws: "工作区",
-        rail_cfg: "配置",
+        rail_cfg: "配置管理",
         tab_roles: "Agent 角色",
         tab_skills: "共享技能",
         tab_devices: "同步设备",
         tab_settings: "同步设置",
-        rail_synced: "3/3 设备已同步",
-        sim_reset: "重置演练状态",
+        rail_synced: "3/4 在线已同步",
+        rail_sync_btn: "同步全部 (3)",
+        sim_reset: "重置演练",
         sim_publish: "保存并同步 (3)",
         arch_kicker: "为真实多机异构研发环境打造",
         arch_title: "为什么 Pure Hub-First 远胜传统 Dotfiles 方案",
@@ -1468,60 +1463,66 @@
       });
     }
 
-    /* ==================== INTERACTIVE STUDIO SIMULATOR ==================== */
+    /* ==================== 1:1 PASEO NATIVE STUDIO SIMULATOR ==================== */
     function makeInitialState() {
       return {
         tab: "roles",
-        sha: "#7e3b19c",
+        sha: "#5ac449d",
+        upstreamSha: "#28b3680",
         dirty: false,
         publishing: false,
         publishStage: 0, // 0 idle, 1 git, 2 e2ee, 3 done
-        hostProgress: [0, 0, 0],
+        hostStates: [0, 0, 0], // 0 pending, 1 running, 2 ok
         selectedRole: 0,
         selectedSkill: 0,
         skillMode: "split", // edit | split | preview
         autoSync: true,
+        upstreamLocale: "zh-CN",
         repoUrl: "git@github.com:your-org/my-paseo-config.git",
         emptyRepoBootstrapped: false,
         hosts: [
-          { id: "hub-linux", os: "Ubuntu 24.04 · Hub", isHub: true, models: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "claude-sonnet-4-6", "gemini-2.5-pro"], latency: "12ms" },
-          { id: "workstation-win", os: "Windows 11 · ConPTY", isHub: false, models: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "claude-sonnet-4-6", "gemini-2.5-pro"], latency: "48ms" },
-          { id: "intranet-linux", os: "Ubuntu Intranet · Air-Gapped", isHub: false, models: ["gpt-5.2", "claude-sonnet-4-6"], latency: "64ms" },
+          { id: "hub-workstation", isSelf: true, online: true, customCount: 0, lastSyncZh: "今天 23:00", lastSyncEn: "Today 23:00", models: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "claude-sonnet-4-6", "gemini-2.5-pro"] },
+          { id: "dev-win11", isSelf: false, online: true, customCount: 0, lastSyncZh: "今天 23:00", lastSyncEn: "Today 23:00", models: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "claude-sonnet-4-6", "gemini-2.5-pro"] },
+          { id: "intranet-ubuntu", isSelf: false, online: true, customCount: 1, lastSyncZh: "今天 22:59", lastSyncEn: "Today 22:59", models: ["gpt-5.2", "claude-sonnet-4-6"] },
+          { id: "archive-node", isSelf: false, online: false, incomplete: true, lastSyncZh: "12月3日 10:19", lastSyncEn: "Dec 3, 10:19", models: [] },
         ],
         roles: [
           {
-            id: "auto-dev",
-            name: "Auto Dev · Coordinator",
+            id: "coordinator",
+            nameZh: "总诊·协调官",
+            nameEn: "Orchestrator · Coordinator",
             provider: "Codex",
             model: "gpt-5.3-codex",
             defaultModel: "gpt-5.3-codex",
             effort: "High",
             defaultEffort: "High",
-            mode: "auto-review",
+            mode: "Auto-review",
             origin: "upstream",
             fallbacks: ["gpt-5.3-codex", "gpt-5.2"],
           },
           {
-            id: "deep-review",
-            name: "Deep Review · Auditor",
+            id: "triage",
+            nameZh: "[Triage] 本质分流官",
+            nameEn: "[Triage] Root-Cause Analyst",
             provider: "Claude",
             model: "claude-sonnet-4-6",
             defaultModel: "claude-sonnet-4-6",
-            effort: "Max",
-            defaultEffort: "Max",
-            mode: "read-only",
+            effort: "High",
+            defaultEffort: "High",
+            mode: "Read-only",
             origin: "upstream",
             fallbacks: ["claude-sonnet-4-6", "gpt-5.2"],
           },
           {
-            id: "quick-fix",
-            name: "Quick Fix · Worker",
+            id: "worker",
+            nameZh: "[Worker] 隔离执行员",
+            nameEn: "[Worker] Isolated Executor",
             provider: "Gemini",
             model: "gemini-2.5-pro",
             defaultModel: "gemini-2.5-pro",
             effort: "Medium",
             defaultEffort: "Medium",
-            mode: "workspace-write",
+            mode: "Full Access",
             origin: "private",
             fallbacks: ["gpt-5.2"],
           },
@@ -1529,20 +1530,20 @@
         skills: [
           {
             id: "paseo-engineering",
-            companion: ["scripts/flow.py (0700 +x)", "references/ ×5"],
-            targets: { paseo: true, antigravity: true, codex: true, agents: true },
+            origin: "upstream",
+            companionCount: 6,
             content: `---\nname: paseo-engineering\ndescription: Root-cause triage, isolated worktrees & cross-model review\n---\n\n# Paseo Engineering Workflow\n\n## Guardrails\n- Enforce \`scripts/flow.py\` deterministic gates\n- Isolate each worker in a dedicated worktree\n- Require cross-family reviewer before merge\n- Mirror skills across Paseo, Antigravity, Codex & .agents`,
           },
           {
             id: "repo-hardening",
-            companion: ["scripts/check_privacy.py (0700 +x)"],
-            targets: { paseo: true, antigravity: true, codex: false, agents: true },
+            origin: "upstream",
+            companionCount: 2,
             content: `---\nname: repo-hardening\ndescription: Commercial-grade OSS hygiene & privacy scan\n---\n\n# Repo Hardening Checklist\n\n## Gates\n- Pin every GitHub Action to a 40-char commit SHA\n- Verify \`git archive\` excludes dev-only assets\n- Scan all tracked files for private paths or tokens`,
           },
           {
             id: "release-engineering",
-            companion: ["scripts/release_tool.py (0700 +x)"],
-            targets: { paseo: true, antigravity: false, codex: true, agents: true },
+            origin: "private",
+            companionCount: 1,
             content: `---\nname: release-engineering\ndescription: SemVer verification, SHA-256 manifests & SLSA attestations\n---\n\n# Release Engineering\n\n## Steps\n- Validate \`VERSION\`, \`CHANGELOG.md\`, and tag parity\n- Emit SHA-256 checksums and SLSA build provenance`,
           },
         ],
@@ -1550,6 +1551,20 @@
     }
 
     let state = makeInitialState();
+
+    function roleDisplayName(role) {
+      return lang === "zh" ? role.nameZh : role.nameEn;
+    }
+
+    function originBadgeInfo(origin) {
+      if (origin === "upstream") {
+        return { cls: "muted", text: lang === "zh" ? "上游" : "Inherited" };
+      }
+      if (origin === "override") {
+        return { cls: "accent", text: lang === "zh" ? "已覆写" : "Private Override" };
+      }
+      return { cls: "outlined", text: lang === "zh" ? "私有" : "Private" };
+    }
 
     function resolveModelForHost(role, host) {
       if (host.models.includes(role.model)) {
@@ -1560,7 +1575,7 @@
           return { model: fb, adapted: true };
         }
       }
-      return { model: host.models[0], adapted: true };
+      return { model: host.models[0] || "gpt-5.2", adapted: true };
     }
 
     function escapeHtml(str) {
@@ -1568,9 +1583,21 @@
     }
 
     function renderSimpleMarkdown(md) {
+      const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---\s*/.exec(md);
+      let fmHtml = "";
+      if (fmMatch) {
+        const nameM = /^name:\s*(.+)$/m.exec(fmMatch[1]);
+        const descM = /^description:\s*(.+)$/m.exec(fmMatch[1]);
+        if (nameM || descM) {
+          fmHtml = `<div style="padding-bottom:10px; margin-bottom:8px; border-bottom:1px solid var(--border);">
+            ${nameM ? `<div style="font-size:14.5px; font-weight:600; color:var(--fg);">${escapeHtml(nameM[1].trim())}</div>` : ""}
+            ${descM ? `<div style="font-size:12px; color:var(--fg-muted); margin-top:2px;">${escapeHtml(descM[1].trim())}</div>` : ""}
+          </div>`;
+        }
+      }
       const stripped = md.replace(/^---[\s\S]*?---\s*/m, "");
       const lines = stripped.split(/\r?\n/);
-      let out = "";
+      let out = fmHtml;
       let inUl = false;
       const inlineFmt = (s) => escapeHtml(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
       for (const line of lines) {
@@ -1601,7 +1628,6 @@
       document.querySelectorAll(".rail-btn").forEach((b) => {
         b.classList.toggle("active", b.getAttribute("data-tab") === state.tab);
       });
-      document.getElementById("simSha").textContent = state.sha;
 
       const titleEl = document.getElementById("simViewTitle");
       const badgeEl = document.getElementById("simViewBadge");
@@ -1609,67 +1635,69 @@
       const canvas = document.getElementById("simCanvas");
       const dirtyHint = document.getElementById("simDirtyHint");
       const pubBtn = document.getElementById("simPublishBtn");
+      const onlineHosts = state.hosts.filter((h) => h.online);
 
       pubBtn.disabled = state.publishing;
       pubBtn.textContent = state.publishing
-        ? (lang === "zh" ? "正在同步中…" : "Publishing…")
+        ? (lang === "zh" ? "同步中…" : "Syncing…")
         : t("sim_publish");
 
       if (state.publishing || state.publishStage === 3) {
         dirtyHint.innerHTML = state.publishStage === 3
-          ? (lang === "zh" ? `<span style="color:#6ee7b7;">✓ 两阶段原子发布完成 · 已提交 ${state.sha} 并同步 3 台设备</span>` : `<span style="color:#6ee7b7;">✓ Two-stage atomic publish complete · committed ${state.sha} &amp; synced 3 hosts</span>`)
-          : (lang === "zh" ? `<span style="color:#67e8f9;">● 正在执行隔离区 CAS 提交与 E2EE 并发推送…</span>` : `<span style="color:#67e8f9;">● Running isolated CAS commit &amp; parallel E2EE push…</span>`);
+          ? (lang === "zh" ? `<span style="color:var(--emerald);">● 已保存 ${state.sha} 并同步至 3 台在线设备</span>` : `<span style="color:var(--emerald);">● Saved ${state.sha} &amp; synced to 3 online devices</span>`)
+          : (lang === "zh" ? `<span style="color:var(--accent);">● 正在保存到配置仓库并同步在线设备…</span>` : `<span style="color:var(--accent);">● Saving to repository &amp; syncing online devices…</span>`);
       } else if (state.dirty) {
         dirtyHint.innerHTML = lang === "zh"
-          ? `<span style="color:#c7d2fe;">● 有未发布修改 — 点击右侧「保存并同步 (3)」模拟原子发布</span>`
-          : `<span style="color:#c7d2fe;">● Unsaved changes — click "Save &amp; Sync (3)" to run atomic CAS + E2EE push</span>`;
+          ? `<span style="color:var(--accent);">● 未保存修改</span>`
+          : `<span style="color:var(--accent);">● Unsaved changes</span>`;
       } else {
-        dirtyHint.textContent = lang === "zh"
-          ? "提示：可切换任意角色模型、实时编辑 Markdown 技能或点击保存并同步"
-          : "Tip: Change any role's model, type live Markdown in Shared Skills, or click Save & Sync";
+        dirtyHint.textContent = "";
       }
 
-      // If actively publishing or showing publish result
+      // 1:1 PublishProgressPanel (no fake percentage bars)
       if (state.publishing || state.publishStage === 3) {
-        titleEl.textContent = lang === "zh" ? "两阶段原子发布与同步" : "Two-Stage Atomic Publish";
-        badgeEl.textContent = state.publishStage === 3 ? state.sha : "CAS + E2EE";
+        badgeEl.style.display = "none";
+        titleEl.textContent = lang === "zh" ? "发布与同步" : "Publish & Sync";
         headRight.innerHTML = state.publishStage === 3
-          ? `<button class="btn sm" id="backFromPub" type="button">${lang === "zh" ? "返回编辑视图" : "Back to Studio"}</button>`
-          : `<span class="tag cyan">${lang === "zh" ? "并发执行中" : "In Progress"}</span>`;
-        const gitPct = state.publishStage >= 2 ? 100 : 55;
+          ? `<button class="btn sm primary" id="backFromPub" type="button">${lang === "zh" ? "完成" : "Done"}</button>`
+          : "";
         const gitDone = state.publishStage >= 2;
+        const okCount = state.hostStates.filter((s) => s === 2).length;
+        const allDone = state.publishStage === 3;
         canvas.innerHTML = `
-          <div style="display:flex; flex-direction:column; gap:14px;">
-            <div class="panel-card" style="padding:16px; ${gitDone ? 'border-color:rgba(52,211,153,0.42);' : ''}">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                <strong style="font-size:14.5px; display:flex; align-items:center; gap:8px;">
-                  <span class="dot ${gitDone ? 'green' : 'indigo'}"></span>
-                  ${lang === "zh" ? "阶段 1 · 隔离工作区 Git 提交（CAS 乐观锁，绝不 --force）" : "Stage 1 · Isolated Workspace Git Commit (CAS lock, never --force)"}
-                </strong>
-                <span class="tag ${gitDone ? 'green' : 'indigo'}">${gitDone ? `✓ main ${state.sha}` : (lang === "zh" ? "提交中…" : "Committing…")}</span>
-              </div>
-              <div class="prog-track"><div class="prog-fill" style="width:${gitPct}%;"></div></div>
+          <div style="max-width:680px; display:flex; flex-direction:column; gap:14px;">
+            <div class="panel-card" style="padding:14px 16px; flex-direction:row; justify-content:space-between; align-items:center; ${gitDone ? 'border-color:var(--emerald);' : ''}">
+              <strong style="font-size:13.5px;">${lang === "zh" ? "保存到配置仓库" : "Save to Config Repository"}</strong>
+              <span style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:600; color:${gitDone ? 'var(--emerald)' : 'var(--accent)'};">
+                <span class="dot ${gitDone ? 'green' : 'accent'}"></span>
+                ${gitDone ? (lang === "zh" ? `已保存 ${state.sha}` : `Saved ${state.sha}`) : (lang === "zh" ? "保存中…" : "Saving…")}
+              </span>
             </div>
 
-            <div class="panel-card" style="padding:16px; ${state.publishStage === 3 ? 'border-color:rgba(52,211,153,0.42);' : ''}">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-                <strong style="font-size:14.5px; display:flex; align-items:center; gap:8px;">
-                  <span class="dot ${state.publishStage === 3 ? 'green' : 'indigo'}"></span>
-                  ${lang === "zh" ? "阶段 2 · E2EE 压缩快照并发直推（目标机零 Git · 零插件）" : "Stage 2 · Parallel E2EE Compressed Snapshot Push (Zero-Git Targets)"}
-                </strong>
-                <span class="tag ${state.publishStage === 3 ? 'green' : 'cyan'}">${state.publishStage === 3 ? (lang === "zh" ? "✓ 3/3 已同步" : "✓ 3/3 Synced") : (lang === "zh" ? "推送中…" : "Streaming…")}</span>
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:7px; padding:0 2px;">
+                <strong style="font-size:13px;">${lang === "zh" ? `同步设备（${okCount}/3）` : `Sync Devices (${okCount}/3)`}</strong>
+                <span style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600; color:${allDone ? 'var(--emerald)' : 'var(--accent)'};">
+                  <span class="dot ${allDone ? 'green' : 'accent'}"></span>
+                  ${allDone ? (lang === "zh" ? "全部完成" : "All Done") : (lang === "zh" ? "同步中…" : "Syncing…")}
+                </span>
               </div>
-              <div style="display:flex; flex-direction:column; gap:10px;">
-                ${state.hosts.map((h, i) => {
-                  const pct = state.hostProgress[i] || 0;
-                  const done = pct >= 100;
+              <div class="panel-card">
+                ${onlineHosts.map((h, i) => {
+                  const st = state.hostStates[i] || 0;
+                  const label = st === 2
+                    ? (lang === "zh" ? "已同步" : "Synced")
+                    : st === 1
+                      ? (lang === "zh" ? "同步中…" : "Syncing…")
+                      : (lang === "zh" ? "等待中" : "Waiting");
+                  const dotCls = st === 2 ? "green" : st === 1 ? "accent" : "";
+                  const txtColor = st === 1 ? "var(--accent)" : "var(--fg-muted)";
                   return `
-                    <div style="padding:11px 13px; border-radius:10px; background:#090d14; border:1px solid var(--border);">
-                      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:7px; font-size:13.5px;">
-                        <span><strong>${h.id}</strong> <span style="color:var(--fg-dim); font-size:12px;">· ${h.os}</span></span>
-                        <span class="tag ${done ? 'green' : pct > 0 ? 'cyan' : 'muted'}">${done ? (lang === "zh" ? "✓ 已同步" : "✓ Synced") : pct > 0 ? `${pct}%` : (lang === "zh" ? "排队中" : "Queued")}</span>
-                      </div>
-                      <div class="prog-track"><div class="prog-fill" style="width:${pct}%;"></div></div>
+                    <div class="host-row" style="flex-direction:row; justify-content:space-between; align-items:center;">
+                      <strong style="font-size:13.5px;">${h.id}</strong>
+                      <span style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:${txtColor};">
+                        <span class="dot ${dotCls}"></span>${label}
+                      </span>
                     </div>
                   `;
                 }).join("")}
@@ -1686,15 +1714,27 @@
 
       if (state.tab === "roles") {
         const role = state.roles[state.selectedRole];
-        titleEl.textContent = role.name;
-        badgeEl.textContent = role.origin === "upstream"
-          ? (lang === "zh" ? "内置 · 跟随上游" : "Inherited · Follows Upstream")
+        const ob = originBadgeInfo(role.origin);
+        titleEl.textContent = roleDisplayName(role);
+        badgeEl.style.display = "inline-flex";
+        badgeEl.className = `tag ${ob.cls}`;
+        badgeEl.textContent = ob.text;
+
+        const roleModifiedFromUpstream = role.origin === "override" && (role.model !== role.defaultModel || role.effort !== role.defaultEffort);
+        headRight.innerHTML = role.origin === "upstream"
+          ? `<button class="btn sm" id="simConvertRoleBtn" type="button">${lang === "zh" ? "转为私有覆写" : "Convert to Private Override"}</button>`
           : role.origin === "override"
-            ? (lang === "zh" ? "私有覆写 · 已脱离上游" : "Private Override · Detached")
-            : (lang === "zh" ? "私有" : "Private");
-        headRight.innerHTML = role.origin === "override"
-          ? `<button class="btn sm" id="simResetUpstreamRole" type="button">${lang === "zh" ? "恢复跟随上游" : "Reset to Upstream"}</button>`
-          : `<span class="tag ${role.origin === 'upstream' ? 'indigo' : 'green'}">${role.origin === "upstream" ? (lang === "zh" ? "上游 paseo-engineering" : "From paseo-engineering") : (lang === "zh" ? "可编辑保存" : "Editable")}</span>`;
+            ? `<button class="btn sm" id="simResetUpstreamRole" type="button">${lang === "zh" ? "恢复跟随上游" : "Reset to Upstream"}</button>`
+            : "";
+
+        const convertBtn = document.getElementById("simConvertRoleBtn");
+        if (convertBtn) {
+          convertBtn.addEventListener("click", () => {
+            role.origin = "override";
+            state.dirty = true;
+            renderSimulator();
+          });
+        }
         const resetRoleBtn = document.getElementById("simResetUpstreamRole");
         if (resetRoleBtn) {
           resetRoleBtn.addEventListener("click", () => {
@@ -1711,60 +1751,78 @@
 
         canvas.innerHTML = `
           <div class="role-selector">
-            ${state.roles.map((r, idx) => `<button class="chip-btn ${idx === state.selectedRole ? 'active' : ''}" type="button" data-role="${idx}">${escapeHtml(r.name)}</button>`).join("")}
+            ${state.roles.map((r, idx) => `<button class="chip-btn ${idx === state.selectedRole ? 'active' : ''}" type="button" data-role="${idx}">${escapeHtml(roleDisplayName(r))}</button>`).join("")}
           </div>
+
+          ${roleModifiedFromUpstream && state.dirty ? `
+            <div class="cow-banner">
+              <div>
+                <div style="font-size:13px; font-weight:600; color:var(--accent);">${lang === "zh" ? "保存后将转为私有覆写" : "Will save as Private Override"}</div>
+                <div style="font-size:12px; color:var(--fg-muted);">${lang === "zh" ? "保存后将转为私有覆写存入你的仓库（单机模型不受影响）。" : "Saving shared fields creates a Private Override in your repo; per-device models stay independent."}</div>
+              </div>
+              <button class="btn sm" id="simDiscardRoleCow" type="button">${lang === "zh" ? "还原上游内容" : "Discard Shared Changes"}</button>
+            </div>
+          ` : ""}
+
           <div class="studio-grid-2">
-            <div class="panel-card">
-              <div class="panel-head">
-                <span>${lang === "zh" ? "默认模型与权限配置" : "Default Model & Permissions"}</span>
-                <span style="font-family:var(--mono); color:var(--accent-hi);">${escapeHtml(role.id)}</span>
-              </div>
-              <div class="form-row">
-                <label class="form-label" for="simModelSel">${lang === "zh" ? "默认模型（试着切换到 gpt-5.4 观察右侧降级！）" : "Default Model (try gpt-5.4 to watch right-side adaptation!)"}</label>
-                <select id="simModelSel" class="form-select">
-                  ${models.map((m) => `<option value="${m}" ${m === role.model ? "selected" : ""}>${m}</option>`).join("")}
-                </select>
-              </div>
-              <div class="form-row">
-                <label class="form-label" for="simEffortSel">${lang === "zh" ? "思考强度" : "Reasoning Effort"}</label>
-                <select id="simEffortSel" class="form-select">
-                  ${efforts.map((e) => `<option value="${e}" ${e === role.effort ? "selected" : ""}>${e}</option>`).join("")}
-                </select>
-              </div>
-              <div class="form-row">
-                <span class="form-label">${lang === "zh" ? "回退候选链 (fallbackModels)" : "Fallback Chain (fallbackModels)"}</span>
-                <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                  ${role.fallbacks.map((fb) => `<span class="tag indigo" style="font-family:var(--mono);">${escapeHtml(fb)}</span>`).join("")}
+            <div>
+              <div style="font-size:12.5px; font-weight:600; margin-bottom:7px;">${lang === "zh" ? "默认配置" : "Default Configuration"}</div>
+              <div class="panel-card">
+                <div class="form-row">
+                  <span class="form-label">${lang === "zh" ? "AI 服务商" : "AI Provider"}</span>
+                  <strong style="font-size:13px;">${escapeHtml(role.provider)}</strong>
+                </div>
+                <div class="form-row">
+                  <label class="form-label" for="simModelSel">${lang === "zh" ? "模型" : "Model"}</label>
+                  <select id="simModelSel" class="form-select">
+                    ${models.map((m) => `<option value="${m}" ${m === role.model ? "selected" : ""}>${m}</option>`).join("")}
+                  </select>
+                </div>
+                <div class="form-row">
+                  <span class="form-label">${lang === "zh" ? "权限模式" : "Permission Mode"}</span>
+                  <strong style="font-size:13px;">${escapeHtml(role.mode)}</strong>
+                </div>
+                <div class="form-row">
+                  <label class="form-label" for="simEffortSel">${lang === "zh" ? "思考深度" : "Thinking Effort"}</label>
+                  <select id="simEffortSel" class="form-select">
+                    ${efforts.map((e) => `<option value="${e}" ${e === role.effort ? "selected" : ""}>${e}</option>`).join("")}
+                  </select>
                 </div>
               </div>
             </div>
 
-            <div class="panel-card">
-              <div class="panel-head">
-                <span>${lang === "zh" ? "运行在（3 台在线设备）" : "Running On (3 Online Devices)"}</span>
-                <span style="color:var(--emerald);">${lang === "zh" ? "实时探测适配" : "Live Auto-Probe"}</span>
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:7px;">
+                <span style="font-size:12.5px; font-weight:600;">${lang === "zh" ? "运行在" : "Running On Devices"}</span>
+                <span style="font-size:12px; color:var(--fg-muted);">${lang === "zh" ? "3 台在线设备" : "3 online devices"}</span>
               </div>
-              ${state.hosts.map((h) => {
-                const res = resolveModelForHost(role, h);
-                return `
-                  <div class="host-row ${res.adapted ? 'adapted' : ''}">
-                    <div class="host-top">
-                      <span class="host-name">
-                        <span class="dot ${res.adapted ? 'amber' : 'green'}"></span>
-                        ${h.id}
-                        ${h.isHub ? `<span class="tag indigo" style="font-size:10.5px; padding:1px 6px;">Hub</span>` : ""}
-                      </span>
-                      <span class="tag ${res.adapted ? 'amber' : (state.dirty ? 'cyan' : 'green')}">
-                        ${res.adapted
-                          ? (lang === "zh" ? "本机适配 · 自动降级" : "Adapted · Fallback")
-                          : (state.dirty ? (lang === "zh" ? "将同步为新默认" : "Will Sync New Default") : (lang === "zh" ? "跟随默认" : "Follows Default"))}
-                      </span>
+              <div class="panel-card">
+                ${onlineHosts.map((h) => {
+                  const res = resolveModelForHost(role, h);
+                  const statusLabel = res.adapted
+                    ? (lang === "zh" ? "单独配置" : "Custom config")
+                    : state.dirty
+                      ? (lang === "zh" ? "将同步为新默认" : "Will update to new default")
+                      : (lang === "zh" ? "跟随默认" : "Follows default");
+                  const dotCls = res.adapted ? "amber" : state.dirty ? "accent" : "green";
+                  const txtColor = res.adapted ? "var(--amber)" : state.dirty ? "var(--accent)" : "var(--fg-muted)";
+                  return `
+                    <div class="host-row">
+                      <div class="host-top">
+                        <span class="host-name">
+                          <span class="dot ${res.adapted ? 'amber' : 'green'}"></span>
+                          <span>${h.id}</span>
+                          ${h.isSelf ? `<span class="tag muted">${lang === "zh" ? "本机" : "This Device"}</span>` : ""}
+                        </span>
+                        <span style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:${txtColor}; font-weight:${res.adapted || state.dirty ? '600' : '500'};">
+                          <span class="dot ${dotCls}"></span>${statusLabel}
+                        </span>
+                      </div>
+                      <div class="host-meta">${res.adapted ? (lang === "zh" ? `独立配置 · ${escapeHtml(role.provider)} / ${escapeHtml(res.model)}` : `Custom · ${escapeHtml(role.provider)} / ${escapeHtml(res.model)}`) : `${escapeHtml(role.provider)} · ${escapeHtml(res.model)}`}</div>
                     </div>
-                    <div class="host-meta">${escapeHtml(res.model)} · ${escapeHtml(role.mode)} · effort=${escapeHtml(role.effort)}</div>
-                    ${res.adapted ? `<div style="font-size:11.5px; color:var(--fg-dim);">${lang === "zh" ? `该机未开通 ${role.model}，覆写仅保存在本地 host.json，绝不污染 Git` : `${role.model} unavailable here — override stays local in host.json, never pollutes Git`}</div>` : ""}
-                  </div>
-                `;
-              }).join("")}
+                  `;
+                }).join("")}
+              </div>
             </div>
           </div>
         `;
@@ -1775,6 +1833,16 @@
             renderSimulator();
           });
         });
+        const discardCow = document.getElementById("simDiscardRoleCow");
+        if (discardCow) {
+          discardCow.addEventListener("click", () => {
+            role.model = role.defaultModel;
+            role.effort = role.defaultEffort;
+            role.origin = "upstream";
+            state.dirty = false;
+            renderSimulator();
+          });
+        }
         document.getElementById("simModelSel").addEventListener("change", (e) => {
           role.model = e.target.value;
           if (role.origin === "upstream") role.origin = "override";
@@ -1789,8 +1857,15 @@
         });
       } else if (state.tab === "skills") {
         const skill = state.skills[state.selectedSkill];
+        const ob = originBadgeInfo(skill.origin);
         titleEl.textContent = skill.id;
-        badgeEl.textContent = "SKILL.md";
+        badgeEl.style.display = "inline-flex";
+        badgeEl.className = `tag ${ob.cls}`;
+        badgeEl.textContent = ob.text;
+
+        const lineCount = skill.content.split(/\r?\n/).length;
+        const kb = (new Blob([skill.content]).size / 1024).toFixed(1);
+
         headRight.innerHTML = `
           <div class="seg-ctrl">
             <button class="seg-btn ${state.skillMode === 'edit' ? 'active' : ''}" type="button" data-smode="edit">${lang === "zh" ? "编辑" : "Edit"}</button>
@@ -1805,32 +1880,30 @@
           });
         });
 
-        const targetMeta = [
-          ["paseo", "Paseo"],
-          ["antigravity", "Antigravity"],
-          ["codex", "Codex"],
-          ["agents", ".agents"],
-        ];
-
         canvas.innerHTML = `
           <div class="role-selector">
-            ${state.skills.map((s, idx) => `<button class="chip-btn ${idx === state.selectedSkill ? 'active' : ''}" type="button" data-skill="${idx}">❖ ${escapeHtml(s.id)}</button>`).join("")}
-          </div>
-
-          <div class="skill-targets-bar">
-            <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
-              <span style="font-size:12px; color:var(--fg-muted); font-weight:600;">${lang === "zh" ? "伴生文件：" : "Companion:"}</span>
-              ${skill.companion.map((c) => `<span class="tag amber" style="font-family:var(--mono); font-size:11.5px;">${escapeHtml(c)}</span>`).join("")}
-            </div>
-            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-              <span style="font-size:12px; color:var(--fg-muted); font-weight:600;">${lang === "zh" ? "skill_targets (profiles.json)：" : "skill_targets (profiles.json):"}</span>
-              ${targetMeta.map(([k, label]) => `<span class="target-toggle ${skill.targets[k] ? 'on' : ''}" style="cursor:default;" aria-label="${label}">${skill.targets[k] ? '✓ ' : ''}${label}</span>`).join("")}
-            </div>
+            ${state.skills.map((s, idx) => `<button class="chip-btn ${idx === state.selectedSkill ? 'active' : ''}" type="button" data-skill="${idx}">${escapeHtml(s.id)}</button>`).join("")}
           </div>
 
           <div class="split-editor mode-${state.skillMode}">
-            ${state.skillMode !== "preview" ? `<textarea id="simSkillArea" class="code-input" spellcheck="false">${escapeHtml(skill.content)}</textarea>` : ""}
-            ${state.skillMode !== "edit" ? `<div id="simSkillPreview" class="md-preview">${renderSimpleMarkdown(skill.content)}</div>` : ""}
+            ${state.skillMode !== "preview" ? `
+              <div class="pane-box">
+                <div class="panel-head">
+                  <span>${lang === "zh" ? "Markdown 原文" : "Markdown Source"}</span>
+                  <span id="simSkillStats">${lang === "zh" ? `${lineCount} 行 · ${kb} KB / 256 KB` : `${lineCount} lines · ${kb} KB / 256 KB`}</span>
+                </div>
+                <textarea id="simSkillArea" class="code-input" spellcheck="false">${escapeHtml(skill.content)}</textarea>
+              </div>
+            ` : ""}
+            ${state.skillMode !== "edit" ? `
+              <div class="pane-box">
+                <div class="panel-head">
+                  <span>${lang === "zh" ? "实时预览" : "Live Preview"}</span>
+                  <span>${lang === "zh" ? `${skill.companionCount} 个附属文件` : `${skill.companionCount} companion files`}</span>
+                </div>
+                <div id="simSkillPreview" class="md-preview">${renderSimpleMarkdown(skill.content)}</div>
+              </div>
+            ` : ""}
           </div>
         `;
 
@@ -1844,78 +1917,116 @@
         if (ta) {
           ta.addEventListener("input", () => {
             skill.content = ta.value;
+            if (skill.origin === "upstream") skill.origin = "override";
             state.dirty = true;
             const prev = document.getElementById("simSkillPreview");
             if (prev) prev.innerHTML = renderSimpleMarkdown(skill.content);
+            const lc = skill.content.split(/\r?\n/).length;
+            const sz = (new Blob([skill.content]).size / 1024).toFixed(1);
+            const stEl = document.getElementById("simSkillStats");
+            if (stEl) stEl.textContent = lang === "zh" ? `${lc} 行 · ${sz} KB / 256 KB` : `${lc} lines · ${sz} KB / 256 KB`;
             dirtyHint.innerHTML = lang === "zh"
-              ? `<span style="color:#c7d2fe;">● 技能已编辑 · 实时分屏预览已同步</span>`
-              : `<span style="color:#c7d2fe;">● Skill edited · live split preview synced</span>`;
+              ? `<span style="color:var(--accent);">● 未保存修改</span>`
+              : `<span style="color:var(--accent);">● Unsaved changes</span>`;
           });
         }
       } else if (state.tab === "devices") {
-        titleEl.textContent = lang === "zh" ? "同步设备机群" : "Fleet Devices";
-        badgeEl.textContent = "3 Online · E2EE";
-        headRight.innerHTML = `<button class="btn sm" id="simDevicesSyncAll" type="button">${lang === "zh" ? "立即同步全部在线设备" : "Sync All Online"}</button>`;
+        // 1:1 Slimmed DevicesView & HostRow (single status dot, zero composite SHA, muted offline trace)
+        titleEl.textContent = lang === "zh" ? "同步设备" : "Synced Devices";
+        badgeEl.style.display = "none";
+        headRight.innerHTML = `<button class="btn sm" id="simDevicesSyncAll" type="button">${lang === "zh" ? "同步全部 (3)" : "Sync All (3)"}</button>`;
         document.getElementById("simDevicesSyncAll").addEventListener("click", runPublishSimulation);
 
         canvas.innerHTML = `
-          <div style="display:flex; flex-direction:column; gap:12px;">
-            ${state.hosts.map((h) => `
-              <div class="panel-card" style="padding:16px;">
-                <div class="host-top" style="margin-bottom:8px;">
-                  <div class="host-name">
-                    <span class="dot green"></span>
-                    <span>${h.id}</span>
-                    ${h.isHub ? `<span class="tag indigo">Hub Host</span>` : `<span class="tag cyan">${lang === "zh" ? "零 Git 目标机" : "Zero-Git Target"}</span>`}
+          <div class="panel-card">
+            ${state.hosts.map((h) => {
+              const tLabel = lang === "zh" ? h.lastSyncZh : h.lastSyncEn;
+              const statusTxt = h.online
+                ? (lang === "zh" ? "已同步" : "Synced")
+                : (lang === "zh" ? "离线" : "Offline");
+              const subtitle = !h.online
+                ? (h.incomplete
+                    ? (lang === "zh" ? `上次同步未完成 · ${tLabel}` : `Last sync incomplete · ${tLabel}`)
+                    : (lang === "zh" ? `上次同步 ${tLabel}` : `Last synced ${tLabel}`))
+                : h.customCount > 0
+                  ? (lang === "zh" ? `${h.customCount} 个角色使用本机模型 · 上次同步 ${tLabel}` : `${h.customCount} role uses local model · Last synced ${tLabel}`)
+                  : (lang === "zh" ? `上次同步 ${tLabel}` : `Last synced ${tLabel}`);
+              return `
+                <div class="host-row" style="flex-direction:row; justify-content:space-between; align-items:center; padding:13px 16px;">
+                  <div style="display:flex; flex-direction:column; gap:4px;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                      <span class="dot ${h.online ? 'green' : ''}"></span>
+                      <strong style="font-size:14px;">${h.id}</strong>
+                      ${h.isSelf ? `<span class="tag muted">${lang === "zh" ? "本机" : "This Device"}</span>` : ""}
+                      <span style="font-size:12px; color:var(--fg-muted);">${statusTxt}</span>
+                    </div>
+                    <div style="padding-left:15px; font-size:12px; color:var(--fg-muted);">${subtitle}</div>
                   </div>
                   <div style="display:flex; align-items:center; gap:8px;">
-                    <span class="tag muted" style="font-family:var(--mono);">${h.latency}</span>
-                    <span class="tag green">✓ ${state.sha}</span>
+                    ${h.online ? `<button class="btn sm ghost simHostPushBtn" type="button">${lang === "zh" ? "立即同步" : "Sync Now"}</button>` : ""}
+                    <span style="font-size:12px; color:var(--fg-muted);">${lang === "zh" ? "管理 ›" : "Manage ›"}</span>
                   </div>
                 </div>
-                <div class="host-meta">${h.os} · ${lang === "zh" ? "可用模型：" : "Models: "}${h.models.join(", ")}</div>
-              </div>
-            `).join("")}
+              `;
+            }).join("")}
           </div>
         `;
+        canvas.querySelectorAll(".simHostPushBtn").forEach((b) => {
+          b.addEventListener("click", runPublishSimulation);
+        });
       } else if (state.tab === "settings") {
+        // 1:1 SettingsView (Auto-Sync + Config Repo with standalone private SHA + Upstream Inheritance card)
         titleEl.textContent = lang === "zh" ? "同步设置" : "Sync Settings";
-        badgeEl.textContent = "Hub Policy";
-        headRight.innerHTML = `<span class="tag green">${lang === "zh" ? "内置 sync.py 已就绪" : "Bundled sync.py Ready"}</span>`;
+        badgeEl.style.display = "none";
+        headRight.innerHTML = "";
 
         canvas.innerHTML = `
-          <div class="repo-card-hi">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
-              <strong style="font-size:15px;">${lang === "zh" ? "配置仓库（Git）" : "Config Repository (Git)"}</strong>
-              <span class="tag ${state.emptyRepoBootstrapped ? 'green' : 'indigo'}">${state.emptyRepoBootstrapped ? (lang === "zh" ? "✓ 已自动初始化 Starter 套件" : "✓ Starter Kit Bootstrapped") : (lang === "zh" ? "支持空仓库一键初始化" : "Empty Repo 1-Click Init")}</span>
+          <div style="display:flex; flex-direction:column; gap:14px; max-width:760px;">
+            <div class="panel-card">
+              <div class="panel-head"><span>${lang === "zh" ? "自动同步" : "Automatic Sync"}</span></div>
+              <div class="form-row">
+                <div>
+                  <strong style="font-size:13.5px; display:block;">${lang === "zh" ? "自动同步到在线设备" : "Auto-sync online devices"}</strong>
+                  <span style="font-size:12px; color:var(--fg-muted);">${lang === "zh" ? "设备上线与定时检查时自动同步" : "Auto-syncs online devices on connect and on schedule"}</span>
+                </div>
+                <button class="btn sm ${state.autoSync ? 'primary' : ''}" id="simAutoToggle" type="button">${state.autoSync ? (lang === "zh" ? "已开启" : "Enabled") : (lang === "zh" ? "已关闭" : "Off")}</button>
+              </div>
             </div>
-            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
-              <input id="simRepoInput" class="form-input" style="flex:1; min-width:240px;" value="${escapeHtml(state.repoUrl)}" />
-              <button class="btn primary sm" id="simInitRepoBtn" type="button">${lang === "zh" ? "模拟一键初始化空仓库" : "Simulate 1-Click Init"}</button>
-            </div>
-            <div style="font-size:12.5px; color:var(--fg-muted);">
-              ${state.emptyRepoBootstrapped
-                ? (lang === "zh" ? "✓ 已写入极简 profiles.json（extends: Scrates1/paseo-engineering · 语言包：简体中文），上游更新自动跟随，随时可按条目转为私有覆写！" : "✓ Wrote thin profiles.json (extends: Scrates1/paseo-engineering · locale: en) — unmodified items auto-update with upstream while custom edits stay private!")
-                : (lang === "zh" ? "首次使用只需新建空私有仓库，默认一键继承 Scrates1/paseo-engineering（也可选极简独立模式适配纯内网）。" : "First-time setup: connect an empty private Git repo and inherit Scrates1/paseo-engineering in 1 click (or choose Minimal Standalone for air-gapped intranets).")}
-            </div>
-          </div>
 
-          <div class="panel-card" style="padding:16px; margin-bottom:14px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px;">
-              <strong style="font-size:14.5px;">${lang === "zh" ? "上游继承（extends）" : "Upstream Inheritance (extends)"}</strong>
-              <span class="tag green">✓ Scrates1/paseo-engineering · main · #53eeda8</span>
+            <div class="panel-card">
+              <div class="panel-head">
+                <span>${lang === "zh" ? "配置仓库（Git）" : "Config Repository (Git)"}</span>
+                <span style="display:inline-flex; align-items:center; gap:6px; color:var(--fg-muted);">
+                  <span class="dot green"></span>${lang === "zh" ? `已连接 · ${state.sha}` : `Connected · ${state.sha}`}
+                </span>
+              </div>
+              <div style="padding:12px 14px; display:flex; gap:8px; flex-wrap:wrap;">
+                <input id="simRepoInput" class="form-input" style="flex:1; min-width:240px;" value="${escapeHtml(state.repoUrl)}" />
+                <button class="btn sm" id="simInitRepoBtn" type="button">${lang === "zh" ? "测试并刷新" : "Test & Refresh"}</button>
+              </div>
             </div>
-            <div style="font-size:12.5px; color:var(--fg-muted);">
-              ${lang === "zh" ? "限制 maxDepth = 1 供应链边界；上游离线时自动回退本地缓存镜像，绝不阻塞私有修改提交。" : "Strict maxDepth = 1 supply-chain boundary; falls back cleanly to cached upstream mirror when offline without blocking private commits."}
-            </div>
-          </div>
 
-          <div class="panel-card" style="padding:16px; display:flex; flex-direction:row; justify-content:space-between; align-items:center; gap:14px;">
-            <div>
-              <strong style="font-size:14.5px; display:block; margin-bottom:4px;">${lang === "zh" ? "自动同步到在线设备（每 15 分钟）" : "Auto-sync to Online Devices (Every 15m)"}</strong>
-              <span style="font-size:13px; color:var(--fg-muted);">${lang === "zh" ? "由 Hub 统一轮询并增量直推，目标机无需运行任何后台守护任务。" : "Driven strictly by the Hub host; target machines run zero background daemons."}</span>
+            <div class="panel-card">
+              <div class="panel-head">
+                <span>${lang === "zh" ? "上游继承" : "Upstream Inheritance"}</span>
+                <span style="display:inline-flex; align-items:center; gap:6px; color:var(--fg-muted);">
+                  <span class="dot green"></span>${lang === "zh" ? "已同步" : "Synced"}
+                </span>
+              </div>
+              <div class="form-row">
+                <div>
+                  <strong style="font-size:13px; display:block;">github.com/Scrates1/paseo-engineering · main · ${state.upstreamSha}</strong>
+                  <div style="display:flex; gap:6px; margin-top:5px;">
+                    <span class="tag muted">${lang === "zh" ? "8 项跟随上游" : "8 Inherited"}</span>
+                    <span class="tag accent">${lang === "zh" ? "1 项已覆写" : "1 Overridden"}</span>
+                  </div>
+                </div>
+                <div class="seg-ctrl">
+                  <button class="seg-btn ${state.upstreamLocale === 'en' ? 'active' : ''}" type="button" data-uloc="en">English</button>
+                  <button class="seg-btn ${state.upstreamLocale === 'zh-CN' ? 'active' : ''}" type="button" data-uloc="zh-CN">简体中文</button>
+                </div>
+              </div>
             </div>
-            <button class="btn sm ${state.autoSync ? 'primary' : ''}" id="simAutoToggle" type="button">${state.autoSync ? "ON" : "OFF"}</button>
           </div>
         `;
 
@@ -1925,13 +2036,19 @@
         });
         document.getElementById("simInitRepoBtn").addEventListener("click", () => {
           state.emptyRepoBootstrapped = true;
-          state.sha = "#1b9e40a";
           renderSimulator();
         });
         document.getElementById("simAutoToggle").addEventListener("click", () => {
           state.autoSync = !state.autoSync;
           state.dirty = true;
           renderSimulator();
+        });
+        canvas.querySelectorAll("[data-uloc]").forEach((b) => {
+          b.addEventListener("click", () => {
+            state.upstreamLocale = b.getAttribute("data-uloc");
+            state.dirty = true;
+            renderSimulator();
+          });
         });
       }
     }
@@ -1940,29 +2057,29 @@
       if (state.publishing) return;
       state.publishing = true;
       state.publishStage = 1;
-      state.hostProgress = [0, 0, 0];
+      state.hostStates = [0, 0, 0];
       renderSimulator();
 
       setTimeout(() => {
         const hex = Math.floor(Math.random() * 0xfffffff).toString(16).padStart(7, "0");
         state.sha = `#${hex}`;
         state.publishStage = 2;
-        state.hostProgress = [38, 25, 18];
+        state.hostStates = [1, 1, 0];
         renderSimulator();
-      }, 550);
+      }, 500);
 
       setTimeout(() => {
-        state.hostProgress = [100, 74, 58];
+        state.hostStates = [2, 1, 1];
         renderSimulator();
-      }, 1050);
+      }, 950);
 
       setTimeout(() => {
-        state.hostProgress = [100, 100, 100];
+        state.hostStates = [2, 2, 2];
         state.publishing = false;
         state.publishStage = 3;
         state.dirty = false;
         renderSimulator();
-      }, 1600);
+      }, 1450);
     }
 
     document.querySelectorAll(".rail-btn").forEach((btn) => {
@@ -1973,6 +2090,7 @@
       });
     });
 
+    document.getElementById("simRailSyncAllBtn").addEventListener("click", runPublishSimulation);
     document.getElementById("simPublishBtn").addEventListener("click", runPublishSimulation);
     document.getElementById("simResetBtn").addEventListener("click", () => {
       state = makeInitialState();

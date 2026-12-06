@@ -117,7 +117,7 @@ export function RolesView({
         style={{
           flexDirection: compact ? "column" : "row",
           justifyContent: "space-between",
-          alignItems: compact ? "stretch" : "flex-start",
+          alignItems: compact ? "stretch" : reorder.active ? "flex-start" : "center",
           gap: 10,
         }}
       >
@@ -145,9 +145,11 @@ export function RolesView({
               />
             )}
           </View>
-          <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
-            {reorder.active ? t("roles.reorderHint") : t("roles.subtitleDefault")}
-          </Text>
+          {reorder.active && (
+            <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
+              {t("roles.reorderHint")}
+            </Text>
+          )}
         </View>
 
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
@@ -422,16 +424,12 @@ export function RolesView({
                   }),
                 );
               }
-              if (!reorder.active) {
-                if (summary.attentionHosts.length > 0) {
-                  subtitleParts.push(
-                    t("roles.hostsNeedFallbackModel", {
-                      hosts: summary.attentionHosts.join(t("common.listJoinSeparator")),
-                    }),
-                  );
-                } else if (summary.adaptedCount > 0) {
-                  subtitleParts.push(t("roles.someHostsCustomModel"));
-                }
+              if (!reorder.active && summary.attentionHosts.length > 0) {
+                subtitleParts.push(
+                  t("roles.hostsNeedFallbackModel", {
+                    hosts: summary.attentionHosts.join(t("common.listJoinSeparator")),
+                  }),
+                );
               }
 
               if (reorder.active) {

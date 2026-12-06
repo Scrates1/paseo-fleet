@@ -2,11 +2,9 @@ import React from "react";
 import { Pressable, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { formatProviderLabel } from "../shared/remote-ops.ts";
 import {
   compareIsoTime,
   formatLocalTime,
-  shortSha,
   type HostBusyState,
   type HostNote,
   type HostViewModel,
@@ -20,7 +18,7 @@ import {
 import {
   ActionButton,
   QuietTag,
-  StatusIndicator,
+  toneColor,
   type BadgeTone,
 } from "./ui-primitives.tsx";
 
@@ -43,11 +41,6 @@ export interface HostRowProps {
   onToggleExclude: (exclude: boolean) => void;
 }
 
-function shortRoleLabel(name: string): string {
-  const parts = name.split("·");
-  return parts.length > 1 ? parts[parts.length - 1].trim() : name;
-}
-
 export function deriveHostStatusPresentation(
   model: HostViewModel,
   busyThis: HostBusyState | undefined,
@@ -67,7 +60,6 @@ export function deriveHostStatusPresentation(
     excluded,
     hubPushPaused,
     hasDeployment,
-    targetRev,
     sourceRev,
     versionBehind,
     hasFailure,
@@ -117,11 +109,7 @@ export function deriveHostStatusPresentation(
         ? tr("devices.statusError")
         : h.status === "disabled"
           ? tr("devices.statusDisabled")
-          : hasDeployment
-            ? sourceRev
-              ? tr("devices.row.offlineWithRev", { sha: shortSha(sourceRev) ?? sourceRev })
-              : tr("devices.row.offlineSynced")
-            : tr("devices.statusOffline");
+          : tr("devices.statusOffline");
     statusTone = h.status === "error" ? "danger" : "neutral";
     quietStatusText = h.status !== "error";
   } else if (allZeroCandidates) {
@@ -144,18 +132,15 @@ export function deriveHostStatusPresentation(
     statusTone = "danger";
   } else if (versionBehind) {
     statusText = hubPushPaused
-      ? tr("devices.row.pausedBehindRev", { sha: shortSha(sourceRev) ?? "" })
-      : tr("devices.row.updateAvailableRev", {
-          from: shortSha(sourceRev) ?? "",
-          to: shortSha(targetRev) ?? "",
-        });
+      ? tr("devices.statusPausedBehind")
+      : tr("devices.statusBehind");
     statusTone = hubPushPaused ? "neutral" : "warning";
     quietStatusText = hubPushPaused;
   } else if (driftedRoles.length > 0) {
     statusText = tr("devices.row.localModelInvalid");
     statusTone = "warning";
   } else if (isConfirmedSynced) {
-    statusText = tr("devices.row.syncedRev", { sha: shortSha(sourceRev) ?? "" });
+    statusText = tr("devices.statusSynced");
     statusTone = "success";
     quietStatusText = true;
   } else if (autoAdaptableBlockers.length > 0) {
@@ -168,16 +153,10 @@ export function deriveHostStatusPresentation(
     });
     statusTone = "warning";
   } else if (hasDeployment && sourceRev) {
-    statusText = tr("devices.row.localRevPendingCheck", { sha: shortSha(sourceRev) ?? sourceRev });
+    statusText = tr("devices.statusUnconfirmed");
     statusTone = "accent";
   } else if (hasDeployment) {
-    statusText =
-      live && allRolesHealthy
-        ? tr("devices.row.rolesReadyPendingRev", {
-            ready: rolesReadyCount,
-            total: expectedRolesCount,
-          })
-        : tr("devices.row.pendingVersionSync");
+    statusText = tr("devices.row.pendingVersionSync");
     statusTone = "accent";
   }
 
@@ -235,22 +214,20 @@ export function HostRow(props: HostRowProps) {
   const { statusText, statusTone, quietStatusText, allZeroCandidates } =
     deriveHostStatusPresentation(model, busyThis, t);
 
-  // Presence dot on left edge
+  // Single presence/health dot on left edge
   const presenceColor = excluded
     ? colors.foregroundMuted
     : h.status === "error"
       ? colors.statusDanger
-      : busyThis || h.autoAligning || (!h.hasRealServerId && h.status === "connecting")
-        ? colors.accent
-        : online
-          ? colors.statusSuccess
-          : colors.foregroundMuted;
+      : !online && !busyThis && !h.autoAligning && h.hasRealServerId
+        ? colors.foregroundMuted
+        : toneColor(statusTone, colors);
 
   // Context-aware single quick action (omitted when host is offline/connecting/auto-aligning)
   let quickAction: {
     label: string;
     testActionLabel: string;
-    variant: "primary" | "secondary";
+    variant: "primary" | "secondary" | "ghost";
     disabled: boolean;
     onPress: () => void;
   } | null = null;
@@ -321,14 +298,15 @@ export function HostRow(props: HostRowProps) {
       quickAction = {
         label: hasDeployment && !sourceRev ? t("devices.row.syncShortAction") : t("devices.syncNow"),
         testActionLabel: t("devices.syncNow"),
-        variant: "secondary",
+        variant: model.isConfirmedSynced ? "ghost" : "secondary",
         disabled: hostLocked,
         onPress: onPush,
       };
     }
   }
 
-  // Difference-first concise subtitle (single timestamp, zero duplication)
+  // Calm, zero-noise subtitle: healthy devices stay quiet; offline devices show muted trace only
+  const lastActivityIso = r?.lastSyncAt ?? r?.lastObservedAt;
   const timeSummary = r?.lastSyncAt
     ? t("devices.row.lastSyncAt", { time: formatLocalTime(r.lastSyncAt, t, locale) })
     : r?.lastObservedAt
@@ -339,10 +317,25 @@ export function HostRow(props: HostRowProps) {
   let subtitleColor = colors.foregroundMuted;
   let subtitleMaxLines = 1;
 
-  if (h.status === "error" && h.errorMessage) {
+  if (excluded) {
+    subtitleText = t("devices.row.excludedSubtitle");
+  } else if (h.status === "error" && h.errorMessage) {
     subtitleText = t("devices.row.connectFailedPrefix", { error: h.errorMessage });
     subtitleColor = colors.statusDanger;
     subtitleMaxLines = 2;
+  } else if (!h.hasRealServerId) {
+    subtitleText = t("devices.row.waitingFirstConnect");
+  } else if (!online) {
+    if (hasFailure) {
+      subtitleText = lastActivityIso
+        ? t("devices.row.offlineLastSyncIncomplete", {
+            time: formatLocalTime(lastActivityIso, t, locale),
+          })
+        : t("devices.row.offlineLastSyncIncompleteNoTime");
+    } else {
+      subtitleText = timeSummary;
+    }
+    subtitleColor = colors.foregroundMuted;
   } else if (h.autoAligning) {
     subtitleText = t("devices.row.autoAligningSubtitle");
     subtitleColor = colors.accent;
@@ -351,9 +344,15 @@ export function HostRow(props: HostRowProps) {
     r?.lastError &&
     !(note && !note.ok && compareIsoTime(note.at, r?.lastObservedAt) >= 0)
   ) {
+    const isModelBlockerErr =
+      /缺少可用模型|默认\s*Provider\s*不可用|MODEL_OVERRIDE_REQUIRED/i.test(r.lastError);
     const displayErr = needsAnchorConfirmation
       ? t("errors.fleet.anchorNeededBatch")
-      : localizeServerMessage(r.lastError, "errors.fleet.genericPushFailed", t);
+      : isModelBlockerErr
+        ? unresolvedModelBlockers.length > 0
+          ? t("devices.row.needLocalModels", { count: unresolvedModelBlockers.length })
+          : t("devices.row.onlineModelsMissingShort")
+        : localizeServerMessage(r.lastError, "errors.fleet.genericPushFailed", t);
     subtitleText = `${displayErr}${t("common.dotSeparator")}${timeSummary}`;
     subtitleColor = needsAnchorConfirmation ? colors.statusWarning : colors.statusDanger;
     subtitleMaxLines = 2;
@@ -366,7 +365,7 @@ export function HostRow(props: HostRowProps) {
   } else if (hasPendingOverrideEdits) {
     subtitleText = t("devices.row.pendingOverridesSubtitle");
     subtitleColor = colors.accent;
-  } else if (inspectState?.state === "error" && online) {
+  } else if (inspectState?.state === "error") {
     subtitleText = t("devices.row.inspectErrorSubtitle", {
       error: inspectState.error ?? t("devices.row.pleaseRetry"),
       time: timeSummary,
@@ -374,73 +373,22 @@ export function HostRow(props: HostRowProps) {
     subtitleColor = colors.statusWarning;
   } else {
     const parts: string[] = [];
-    if (excluded) {
-      parts.push(t("devices.row.excludedSubtitle"));
-    } else if (!h.hasRealServerId) {
-      parts.push(t("devices.row.waitingFirstConnect"));
-    } else {
-      if (hubPushPaused) parts.push(t("devices.row.autoSyncPausedTag"));
-      if (live) {
-        if (adaptedRoles.length > 0) {
-          const providerLabelMap = new Map(
-            (live.providers ?? []).map((p) => [p.id, p.label]),
-          );
-          const preview = adaptedRoles
-            .slice(0, 2)
-            .map((role) => {
-              const provId = role.actualProvider ?? role.expectedProvider;
-              const catalogModel = (live.catalog?.[provId] ?? []).find(
-                (m: any) => m?.id === role.actualModel,
-              );
-              const modelDisplay =
-                (typeof catalogModel?.label === "string" && catalogModel.label.trim()) ||
-                role.actualModel ||
-                "";
-              const isCrossProvider = Boolean(
-                role.actualProvider && role.actualProvider !== role.expectedProvider,
-              );
-              if (isCrossProvider && role.actualProvider) {
-                const provDisplay = formatProviderLabel(
-                  role.actualProvider,
-                  providerLabelMap.get(role.actualProvider),
-                );
-                return `${shortRoleLabel(role.name)} → ${provDisplay} / ${modelDisplay}`;
-              }
-              return `${shortRoleLabel(role.name)} → ${modelDisplay}`;
-            })
-            .join(t("common.listJoinSeparator"));
-          const more =
-            adaptedRoles.length > 2
-              ? t("devices.row.adaptedMoreSuffix", { count: adaptedRoles.length })
-              : "";
-          parts.push(
-            t("devices.row.rolesReadyAdapted", {
-              ready: rolesReadyCount,
-              total: expectedRolesCount,
-              preview,
-              more,
-            }),
-          );
-        } else if (allRolesHealthy) {
-          parts.push(
-            t("devices.row.rolesReadyAllDefault", {
-              ready: rolesReadyCount,
-              total: expectedRolesCount,
-            }),
-          );
-        } else {
-          parts.push(
-            t("devices.row.rolesReadyBasic", {
-              ready: rolesReadyCount,
-              total: expectedRolesCount,
-            }),
-          );
-        }
-      } else if (note && note.ok) {
-        parts.push(note.text);
+    if (hubPushPaused) parts.push(t("devices.row.autoSyncPausedTag"));
+    if (live) {
+      if (adaptedRoles.length > 0) {
+        parts.push(t("devices.row.customModelsSummary", { count: adaptedRoles.length }));
+      } else if (!allRolesHealthy) {
+        parts.push(
+          t("devices.row.rolesReadyBasic", {
+            ready: rolesReadyCount,
+            total: expectedRolesCount,
+          }),
+        );
       }
-      parts.push(timeSummary);
+    } else if (note && note.ok) {
+      parts.push(note.text);
     }
+    parts.push(timeSummary);
     subtitleText = parts.join(t("common.dotSeparator"));
   }
 
@@ -493,19 +441,16 @@ export function HostRow(props: HostRowProps) {
             {h.label}
           </Text>
           {h.isSelf && <QuietTag text={t("common.thisDevice")} colors={colors} />}
-          <StatusIndicator
-            text={statusText}
-            tone={statusTone}
-            quietText={quietStatusText}
-            colors={colors}
-          />
-          {adaptedRoles.length > 0 && !excluded && online && !busyThis && !h.autoAligning && (
-            <QuietTag
-              text={t("devices.row.customOverrideCount", { count: adaptedRoles.length })}
-              tone="accent"
-              colors={colors}
-            />
-          )}
+          <Text
+            style={{
+              fontSize: 12,
+              lineHeight: 16,
+              fontWeight: quietStatusText ? "500" : "600",
+              color: quietStatusText ? colors.foregroundMuted : toneColor(statusTone, colors),
+            }}
+          >
+            {statusText}
+          </Text>
         </View>
 
         <Text

@@ -947,7 +947,7 @@ export function SettingsView({
               />
               {savedRepoConfigured && kit?.baseRevision && (
                 <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>
-                  {`${shortRepo(kit.repository)} · #${shortSha(kit.effectiveRevision ?? kit.baseRevision)}${
+                  {`${shortRepo(kit.repository)} · #${shortSha(kit.baseRevision)}${
                     kit.fetchedAt ? ` · ${formatLocalTime(kit.fetchedAt, t, locale)}` : ""
                   }`}
                 </Text>
@@ -1203,9 +1203,7 @@ export function SettingsView({
                 kit.upstream?.stale
                   ? t("upstream.statusCachedOffline")
                   : kit.upstream?.revision
-                    ? t("upstream.statusSynced", {
-                        sha: shortSha(kit.upstream.revision) ?? kit.upstream.revision,
-                      })
+                    ? t("devices.statusSynced")
                     : t("upstream.statusUnreachable")
               }
               tone={
@@ -1620,21 +1618,16 @@ export function SettingsView({
 
   return (
     <View style={{ gap: 16, width: "100%", maxWidth: compact ? undefined : 920 }}>
-      <View style={{ gap: 4 }}>
-        <Text
-          style={{
-            fontSize: 20,
-            lineHeight: 26,
-            fontWeight: "600",
-            color: colors.foreground,
-          }}
-        >
-          {t("settings.title")}
-        </Text>
-        <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
-          {t("settings.subtitleDefault")}
-        </Text>
-      </View>
+      <Text
+        style={{
+          fontSize: 20,
+          lineHeight: 26,
+          fontWeight: "600",
+          color: colors.foreground,
+        }}
+      >
+        {t("settings.title")}
+      </Text>
 
       {postConnectBanner && savedRepoConfigured && !needsInit && (
         <InlineBanner

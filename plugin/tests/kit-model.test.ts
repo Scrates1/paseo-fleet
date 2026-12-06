@@ -475,7 +475,7 @@ test('computeRoleFleetSummary distinguishes all-synced, adapted per-host dots, a
     mkHost('s2', 'win', true, { id: 'r1', state: 'synced' }),
   ]);
   assert.equal(allSynced.tone, 'success');
-  assert.equal(allSynced.summaryText, '全部 2 台一致');
+  assert.equal(allSynced.summaryText, '2 台已同步');
 
   const mixed = computeRoleFleetSummary(role, [
     mkHost('s1', 'hub', true, { id: 'r1', state: 'synced' }),
@@ -483,7 +483,7 @@ test('computeRoleFleetSummary distinguishes all-synced, adapted per-host dots, a
   ]);
   assert.equal(mixed.tone, 'warning');
   assert.equal(mixed.adaptedCount, 1);
-  assert.equal(mixed.summaryText, '1 台默认 · 1 台单独配置');
+  assert.equal(mixed.summaryText, '1 台默认 · 1 台独立模型');
 
   const blocked = computeRoleFleetSummary(role, [
     mkHost('s1', 'hub', true, { id: 'r1', state: 'synced' }),

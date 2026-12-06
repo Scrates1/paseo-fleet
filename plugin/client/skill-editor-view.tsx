@@ -492,106 +492,74 @@ export function SkillEditorBody({
   const hPad = compact ? 14 : 28;
 
   const provenanceBanner =
-    !isCreate && existingSkill && writable ? (
-      isUpstreamSkill ? (
-        isDirty ? (
-          <InlineBanner
-            tone="accent"
-            title={t("provenance.willSaveAsOverrideTitle")}
-            message={t("provenance.willSaveSkillOverrideBody")}
+    !isCreate && existingSkill && writable && isUpstreamSkill && isDirty ? (
+      <InlineBanner
+        tone="accent"
+        title={t("provenance.willSaveAsOverrideTitle")}
+        message={t("provenance.willSaveSkillOverrideBody")}
+        colors={colors}
+        actions={
+          <ActionButton
+            label={t("provenance.discardSharedChanges")}
+            variant="secondary"
+            size="sm"
+            onPress={() => {
+              setSkillMd(existingSkill.skillMd);
+              setFormError(null);
+            }}
             colors={colors}
-            actions={
-              <ActionButton
-                label={t("provenance.discardSharedChanges")}
-                variant="secondary"
-                size="sm"
-                onPress={() => {
-                  setSkillMd(existingSkill.skillMd);
-                  setFormError(null);
-                }}
-                colors={colors}
-              />
-            }
           />
-        ) : (
-          <InlineBanner
-            tone="neutral"
-            title={t("provenance.inheritedDetail")}
-            message={t("provenance.inheritedSkillNotice")}
-            colors={colors}
-            actions={
-              <>
-                {effectiveMode === "preview" ? (
-                  <ActionButton
-                    label={t("provenance.editAsOverride")}
-                    variant="secondary"
-                    size="sm"
-                    onPress={() => {
-                      userSelectedModeRef.current = true;
-                      setEditorMode(canSplit ? "split" : "edit");
-                    }}
-                    colors={colors}
-                  />
-                ) : (
-                  <ActionButton
-                    label={t("provenance.freezeAsOverride")}
-                    variant="secondary"
-                    size="sm"
-                    disabled={publish.isRunning}
-                    onPress={() => void executeSave(syncableHosts.length > 0, true)}
-                    colors={colors}
-                  />
-                )}
-                {onDuplicateSkill && (
-                  <ActionButton
-                    label={t("provenance.duplicateAsPrivate")}
-                    variant="ghost"
-                    size="sm"
-                    disabled={publish.isRunning}
-                    onPress={() => onDuplicateSkill(existingSkill)}
-                    colors={colors}
-                  />
-                )}
-              </>
-            }
-          />
-        )
-      ) : isOverrideSkill ? (
-        <InlineBanner
-          tone="accent"
-          title={t("provenance.overrideDetail")}
-          message={t("provenance.overrideDetachedNotice")}
-          colors={colors}
-          actions={
-            <>
-              <ActionButton
-                label={t("provenance.resetToUpstream")}
-                variant="secondary"
-                size="sm"
-                disabled={publish.isRunning}
-                onPress={() => setConfirmAction("reset")}
-                colors={colors}
-              />
-              {onDuplicateSkill && (
-                <ActionButton
-                  label={t("provenance.duplicateAsPrivate")}
-                  variant="ghost"
-                  size="sm"
-                  disabled={publish.isRunning}
-                  onPress={() => onDuplicateSkill(existingSkill)}
-                  colors={colors}
-                />
-              )}
-            </>
-          }
-        />
-      ) : null
+        }
+      />
     ) : null;
 
   const headerRight = !publish.isActive ? (
     <>
       {activeDirty && (
         <StatusIndicator text={t("common.unsavedChanges")} tone="accent" colors={colors} />
+      )}
+      {!isCreate && existingSkill && writable && isUpstreamSkill && !isDirty && (
+        effectiveMode === "preview" ? (
+          <ActionButton
+            label={t("provenance.editAsOverride")}
+            variant="secondary"
+            size="sm"
+            onPress={() => {
+              userSelectedModeRef.current = true;
+              setEditorMode(canSplit ? "split" : "edit");
+            }}
+            colors={colors}
+          />
+        ) : (
+          <ActionButton
+            label={t("provenance.freezeAsOverride")}
+            variant="secondary"
+            size="sm"
+            disabled={publish.isRunning}
+            onPress={() => void executeSave(syncableHosts.length > 0, true)}
+            colors={colors}
+          />
+        )
+      )}
+      {!isCreate && existingSkill && writable && isOverrideSkill && (
+        <ActionButton
+          label={t("provenance.resetToUpstream")}
+          variant="secondary"
+          size="sm"
+          disabled={publish.isRunning}
+          onPress={() => setConfirmAction("reset")}
+          colors={colors}
+        />
+      )}
+      {!isCreate && existingSkill && writable && onDuplicateSkill && (isUpstreamSkill || isOverrideSkill) && (
+        <ActionButton
+          label={t("provenance.duplicateAsPrivate")}
+          variant="ghost"
+          size="sm"
+          disabled={publish.isRunning}
+          onPress={() => onDuplicateSkill(existingSkill)}
+          colors={colors}
+        />
       )}
       {writable ? (
         <View
@@ -1207,9 +1175,6 @@ export function SkillEditorBody({
           {readOnlyOrTrialBanner}
           {provenanceBanner}
           {skillNameSection}
-          <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
-            {t("skillEdit.splitHint")}
-          </Text>
 
           <View style={{ flex: 1, minHeight: 0, flexDirection: "row", gap: 16 }}>
             {/* Left Split Pane: Markdown Source */}
@@ -1322,9 +1287,6 @@ export function SkillEditorBody({
           {readOnlyOrTrialBanner}
           {provenanceBanner}
           {skillNameSection}
-          <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
-            {t("skillEdit.singlePaneHint")}
-          </Text>
 
           <View
             style={{

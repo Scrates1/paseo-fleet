@@ -6655,3 +6655,159 @@ test('Wave 2 P1-7, P1-8, P1-9 & P1-10: Native SettingsScreen Studio CTA, DeviceM
     (globalThis as any).__uiHook.locale = prevLocale;
   }
 });
+
+test('UX Information Density: HostRow hides composite SHA, keeps healthy rows quiet, summarizes custom models cleanly, and shows muted trace on offline failure', () => {
+  const compositeRev = `${'5ac449d'.padEnd(40, '0')}+${'28b3680'.padEnd(40, '0')}`;
+  const policy = PolicySchema.parse({ repository: TEST_REPO });
+  const makeRoleStatus = (id: string, adapted = false) => ({
+    id,
+    name: `Role ${id}`,
+    expectedProvider: 'codex',
+    expectedModel: 'gpt-5.4',
+    installed: true,
+    actualProvider: adapted ? 'antigravity' : 'codex',
+    actualModel: adapted ? 'gemini-2.5-pro' : 'gpt-5.4',
+    state: adapted ? ('adapted' as const) : ('synced' as const),
+    defaultAvailable: true,
+    autoMatch: null,
+  });
+
+  // 1. Healthy all-default host: single status dot, no composite SHA, no "角色就绪 · 全部默认"
+  const healthyDefaultVm = deriveHostViewModel({
+    host: { serverId: 'srv_ok', hasRealServerId: true, label: 'mac-studio', status: 'online', isSelf: false, registrationId: 'r_ok' },
+    observation: {
+      serverId: 'srv_ok',
+      installedDigest: 'd1',
+      sourceRevision: compositeRev,
+      targetRevision: compositeRev,
+      syncMode: 'hub_push',
+      status: 'applied',
+      lastSyncAt: '2026-12-06T15:00:00Z',
+    },
+    live: {
+      inspectedAt: '2026-12-06T15:00:05Z',
+      installedDigest: 'd1',
+      skillMounted: true,
+      mcpEnabled: true,
+      roleStatuses: [makeRoleStatus('r1'), makeRoleStatus('r2')],
+      detectedOverrides: {},
+      blockers: [],
+      catalog: {},
+    },
+    inspectState: { state: 'ready' },
+    policy,
+    hubProfilesCount: 2,
+    fleetTargetRevision: compositeRev,
+    fleetTargetObservedAt: '2026-12-06T15:00:00Z',
+  });
+  states = [];
+  expectedHookOrder = null;
+  const okTree = render(HostRow, {
+    model: healthyDefaultVm,
+    index: 0,
+    compact: false,
+    colors: FALLBACK_COLORS,
+    policySaving: false,
+    busyThis: undefined,
+    batchBusy: false,
+    note: undefined,
+    onOpenManage: () => {},
+    onPush: () => {},
+    onInspect: () => {},
+    onToggleExclude: () => {},
+  });
+  const okTxt = textOf(okTree);
+  const okDots = collect(okTree, (el) => el.type === 'View' && el.props?.style?.borderRadius === 999);
+  assert.equal(okDots.length, 1, 'HostRow must render only a single status dot');
+  assert.match(okTxt, /已同步/);
+  assert.doesNotMatch(okTxt, /5ac449d|28b3680/, 'HostRow must not leak composite SHA');
+  assert.doesNotMatch(okTxt, /角色就绪|全部默认/);
+  assert.match(okTxt, /上次同步/);
+
+  // 2. Healthy host with custom overrides: concise count summary without repeating tag or role->model dump
+  const adaptedVm = deriveHostViewModel({
+    host: { serverId: 'srv_ad', hasRealServerId: true, label: 'win-box', status: 'online', isSelf: false, registrationId: 'r_ad' },
+    observation: {
+      serverId: 'srv_ad',
+      installedDigest: 'd1',
+      sourceRevision: compositeRev,
+      targetRevision: compositeRev,
+      syncMode: 'hub_push',
+      status: 'applied',
+      lastSyncAt: '2026-12-06T15:00:00Z',
+    },
+    live: {
+      inspectedAt: '2026-12-06T15:00:05Z',
+      installedDigest: 'd1',
+      skillMounted: true,
+      mcpEnabled: true,
+      roleStatuses: [makeRoleStatus('r1', true), makeRoleStatus('r2', true)],
+      detectedOverrides: {},
+      blockers: [],
+      catalog: {},
+    },
+    inspectState: { state: 'ready' },
+    policy,
+    hubProfilesCount: 2,
+    fleetTargetRevision: compositeRev,
+    fleetTargetObservedAt: '2026-12-06T15:00:00Z',
+  });
+  const adaptedTxt = textOf(
+    render(HostRow, {
+      model: adaptedVm,
+      index: 1,
+      compact: false,
+      colors: FALLBACK_COLORS,
+      policySaving: false,
+      busyThis: undefined,
+      batchBusy: false,
+      note: undefined,
+      onOpenManage: () => {},
+      onPush: () => {},
+      onInspect: () => {},
+      onToggleExclude: () => {},
+    }),
+  );
+  assert.match(adaptedTxt, /2 个角色使用本机模型/);
+  assert.doesNotMatch(adaptedTxt, /gemini-2\.5-pro|项独立配置/);
+
+  // 3. Offline host with stale historical lastError: shows muted "上次同步未完成" without stale error wall
+  const offlineFailedVm = deriveHostViewModel({
+    host: { serverId: 'srv_off', hasRealServerId: true, label: 'old-node', status: 'offline', isSelf: false, registrationId: 'r_off' },
+    observation: {
+      serverId: 'srv_off',
+      installedDigest: 'd0',
+      sourceRevision: 'da5a043'.padEnd(40, '0'),
+      targetRevision: 'da5a043'.padEnd(40, '0'),
+      syncMode: 'hub_push',
+      status: 'failed',
+      lastError: '目标设备缺少可用模型（旧角色A、旧角色B），请先检查该设备的 Provider 登录状态',
+      lastSyncAt: '2026-12-03T02:19:00Z',
+    },
+    live: undefined,
+    inspectState: undefined,
+    policy,
+    hubProfilesCount: 2,
+    fleetTargetRevision: compositeRev,
+    fleetTargetObservedAt: '2026-12-06T15:00:00Z',
+  });
+  const offlineTxt = textOf(
+    render(HostRow, {
+      model: offlineFailedVm,
+      index: 2,
+      compact: false,
+      colors: FALLBACK_COLORS,
+      policySaving: false,
+      busyThis: undefined,
+      batchBusy: false,
+      note: undefined,
+      onOpenManage: () => {},
+      onPush: () => {},
+      onInspect: () => {},
+      onToggleExclude: () => {},
+    }),
+  );
+  assert.match(offlineTxt, /离线/);
+  assert.match(offlineTxt, /上次同步未完成/);
+  assert.doesNotMatch(offlineTxt, /旧角色A|Provider 登录状态|da5a043/);
+});

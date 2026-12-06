@@ -911,87 +911,25 @@ export function RoleEditBody({
     : existingRole?.name || String(roleForm.name ?? "").trim() || t("roleEdit.editFallbackTitle");
 
   const provenanceBanner =
-    !isCreate && existingRole && writable ? (
-      isUpstreamRole ? (
-        sharedDirty ? (
-          <InlineBanner
-            tone="accent"
-            title={t("provenance.willSaveAsOverrideTitle")}
-            message={t("provenance.willSaveAsOverrideBody")}
+    !isCreate && existingRole && writable && isUpstreamRole && sharedDirty ? (
+      <InlineBanner
+        tone="accent"
+        title={t("provenance.willSaveAsOverrideTitle")}
+        message={t("provenance.willSaveAsOverrideBody")}
+        colors={colors}
+        actions={
+          <ActionButton
+            label={t("provenance.discardSharedChanges")}
+            variant="secondary"
+            size="sm"
+            onPress={() => {
+              setRoleForm({ ...existingRole });
+              setFormError(null);
+            }}
             colors={colors}
-            actions={
-              <ActionButton
-                label={t("provenance.discardSharedChanges")}
-                variant="secondary"
-                size="sm"
-                onPress={() => {
-                  setRoleForm({ ...existingRole });
-                  setFormError(null);
-                }}
-                colors={colors}
-              />
-            }
           />
-        ) : (
-          <InlineBanner
-            tone="neutral"
-            title={t("provenance.inheritedDetail")}
-            message={t("provenance.inheritedEditNotice")}
-            colors={colors}
-            actions={
-              <>
-                <ActionButton
-                  label={t("provenance.convertToOverride")}
-                  variant="secondary"
-                  size="sm"
-                  disabled={publish.isRunning}
-                  onPress={() => void executeSave(syncableHosts.length > 0, true)}
-                  colors={colors}
-                />
-                {onDuplicateRole && (
-                  <ActionButton
-                    label={t("provenance.duplicateAsPrivate")}
-                    variant="ghost"
-                    size="sm"
-                    disabled={publish.isRunning}
-                    onPress={() => requestLeave({ kind: "duplicate", role: existingRole })}
-                    colors={colors}
-                  />
-                )}
-              </>
-            }
-          />
-        )
-      ) : isOverrideRole ? (
-        <InlineBanner
-          tone="accent"
-          title={t("provenance.overrideDetail")}
-          message={t("provenance.overrideDetachedNotice")}
-          colors={colors}
-          actions={
-            <>
-              <ActionButton
-                label={t("provenance.resetToUpstream")}
-                variant="secondary"
-                size="sm"
-                disabled={publish.isRunning}
-                onPress={() => setConfirmAction("reset")}
-                colors={colors}
-              />
-              {onDuplicateRole && (
-                <ActionButton
-                  label={t("provenance.duplicateAsPrivate")}
-                  variant="ghost"
-                  size="sm"
-                  disabled={publish.isRunning}
-                  onPress={() => requestLeave({ kind: "duplicate", role: existingRole })}
-                  colors={colors}
-                />
-              )}
-            </>
-          }
-        />
-      ) : null
+        }
+      />
     ) : null;
 
   const nameAndDefaultFields = (
@@ -1023,15 +961,7 @@ export function RoleEditBody({
       </View>
 
       <View style={{ gap: 6 }}>
-        <SectionHeader
-          title={t("roleEdit.defaultConfigSection")}
-          right={
-            <Text style={{ fontSize: 11, color: colors.foregroundMuted }}>
-              {t("roleEdit.defaultConfigHint")}
-            </Text>
-          }
-          colors={colors}
-        />
+        <SectionHeader title={t("roleEdit.defaultConfigSection")} colors={colors} />
         <HairlineList colors={colors}>
           <ModelConfigForm
             value={modelValue}
@@ -1280,6 +1210,26 @@ export function RoleEditBody({
   const headerRight = !publish.isActive ? (
     <>
       {hasUnsaved && <StatusIndicator text={t("common.unsavedChanges")} tone="accent" colors={colors} />}
+      {!isCreate && existingRole && writable && isUpstreamRole && !sharedDirty && (
+        <ActionButton
+          label={t("provenance.convertToOverride")}
+          variant="secondary"
+          size="sm"
+          disabled={publish.isRunning}
+          onPress={() => void executeSave(syncableHosts.length > 0, true)}
+          colors={colors}
+        />
+      )}
+      {!isCreate && existingRole && writable && isOverrideRole && (
+        <ActionButton
+          label={t("provenance.resetToUpstream")}
+          variant="secondary"
+          size="sm"
+          disabled={publish.isRunning}
+          onPress={() => setConfirmAction("reset")}
+          colors={colors}
+        />
+      )}
       {!isCreate && existingRole && writable && onDuplicateRole && (
         <ActionButton
           label={hasUpstream ? t("provenance.duplicateAsPrivate") : t("roleEdit.duplicateRole")}
@@ -1632,14 +1582,6 @@ export function RoleEditBody({
         </View>
       ) : (
         <>
-          <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
-            {isCreate
-              ? initialDraft
-                ? t("roleEdit.introDuplicate")
-                : t("roleEdit.introCreate")
-              : t("roleEdit.introEdit")}
-          </Text>
-
           {/* Direct Read-Only Trial Banner */}
           {!writable && !isCheckingWritable && isTrialMode && kit && (
             <InlineBanner

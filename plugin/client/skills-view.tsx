@@ -121,37 +121,32 @@ export function SkillsView({
         style={{
           flexDirection: compact ? "column" : "row",
           justifyContent: "space-between",
-          alignItems: compact ? "stretch" : "flex-start",
+          alignItems: compact ? "stretch" : "center",
           gap: 10,
         }}
       >
-        <View style={{ flex: compact ? undefined : 1, gap: 4 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <Text
-              style={{
-                fontSize: 20,
-                lineHeight: 26,
-                fontWeight: "600",
-                color: colors.foreground,
-              }}
-            >
-              {t("skills.title")}
-            </Text>
-            {revalidating && !loading && (
-              <StatusIndicator text={t("common.syncingLatest")} tone="accent" quietText colors={colors} />
-            )}
-            {!loading && kit && !writable && isCheckingWritable && (
-              <StatusIndicator
-                text={t("common.checkingWriteAccess")}
-                tone="neutral"
-                quietText
-                colors={colors}
-              />
-            )}
-          </View>
-          <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
-            {t("skills.subtitleDefault")}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <Text
+            style={{
+              fontSize: 20,
+              lineHeight: 26,
+              fontWeight: "600",
+              color: colors.foreground,
+            }}
+          >
+            {t("skills.title")}
           </Text>
+          {revalidating && !loading && (
+            <StatusIndicator text={t("common.syncingLatest")} tone="accent" quietText colors={colors} />
+          )}
+          {!loading && kit && !writable && isCheckingWritable && (
+            <StatusIndicator
+              text={t("common.checkingWriteAccess")}
+              tone="neutral"
+              quietText
+              colors={colors}
+            />
+          )}
         </View>
 
         {showCreateBtn && (

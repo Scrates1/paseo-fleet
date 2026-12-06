@@ -312,7 +312,8 @@ test("resolveUpstreamLocale, PM Canonical Glossary, structured error codes, and 
   assert.equal(tZh("nav.settings"), "同步设置");
 
   assert.equal(tEn("provenance.inheritedDetail"), "Inherited · Follows Upstream");
-  assert.equal(tZh("provenance.inherited"), "内置 · 跟随上游");
+  assert.equal(tZh("provenance.inherited"), "上游");
+  assert.equal(tZh("provenance.override"), "已覆写");
   assert.equal(tEn("provenance.overrideDetail"), "Private Override · Detached");
   assert.equal(tZh("provenance.overrideDetail"), "私有覆写 · 已脱离上游");
   assert.equal(tEn("provenance.saveAsOverride"), "Save as Private Override");

@@ -145,49 +145,46 @@ export function SettingsScreen(props?: SettingsScreenProps) {
     </SettingsSection>
   );
 
-  const saveSection = (
-    <SettingsSection title={t("settings.saveSectionTitle")}>
-      <SettingsCard>
-        <SettingsAction
-          label={
-            externalChanged
-              ? t("settings.externalChangedTitle")
-              : dirty
-                ? t("settings.dirtyTitle")
-                : t("settings.cleanTitle")
-          }
-          hint={
-            externalChanged
-              ? t("settings.externalChangedHint")
-              : dirty
-                ? t("settings.dirtyHint")
-                : t("settings.cleanHint")
-          }
-          error={displayedSaveError}
-          actionLabel={state.saving ? t("common.saving") : t("settings.saveChanges")}
-          disabled={!policy.canSave}
-          onPress={() => void policy.saveChanges()}
-        />
-        {dirty && !externalChanged && (
+  const saveSection =
+    dirty || externalChanged || Boolean(displayedSaveError) ? (
+      <SettingsSection title={t("settings.saveSectionTitle")}>
+        <SettingsCard>
           <SettingsAction
-            label={t("settings.discardDraftTitle")}
-            actionLabel={t("settings.discardDraftAction")}
-            disabled={state.saving}
-            onPress={policy.resetToSaved}
+            label={
+              externalChanged
+                ? t("settings.externalChangedTitle")
+                : t("settings.dirtyTitle")
+            }
+            hint={
+              externalChanged
+                ? t("settings.externalChangedHint")
+                : t("settings.dirtyHint")
+            }
+            error={displayedSaveError}
+            actionLabel={state.saving ? t("common.saving") : t("settings.saveChanges")}
+            disabled={!policy.canSave}
+            onPress={() => void policy.saveChanges()}
           />
-        )}
-        {(externalChanged || displayedSaveError) && (
-          <SettingsAction
-            label={t("settings.reloadLatestTitle")}
-            hint={t("settings.reloadLatestHint")}
-            actionLabel={t("settings.reloadLatestAction")}
-            disabled={state.saving}
-            onPress={() => void policy.reloadLatest()}
-          />
-        )}
-      </SettingsCard>
-    </SettingsSection>
-  );
+          {dirty && !externalChanged && (
+            <SettingsAction
+              label={t("settings.discardDraftTitle")}
+              actionLabel={t("settings.discardDraftAction")}
+              disabled={state.saving}
+              onPress={policy.resetToSaved}
+            />
+          )}
+          {(externalChanged || displayedSaveError) && (
+            <SettingsAction
+              label={t("settings.reloadLatestTitle")}
+              hint={t("settings.reloadLatestHint")}
+              actionLabel={t("settings.reloadLatestAction")}
+              disabled={state.saving}
+              onPress={() => void policy.reloadLatest()}
+            />
+          )}
+        </SettingsCard>
+      </SettingsSection>
+    ) : null;
 
   const policyFirst = props?.sectionOrder === "policy-first";
   const studioSection = !embedded ? (

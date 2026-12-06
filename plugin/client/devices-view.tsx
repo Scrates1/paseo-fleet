@@ -149,25 +149,20 @@ export function DevicesView({
         style={{
           flexDirection: compact ? "column" : "row",
           justifyContent: "space-between",
-          alignItems: compact ? "stretch" : "flex-start",
+          alignItems: compact ? "stretch" : "center",
           gap: 10,
         }}
       >
-        <View style={{ flex: compact ? undefined : 1, gap: 4 }}>
-          <Text
-            style={{
-              fontSize: 20,
-              lineHeight: 26,
-              fontWeight: "600",
-              color: colors.foreground,
-            }}
-          >
-            {t("devices.title")}
-          </Text>
-          <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
-            {t("devices.subtitleDefault")}
-          </Text>
-        </View>
+        <Text
+          style={{
+            fontSize: 20,
+            lineHeight: 26,
+            fontWeight: "600",
+            color: colors.foreground,
+          }}
+        >
+          {t("devices.title")}
+        </Text>
 
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
           {syncableTargetsCount > 0 && (

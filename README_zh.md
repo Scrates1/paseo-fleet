@@ -260,7 +260,7 @@ python3 -B -m unittest discover -s tests -p "test_*.py" -v
 
 # 4. 运行 TypeScript 插件全量测试（需 Node >= 22.6）
 #    本机已安装 Paseo runtime 时自动复用；无 Paseo 环境请先执行：
-#    npm --prefix plugin install --no-save zod@^4.0.0
+#    npm --prefix plugin install --no-save zod@^4.0.0 esbuild
 node --experimental-strip-types --test plugin/tests/*.test.ts
 
 # 5. 格式检查

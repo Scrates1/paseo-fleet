@@ -44,8 +44,8 @@ jobs:
       - name: Run Python target-host adapter tests
         run: python3 -B -m unittest discover -s tests -p "test_*.py" -v
 
-      - name: Install Zod for plugin test runner
-        run: npm --prefix plugin install --no-save --no-audit --no-fund zod@^4.0.0
+      - name: Install test dependencies (Zod & esbuild)
+        run: npm --prefix plugin install --no-save --no-audit --no-fund zod@^4.0.0 esbuild
 
       - name: Run TypeScript plugin tests
         run: node --experimental-strip-types --test plugin/tests/*.test.ts

@@ -1,27 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import { createRequire, registerHooks } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import './setup.ts';
 import { createStaticTranslator, resolveFromResources } from '../client/i18n-resources.ts';
 
 const runtimeApp =
   process.env.PASEO_RUNTIME_APP ?? join(homedir(), '.local/share/paseo-runtime/app');
-const { loadEsbuild } = await import(
-  pathToFileURL(
-    resolve(
-      join(
-        runtimeApp,
-        'node_modules/@getpaseo/server/dist/server/server/plugins/compiler-esbuild.js',
-      ),
-    ),
-  ).href
+const runtimeCompilerEsbuild = resolve(
+  join(runtimeApp, 'node_modules/@getpaseo/server/dist/server/server/plugins/compiler-esbuild.js'),
 );
-const esbuild = loadEsbuild();
+const pluginRootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+let esbuild: any;
+if (existsSync(runtimeCompilerEsbuild)) {
+  const { loadEsbuild } = await import(pathToFileURL(runtimeCompilerEsbuild).href);
+  esbuild = loadEsbuild();
+} else {
+  const localRequire = createRequire(join(pluginRootDir, 'package.json'));
+  esbuild = localRequire('esbuild');
+}
 
 let states: any[] = [],
   stateCursor = 0,

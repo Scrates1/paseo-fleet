@@ -260,7 +260,7 @@ python3 -B -m unittest discover -s tests -p "test_*.py" -v
 
 # 4. Run TypeScript plugin tests (Node >= 22.6)
 #    Uses local Paseo runtime automatically when installed;
-#    otherwise run `npm --prefix plugin install --no-save zod@^4.0.0` first.
+#    otherwise run `npm --prefix plugin install --no-save zod@^4.0.0 esbuild` first.
 node --experimental-strip-types --test plugin/tests/*.test.ts
 
 # 5. Hygiene check

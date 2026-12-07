@@ -136,11 +136,18 @@ async function runPushProcess(
   frames: string[],
   env: NodeJS.ProcessEnv,
 ): Promise<any> {
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(launcher.command, launcher.args, {
-      env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+  const autoHome = !env.HOME || env.HOME === process.env.HOME
+    ? mkdtempSync(join(tmpdir(), 'paseo-test-home-'))
+    : null;
+  const childEnv: NodeJS.ProcessEnv = autoHome
+    ? { ...env, HOME: autoHome, USERPROFILE: autoHome }
+    : env;
+  try {
+    return await new Promise((resolvePromise, reject) => {
+      const child = spawn(launcher.command, launcher.args, {
+        env: childEnv,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
     let stdout = '';
     let stderr = '';
     let sentPush = false;
@@ -167,14 +174,19 @@ async function runPushProcess(
       stderr += chunk;
     });
     child.on('error', reject);
-    child.on('close', () => {
-      try {
-        resolvePromise(decodeFramedJson(stdout.split(/\r?\n/), requestId));
-      } catch (err) {
-        reject(new Error(`Decode failed: ${String(err)}\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`));
-      }
+      child.on('close', () => {
+        try {
+          resolvePromise(decodeFramedJson(stdout.split(/\r?\n/), requestId));
+        } catch (err) {
+          reject(new Error(`Decode failed: ${String(err)}\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`));
+        }
+      });
     });
-  });
+  } finally {
+    if (autoHome) {
+      rmSync(autoHome, { recursive: true, force: true });
+    }
+  }
 }
 
 test('Windows push launcher stays well below 28000 char CreateProcess budget', () => {

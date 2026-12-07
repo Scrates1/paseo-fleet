@@ -171,16 +171,6 @@ export function buildHostProviderCatalog(
   return { providers };
 }
 
-export function resolveModelDisplayLabel(
-  catalog: ModelProviderCatalog,
-  providerId: string,
-  modelId: string,
-): string {
-  const entry = catalog.providers.find((p) => p.id === providerId);
-  const found = entry?.models.find((m) => m.id === modelId);
-  return found?.label?.trim() || modelId;
-}
-
 export function cascadeModelConfigChange(
   current: ModelConfigValue,
   field: "provider" | "model" | "modeId" | "thinkingOptionId",

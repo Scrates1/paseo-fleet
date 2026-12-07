@@ -123,8 +123,6 @@ export interface KitStoreState {
   resetForSourceChange: () => void;
 }
 
-export type KitState = KitStoreState;
-
 function toHubSource(data: HubKitGetOutput): HubSourceInfo {
   return {
     repository: data.repository,

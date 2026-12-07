@@ -10,24 +10,6 @@ import { createStaticTranslator, type TranslateFn } from "./i18n-resources.ts";
 
 const defaultZhTranslator = createStaticTranslator("zh-CN");
 
-export const BLOCKER_LABELS: Record<string, string> = {
-  MODEL_OVERRIDE_REQUIRED: "默认模型在此设备不可用，请选择本机适配模型",
-  PASEO_CLI_MISSING: "未检测到 Paseo 客户端或后台服务未运行",
-  PENDING_CONFLICT: "存在未完成的本地配置冲突，请先检查该设备的配置状态",
-};
-
-export const SYNC_STATUS_LABELS: Record<string, string> = {
-  applied: "已更新配置",
-  unchanged: "已是最新",
-  recovered: "恢复并完成",
-  failed: "同步失败",
-  recovery_required: "待恢复同步",
-};
-
-export const OP_LABELS: Record<Operation, string> = {
-  hub_push: "正在同步配置…",
-};
-
 export type FilterKind =
   | "all"
   | "attention"
@@ -221,7 +203,7 @@ export function describeBlocker(code: string, t?: TranslateFn): string {
     case "PENDING_CONFLICT":
       return tr("errors.blocker.PENDING_CONFLICT");
     default:
-      return BLOCKER_LABELS[code] ?? code;
+      return code;
   }
 }
 
@@ -245,7 +227,7 @@ export function describeSyncStatus(status: string, t?: TranslateFn): string {
     case "recovery_required":
       return tr("errors.syncStatus.recovery_required");
     default:
-      return SYNC_STATUS_LABELS[status] ?? status;
+      return status;
   }
 }
 
@@ -255,7 +237,7 @@ export function describeOperation(operation: Operation, t?: TranslateFn): string
     case "hub_push":
       return tr("errors.operation.hub_push");
     default:
-      return OP_LABELS[operation] ?? String(operation);
+      return String(operation);
   }
 }
 

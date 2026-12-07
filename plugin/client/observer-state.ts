@@ -15,12 +15,10 @@ export interface ObserverSnapshot {
   lastScan: string | null;
 }
 
-type Listener = () => void;
 type RecordListener = (record: Record<string, any>) => void;
 type RemovalListener = (serverId: string) => void;
 type HubDirectoryListener = (directory: HubDirectoryState) => void;
 
-const statusListeners = new Set<Listener>();
 const recordListeners = new Set<RecordListener>();
 const removalListeners = new Set<RemovalListener>();
 const hubDirectoryListeners = new Set<HubDirectoryListener>();
@@ -112,14 +110,6 @@ export const observerStatus: ObserverSnapshot = {
 
 export function updateObserverStatus(patch: Partial<ObserverSnapshot>): void {
   Object.assign(observerStatus, patch);
-  for (const listener of statusListeners) listener();
-}
-
-export function subscribeObserverStatus(listener: Listener): () => void {
-  statusListeners.add(listener);
-  return () => {
-    statusListeners.delete(listener);
-  };
 }
 
 export function publishSharedPolicy(values: any): boolean {
@@ -293,6 +283,9 @@ export function clearSharedObserverState(): void {
   sharedObservationsLoaded = false;
   sharedPolicyValues = null;
   sharedPolicySourceKey = null;
+  observerStatus.active = false;
+  observerStatus.scanning = false;
+  observerStatus.lastScan = null;
   sharedSourceEpoch += 1;
   for (const cb of resetCallbacks) {
     cb();

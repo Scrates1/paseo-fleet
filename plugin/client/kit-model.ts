@@ -18,8 +18,6 @@ const defaultZhTranslator = createStaticTranslator('zh-CN');
 
 export { inferSharedModelFamily };
 
-export type KitTab = 'roles' | 'skills' | 'tools';
-
 export interface KitProfile {
   id: string;
   name: string;
@@ -146,28 +144,16 @@ export const KNOWN_PROVIDER_FALLBACK_MODES: Readonly<
   },
 };
 
-export const COMMON_MODE_OPTIONS = ['auto-review', 'full-access', 'read-only'] as const;
 export const COMMON_THINKING_OPTIONS = ['low', 'medium', 'high', 'xhigh'] as const;
 
-export const MODE_PRESENTATION: Readonly<
-  Record<string, { label: string; description: string }>
-> = {
-  'auto-review': { label: 'Auto-review', description: '自动审查并执行' },
-  'full-access': { label: 'Full Access', description: '完全自主执行' },
-  default: { label: 'Default Permissions', description: '操作前逐项确认' },
-  plan: { label: 'Plan', description: '仅规划不修改' },
-  'read-only': { label: 'Read-only', description: '仅读取不修改' },
-  auto: { label: 'Auto', description: '自动判断并执行' },
-  full: { label: 'Full', description: '完全自主执行' },
-};
-
-export const THINKING_LABELS: Readonly<Record<string, { full: string; short: string }>> = {
-  minimal: { full: '极低 (Minimal)', short: '极低' },
-  low: { full: '低 (Low)', short: '低' },
-  medium: { full: '中 (Medium)', short: '中' },
-  high: { full: '高 (High)', short: '高' },
-  xhigh: { full: '极高 (Extra)', short: '极高' },
-  max: { full: '最高 (Max)', short: '最高' },
+const KNOWN_MODE_LABELS: Readonly<Record<string, string>> = {
+  'auto-review': 'Auto-review',
+  'full-access': 'Full Access',
+  default: 'Default Permissions',
+  plan: 'Plan',
+  'read-only': 'Read-only',
+  auto: 'Auto',
+  full: 'Full',
 };
 
 function describeMode(key: string, t: TranslateFn): string | undefined {
@@ -199,8 +185,7 @@ export function formatModeOption(
 ): { label: string; sublabel?: string; shortLabel: string } {
   const tr = t ?? defaultZhTranslator;
   const key = modeId.trim().toLowerCase();
-  const known = MODE_PRESENTATION[key];
-  const label = rawLabel?.trim() || known?.label || modeId.trim();
+  const label = rawLabel?.trim() || KNOWN_MODE_LABELS[key] || modeId.trim();
   const sublabel = describeMode(key, tr) || rawDescription?.trim() || undefined;
   return {
     label,

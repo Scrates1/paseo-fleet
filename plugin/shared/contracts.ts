@@ -89,18 +89,6 @@ const RoleInspectionSchema = z
   })
   .passthrough();
 
-export const ModelBlockerSchema = z
-  .object({
-    code: z.literal("MODEL_OVERRIDE_REQUIRED"),
-    profileId: z.string(),
-    profileName: z.string(),
-    provider: z.string(),
-    candidates: z.array(z.unknown()),
-    autoMatch: AutoModelMatchSchema.nullable(),
-    suggestedMatch: SuggestedModelMatchSchema.nullable().optional(),
-  })
-  .passthrough();
-
 export const ObservationRecordSchema = z
   .object({
     serverId: id,
@@ -686,7 +674,7 @@ export const HubKitPublishInputSchema = z
     }
 
     const deletedProfileIds = checkUniqueStrings(data.deletedProfiles, "deletedProfiles");
-    const resetProfileIds = checkUniqueStrings(data.resetProfiles, "resetProfiles");
+    checkUniqueStrings(data.resetProfiles, "resetProfiles");
     checkUniqueStrings(data.profileOrder, "profileOrder");
     checkUniqueStrings(data.disabledUpstreamProfiles, "disabledUpstreamProfiles");
     checkUniqueStrings(data.disabledUpstreamSkills, "disabledUpstreamSkills");
@@ -751,7 +739,7 @@ export const HubKitPublishInputSchema = z
         });
       }
     }
-    const resetSkillNames = checkUniqueStrings(data.resetSkills, "resetSkills");
+    checkUniqueStrings(data.resetSkills, "resetSkills");
     if (data.resetSkills) {
       for (let i = 0; i < data.resetSkills.length; i++) {
         const name = data.resetSkills[i];
@@ -771,8 +759,6 @@ export const HubKitPublishInputSchema = z
         }
       }
     }
-    void resetProfileIds;
-    void resetSkillNames;
   });
 export type HubKitPublishInput = z.infer<typeof HubKitPublishInputSchema>;
 

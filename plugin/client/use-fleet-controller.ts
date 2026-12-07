@@ -11,12 +11,15 @@ import {
 import type { PolicySchema } from "../shared/settings.ts";
 import type { Rpc } from "../shared/remote-ops.ts";
 import {
+  SHARED_INSPECTION_SWR_TTL_MS,
   SHARED_INSPECTION_TTL_MS,
   clearSharedInspections,
   getFreshSharedInspections,
   getSharedHubDirectory,
+  getSharedObservations,
   publishHubDirectoryUpdate,
   publishObservationRemoval,
+  publishObservationSnapshot,
   publishObservationUpdate,
   publishSharedInspection,
   subscribeHubDirectoryUpdates,
@@ -73,6 +76,7 @@ export interface UseFleetControllerOptions {
 interface FleetRuntimeAux {
   inFlightPushes: Record<string, Promise<HostPushResult>>;
   canShowInteractiveAnchor: ((serverId: string) => boolean) | null;
+  initialObsFetching: boolean;
 }
 
 const FLEET_RUNTIME_AUX = new WeakMap<object, FleetRuntimeAux>();
@@ -80,7 +84,7 @@ const FLEET_RUNTIME_AUX = new WeakMap<object, FleetRuntimeAux>();
 function getFleetAux(key: object): FleetRuntimeAux {
   let aux = FLEET_RUNTIME_AUX.get(key);
   if (!aux) {
-    aux = { inFlightPushes: {}, canShowInteractiveAnchor: null };
+    aux = { inFlightPushes: {}, canShowInteractiveAnchor: null, initialObsFetching: false };
     FLEET_RUNTIME_AUX.set(key, aux);
   }
   return aux;
@@ -95,14 +99,19 @@ function getFleetAux(key: object): FleetRuntimeAux {
  */
 export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetControllerOptions) {
   const initialSharedDir = getSharedHubDirectory();
+  const initialSharedObs = getSharedObservations();
+  const initialSwrInspections = getFreshSharedInspections(
+    SHARED_INSPECTION_SWR_TTL_MS,
+    initialSharedDir?.hubSource?.sourceRevision ?? null,
+  );
   const initialFreshInspections = getFreshSharedInspections(
     SHARED_INSPECTION_TTL_MS,
     initialSharedDir?.hubSource?.sourceRevision ?? null,
   );
   // Keep states[0]=cache, states[1]=inspection for predictable hook layout.
-  const [cache, setCache] = useState<Record<string, any>>({});
+  const [cache, setCache] = useState<Record<string, any>>(() => initialSharedObs.records);
   const [inspection, setInspection] = useState<Record<string, LiveHostInspection>>(
-    () => initialFreshInspections,
+    () => initialSwrInspections,
   );
   const [confirmedAnchors, setConfirmedAnchors] = useState<Record<string, boolean>>({});
   const [overrides, setOverrides] = useState<Record<string, Record<string, any>>>({});
@@ -122,18 +131,22 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
   const [lastRevSeen] = useState<Record<string, string | null>>(() => ({}));
   const [inspectStatus, setInspectStatus] = useState<Record<string, InspectState>>(() => {
     const initStatus: Record<string, InspectState> = {};
-    for (const sid of Object.keys(initialFreshInspections)) {
+    for (const sid of Object.keys(initialSwrInspections)) {
       initStatus[sid] = { state: "ready" };
     }
     return initStatus;
   });
-  const [hubDirectory, setHubDirectory] = useState<HubDirectoryState>({
-    supported: false,
-    self: null,
-    hosts: [],
-    hubSource: null,
-  });
-  const [hubLoaded, setHubLoaded] = useState(false);
+  const [hubDirectory, setHubDirectory] = useState<HubDirectoryState>(() =>
+    initialSharedDir?.supported
+      ? initialSharedDir
+      : {
+          supported: false,
+          self: null,
+          hosts: [],
+          hubSource: null,
+        },
+  );
+  const [hubLoaded, setHubLoaded] = useState(() => Boolean(initialSharedDir?.supported));
   const [hubLoadError, setHubLoadError] = useState<string | null>(null);
   const [addHostOpen, setAddHostOpen] = useState(false);
   const [addHostLabel, setAddHostLabel] = useState("");
@@ -285,9 +298,16 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
 
   async function refreshObservations(silent = true): Promise<string[]> {
     const changedRevisions: string[] = [];
+    const aux = getFleetAux(busyTokensRef);
+    const wasFetchingCold =
+      !getSharedObservations().loaded && Object.keys(cache).length === 0;
+    if (wasFetchingCold) {
+      aux.initialObsFetching = true;
+    }
     try {
       const rows: any[] = await rpc(observationListRpc, {});
       if (!Array.isArray(rows)) return changedRevisions;
+      publishObservationSnapshot(rows);
       const serverIds = new Set<string>();
       for (const row of rows) {
         if (!row?.serverId) continue;
@@ -316,6 +336,11 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
       });
     } catch {
       if (!silent) optionsRef.current.toast.error(tr()("errors.fleet.loadObservationsFailed"));
+    } finally {
+      if (aux.initialObsFetching) {
+        aux.initialObsFetching = false;
+        setCache((old) => ({ ...old }));
+      }
     }
     return changedRevisions;
   }
@@ -1128,6 +1153,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     hubDirectory,
     hubLoaded,
     hubLoadError,
+    initialObsFetching: getFleetAux(busyTokensRef).initialObsFetching,
     hubHosts,
     fleetCatalog,
     addHostOpen,

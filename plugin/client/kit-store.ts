@@ -13,6 +13,7 @@ import {
 } from "../shared/contracts.ts";
 import type { Rpc } from "../shared/remote-ops.ts";
 import type { HubSourceInfo } from "./fleet-model.ts";
+import { clearSharedObserverState } from "./observer-state.ts";
 import {
   createStaticTranslator,
   localizeServerMessage,
@@ -51,6 +52,7 @@ export function writeKitClientCache(sourceKey: string | undefined, data: HubKitG
 
 export function clearKitClientCache(): void {
   kitClientCache.clear();
+  clearSharedObserverState();
 }
 
 export interface RemoteKitUpdateNotice {
@@ -143,7 +145,7 @@ export function useKitStore(options: UseKitStoreOptions): KitStoreState {
   const initialHit = enabled ? readKitClientCache(sourceKey) : null;
   const [kit, setKit] = useState<HubKitGetOutput | null>(initialHit);
   const [loading, setLoading] = useState<boolean>(enabled && !initialHit);
-  const [revalidating, setRevalidating] = useState<boolean>(Boolean(initialHit));
+  const [revalidating, setRevalidating] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [remoteUpdateNotice, setRemoteUpdateNotice] = useState<RemoteKitUpdateNotice | null>(null);
   const [initBusy, setInitBusy] = useState(false);
@@ -192,7 +194,9 @@ export function useKitStore(options: UseKitStoreOptions): KitStoreState {
     seq?: number;
   }): Promise<HubKitGetOutput | null> {
     const seq = opts.seq ?? ++fetchSeqRef.current;
-    setRevalidating(true);
+    if (opts.manual) {
+      setRevalidating(true);
+    }
     try {
       const data: HubKitGetOutput = await rpc(hubKitGetRpc, {
         ...(opts.forceRefresh ? { mode: "refresh" as const } : {}),

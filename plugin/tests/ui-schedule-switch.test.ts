@@ -7431,3 +7431,146 @@ test('plugin stable-release update notifier: zero sidebar noise, rail pill & mob
     (globalThis as any).__uiHook.locale = prevLocale;
   }
 });
+
+test('Zero-flash Dashboard mount from SidebarObserver: Frame-0 renders 3/4 在线已同步 with zero SettingsCard skeleton, zero false attention banner, zero 同步全部 (3) flash, and zero 同步最新 header jitter', async () => {
+  const { writeKitClientCache } = await import('../client/kit-store.ts');
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  const cleanups: Array<() => void> = [];
+  const flushEffects = () => {
+    for (const fn of [...effectCallbacks]) {
+      const cleanup = fn();
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+    }
+  };
+
+  try {
+    (globalThis as any).__uiHook.locale = 'zh-CN';
+    clearKitClientCache();
+    const rev = 'c'.repeat(40);
+    const sampleKit = makeSampleKit({ baseRevision: rev });
+
+    const hosts = [
+      { registrationId: null, serverId: 'srv_1', label: 'hub-1', status: 'online', enabled: true, isSelf: true },
+      { registrationId: 'r2', serverId: 'srv_2', label: 'node-2', status: 'online', enabled: true, isSelf: false },
+      { registrationId: 'r3', serverId: 'srv_3', label: 'node-3', status: 'online', enabled: true, isSelf: false },
+      { registrationId: 'r4', serverId: 'srv_4', label: 'node-4', status: 'offline', enabled: true, isSelf: false },
+    ];
+    const syncedObs = ['srv_1', 'srv_2', 'srv_3', 'srv_4'].map((sid) => ({
+      serverId: sid,
+      installedDigest: 'dig_ok',
+      sourceRevision: rev,
+      targetRevision: rev,
+      syncMode: 'hub_push',
+      status: 'applied',
+      lastSyncAt: '2026-12-07T09:00:00Z',
+      lastObservedAt: '2026-12-07T09:00:00Z',
+    }));
+
+    settingsState = {
+      status: 'ready',
+      revision: 'r1',
+      values: PolicySchema.parse({ repository: TEST_REPO }),
+      save: async () => true,
+      reload: async () => {},
+      reset: async () => true,
+    };
+
+    rpcHandler = (name) => {
+      if (name === 'paseoshared.hub.hosts.list') {
+        return {
+          supported: true,
+          self: { serverId: 'srv_1', label: 'hub-1' },
+          hosts,
+          hubSource: {
+            repository: TEST_REPO,
+            branch: 'main',
+            sourceRevision: rev,
+            fetchedAt: '2026-12-07T09:00:00Z',
+            error: null,
+            profiles: sampleKit.profiles,
+            skills: ['paseo-auto-dev', 'code-review'],
+            enablePaseoTools: true,
+          },
+        };
+      }
+      if (name === 'paseoshared.observation.list') {
+        return syncedObs;
+      }
+      if (name === 'paseoshared.hub.inspect') {
+        return {
+          inspectedAt: '2026-12-07T09:00:01Z',
+          installedDigest: 'dig_ok',
+          skillMounted: true,
+          mcpEnabled: true,
+          roleStatuses: sampleKit.profiles.map((p: any) => ({
+            id: p.id,
+            name: p.name,
+            state: 'synced',
+            expectedProvider: p.provider,
+            expectedModel: p.model,
+            expectedThinking: p.thinkingOptionId ?? null,
+            installed: true,
+            actualProvider: p.provider,
+            actualModel: p.model,
+            actualThinking: p.thinkingOptionId ?? null,
+            defaultAvailable: true,
+          })),
+          detectedOverrides: {},
+          autoMatchedOverrides: {},
+          blockers: [],
+          catalog: {},
+        };
+      }
+      if (name === 'paseoshared.hub.kit.get') {
+        return sampleKit;
+      }
+      return {};
+    };
+
+    // 1. SidebarObserver runs in background while Dashboard is closed
+    states = [];
+    expectedHookOrder = null;
+    render(SidebarObserver, { openScreen: () => {} });
+    flushEffects();
+    await new Promise((r) => setTimeout(r, 25));
+
+    // Pre-populate kitClientCache as if opened previously in session
+    const sourceKey = `${TEST_REPO}|main||1`;
+    writeKitClientCache(sourceKey, sampleKit);
+
+    // 2. User clicks "共享配置" -> Dashboard mounts fresh!
+    // Even if useSettings(policySettings) starts in { status: 'loading' } on Frame 0 AND observationListRpc is delayed:
+    settingsState = { status: 'loading' };
+    let delayedObsResolve: ((v: any) => void) | null = null;
+    rpcHandler = (name) => {
+      if (name === 'paseoshared.observation.list') {
+        return new Promise((r) => {
+          delayedObsResolve = r;
+        });
+      }
+      if (name === 'paseoshared.hub.kit.get') {
+        return sampleKit;
+      }
+      return {};
+    };
+
+    states = [];
+    const frame0Tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+    const frame0Text = textOf(frame0Tree);
+
+    // Frame 0 MUST immediately show the full synced workspace with ZERO transient flashes:
+    assert.doesNotMatch(frame0Text, /正在加载共享配置与设备状态/, 'must not flash SettingsCard loading skeleton');
+    assert.doesNotMatch(frame0Text, /需要处理/, 'must not flash false middle needsAttention warning banner');
+    assert.doesNotMatch(frame0Text, /同步全部/, 'must not flash 同步全部 (3) button at bottom-left when devices are already synced');
+    assert.doesNotMatch(frame0Text, /同步最新/, 'must not flash 同步最新… next to Agent 角色 on background SWR');
+    assert.match(frame0Text, /3\/4 在线已同步/, 'Frame 0 must immediately display green 3/4 在线已同步');
+    assert.match(frame0Text, /自动开发·协调/, 'Frame 0 must immediately display cached roles');
+
+    if (delayedObsResolve) (delayedObsResolve as any)(syncedObs);
+  } finally {
+    for (const fn of cleanups) fn();
+    clearKitClientCache();
+    rpcHandler = null;
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});

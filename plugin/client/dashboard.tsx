@@ -33,6 +33,7 @@ import { AnchorPromptModal } from "./host-modals.tsx";
 import type { KitProfile } from "./kit-model.ts";
 import { KitInitCard, useKitInitDraft } from "./kit-init-card.tsx";
 import { clearKitClientCache, useKitStore } from "./kit-store.ts";
+import { getSharedPolicy, publishSharedPolicy } from "./observer-state.ts";
 import { useFleetController } from "./use-fleet-controller.ts";
 import { useHiddenUpstreamController } from "./use-hidden-upstream.ts";
 import { useRoleReorderController } from "./use-role-reorder.ts";
@@ -127,8 +128,13 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
   const requestNavSwitchRef = useRef<(next: WorkspaceNav) => void>(() => {});
 
   fleet.publishInFlightRef.current = publishBusy;
+  if (policy.status === "ready") {
+    publishSharedPolicy(policy.values);
+  }
 
-  const readyValues = policy.status === "ready" ? policy.values : null;
+  const cachedPolicyValues = policy.status === "loading" ? getSharedPolicy() : null;
+  const readyValues: EnrollmentPolicy | null =
+    policy.status === "ready" ? policy.values : cachedPolicyValues;
   const repoConfigured = Boolean(readyValues && isRepositoryConfigured(readyValues.repository));
   const repoBranchKey = readyValues
     ? `${readyValues.repository}|${readyValues.branch}|${readyValues.locale ?? ""}`
@@ -369,7 +375,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
     policySettingsDirty,
   ]);
 
-  if (policy.status === "loading") {
+  if (policy.status === "loading" && !readyValues) {
     return (
       <ScrollView
         style={{ flex: 1, backgroundColor: colors.surface0 }}
@@ -384,7 +390,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
     );
   }
 
-  if (policy.status !== "ready") {
+  if (policy.status !== "ready" && !readyValues) {
     return (
       <ScrollView
         style={{ flex: 1, backgroundColor: colors.surface0 }}
@@ -404,7 +410,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
     );
   }
 
-  const values = policy.values;
+  const values = readyValues!;
   const pushingServerIds = new Set<string>();
   for (const [sid, state] of Object.entries(fleet.busyMap)) {
     if (state?.operation === "hub_push") pushingServerIds.add(sid);
@@ -426,13 +432,16 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
     managedTotalCount,
   } = stats;
 
-  const batchPushUrgent = syncableTargets.some(
-    (m) =>
-      m.needsAttention ||
-      m.isUnconfirmed ||
-      m.autoAdaptableBlockers.length > 0 ||
-      m.hasPendingOverrideEdits,
-  );
+  const fleetObsSettled = !fleet.initialObsFetching;
+  const batchPushUrgent =
+    fleetObsSettled &&
+    syncableTargets.some(
+      (m) =>
+        m.needsAttention ||
+        m.isUnconfirmed ||
+        m.autoAdaptableBlockers.length > 0 ||
+        m.hasPendingOverrideEdits,
+    );
 
   function closeRoleDetail() {
     setRoleEditor({ open: false });
@@ -670,6 +679,9 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
     if (managedTotalCount === 0) {
       return { text: t("surface.sidebarNoDevices"), tone: "neutral", quiet: true };
     }
+    if (!fleetObsSettled) {
+      return { text: t("surface.sidebarChecking"), tone: "neutral", quiet: true };
+    }
     if (backgroundSyncing) {
       return {
         text:
@@ -757,7 +769,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
       icon: "Monitor",
       group: "workspace",
       count: devicesBadgeCount,
-      alertDot: attentionCount > 0,
+      alertDot: fleetObsSettled && attentionCount > 0,
     },
     {
       id: "settings",
@@ -949,7 +961,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
         />
       )}
 
-      {repoConfigured && activeNav !== "devices" && attentionCount > 0 && (
+      {repoConfigured && activeNav !== "devices" && fleetObsSettled && attentionCount > 0 && (
         <InlineBanner
           tone="warning"
           message={t("surface.attentionBanner", { count: attentionCount })}
@@ -971,7 +983,10 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
         <RolesView
           kit={kitStore.kit}
           profiles={kitProfiles}
-          loading={repoConfigured && (kitStore.loading || (!fleet.hubLoaded && !kitStore.kit))}
+          loading={
+            repoConfigured &&
+            (kitStore.loading || (!kitStore.kit && !kitStore.needsInit && !kitStore.loadError))
+          }
           revalidating={kitStore.revalidating}
           loadError={kitStore.loadError}
           writable={kitStore.writable}
@@ -1019,7 +1034,10 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
         <SkillsView
           kit={kitStore.kit}
           skills={kitSkillsList}
-          loading={repoConfigured && (kitStore.loading || (!fleet.hubLoaded && !kitStore.kit))}
+          loading={
+            repoConfigured &&
+            (kitStore.loading || (!kitStore.kit && !kitStore.needsInit && !kitStore.loadError))
+          }
           revalidating={kitStore.revalidating}
           loadError={kitStore.loadError}
           writable={kitStore.writable}

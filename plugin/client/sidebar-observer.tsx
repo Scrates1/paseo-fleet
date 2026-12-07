@@ -7,8 +7,10 @@ import {
   getSharedHubDirectory,
   observerStatus,
   publishHubDirectoryUpdate,
+  publishObservationSnapshot,
   publishObservationUpdate,
   publishSharedInspection,
+  publishSharedPolicy,
   subscribeHubDirectoryUpdates,
   subscribeObservationRemovals,
   subscribeObservationUpdates,
@@ -44,7 +46,10 @@ export function SidebarObserver(props: PluginSidebarItemProps) {
   const [hubUnsupported, setHubUnsupported] = useState(false);
   const scanGenRef = useRef(0);
   const policyRef = useRef(settings.status === "ready" ? settings.values : null);
-  if (settings.status === "ready") policyRef.current = settings.values;
+  if (settings.status === "ready") {
+    policyRef.current = settings.values;
+    publishSharedPolicy(settings.values);
+  }
 
   useEffect(() => {
     updateObserverStatus({ active: true });
@@ -123,6 +128,7 @@ export function SidebarObserver(props: PluginSidebarItemProps) {
                 obsMap[r.serverId] = r;
               }
             }
+            publishObservationSnapshot(existingObs, validIds);
           }
         } catch {
           // Non-fatal cache preload error.
@@ -211,6 +217,7 @@ export function SidebarObserver(props: PluginSidebarItemProps) {
       void rpc(observationListRpc, {})
         .then((rows: any) => {
           if (cancelled || !Array.isArray(rows)) return;
+          publishObservationSnapshot(rows);
           setObsCache((old) => {
             const next: Record<string, any> = { ...old };
             for (const r of rows) {

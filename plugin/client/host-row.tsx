@@ -440,7 +440,7 @@ export function HostRow(props: HostRowProps) {
           >
             {h.label}
           </Text>
-          {h.isSelf && <QuietTag text={t("common.thisDevice")} colors={colors} />}
+          {h.isSelf && <QuietTag text={t("devices.selfBadge")} colors={colors} />}
           <Text
             style={{
               fontSize: 12,

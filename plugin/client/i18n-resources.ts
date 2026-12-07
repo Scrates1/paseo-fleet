@@ -1980,7 +1980,7 @@ export const zhCN = {
     statusExcluded: "已暂停管理",
     statusUnconfirmed: "待检查",
     statusUnconfigured: "待配置仓库",
-    selfBadge: "主控中枢",
+    selfBadge: "中枢",
     syncNow: "立即同步",
     manageDevice: "管理",
     emptyTitle: "暂无同步设备",

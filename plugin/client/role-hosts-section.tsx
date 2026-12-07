@@ -440,7 +440,7 @@ export function RoleHostsSection({
                   >
                     {m.host.label}
                   </Text>
-                  {m.host.isSelf && <QuietTag text={t("common.thisDevice")} colors={colors} />}
+                  {m.host.isSelf && <QuietTag text={t("devices.selfBadge")} colors={colors} />}
                   {isDirtyHost && (
                     <QuietTag text={t("common.pendingApply")} tone="accent" colors={colors} />
                   )}

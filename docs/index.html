@@ -1999,7 +1999,7 @@
                         <span class="host-name">
                           <span class="dot ${res.adapted ? 'amber' : 'green'}"></span>
                           <span>${h.id}</span>
-                          ${h.isSelf ? `<span class="tag muted">${lang === "zh" ? "本机" : "This Device"}</span>` : ""}
+                          ${h.isSelf ? `<span class="tag muted">${lang === "zh" ? "中枢" : "Hub"}</span>` : ""}
                         </span>
                         <span style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:${txtColor}; font-weight:${res.adapted || state.dirty ? '600' : '500'};">
                           <span class="dot ${dotCls}"></span>${statusLabel}
@@ -2144,7 +2144,7 @@
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                       <span class="dot ${h.online ? 'green' : ''}"></span>
                       <strong style="font-size:14px;">${h.id}</strong>
-                      ${h.isSelf ? `<span class="tag muted">${lang === "zh" ? "本机" : "This Device"}</span>` : ""}
+                      ${h.isSelf ? `<span class="tag muted">${lang === "zh" ? "中枢" : "Hub"}</span>` : ""}
                       <span style="font-size:12px; color:var(--fg-muted);">${statusTxt}</span>
                     </div>
                     <div style="padding-left:15px; font-size:12px; color:var(--fg-muted);">${subtitle}</div>

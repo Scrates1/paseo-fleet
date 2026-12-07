@@ -683,7 +683,7 @@ export function DeviceManageBody(props: DeviceManageViewProps) {
       title={h.label}
       titleAccessory={
         <>
-          {h.isSelf && <QuietTag text={t("common.thisDevice")} colors={colors} />}
+          {h.isSelf && <QuietTag text={t("devices.selfBadge")} colors={colors} />}
           <StatusIndicator
             text={statusText}
             tone={statusTone}
@@ -1352,7 +1352,7 @@ export function DeviceManageBody(props: DeviceManageViewProps) {
                 <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>
                   {t("deviceDetail.diagAddress", {
                     value: h.isSelf
-                      ? t("common.thisDevice")
+                      ? t("surface.hubName")
                       : h.targetDescription || t("deviceDetail.diagNotRecorded"),
                   })}
                 </Text>

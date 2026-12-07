@@ -4973,7 +4973,7 @@ test('QA Suspect #3 (Full English Mode CJK Leak & Error Localization): PublishPr
     diagToggle.props.onPress();
     devDiagTree = render(DeviceManageBody, diagProps);
     const devDiagTxt = textOf(devDiagTree);
-    assert.match(devDiagTxt, /This Device/);
+    assert.match(devDiagTxt, /Address: Hub/);
     assert.doesNotMatch(devDiagTxt, /Hub 本机/);
     assert.doesNotMatch(devDiagTxt, CJK_RE, `DeviceManageBody diagnostics leaked CJK: ${devDiagTxt}`);
 

@@ -904,6 +904,7 @@
       letter-spacing: 0.01em;
     }
     html[lang="zh-CN"] .btn.primary { font-weight: 600; }
+    html[lang="zh-CN"] .metric-val { font-family: var(--sans); font-size: 18px; font-weight: 600; letter-spacing: 0.01em; }
     html[lang="zh-CN"] .metric-label { line-height: 1.6; letter-spacing: 0.008em; }
 
     /* Responsive */
@@ -970,13 +971,13 @@
       </div>
     </noscript>
     <section class="hero">
-      <div class="kicker"><span class="dot green"></span> <span data-i18n="hero_kicker">PURE HUB-FIRST · ZERO-GIT TARGETS · APACHE-2.0</span></div>
+      <div class="kicker"><span class="dot green"></span> <span data-i18n="hero_kicker">PASEO MULTI-DEVICE SYNC PLUGIN · APACHE-2.0</span></div>
       <h1>
-        <span data-i18n="hero_h1_a">One Hub. Every Paseo Host.</span><br />
-        <span class="grad-text" data-i18n="hero_h1_b">Zero Target Setup.</span>
+        <span data-i18n="hero_h1_a">Edit AI Roles &amp; Skills Once.</span><br />
+        <span class="grad-text" data-i18n="hero_h1_b">Auto-Sync Every Machine.</span>
       </h1>
       <p class="hero-sub" data-i18n="hero_sub">
-        Install on <strong>1 Hub host</strong>. Visually edit Agent Profiles &amp; multi-runtime Skills in Paseo, commit atomically to your private Git repo, and push compressed snapshots over E2EE to every Linux, Windows, and macOS host — no Git, no deploy keys, no plugins on target machines.
+        Install on <strong>1 main machine</strong> to visually manage Agent Roles &amp; Skills in Paseo. Every other Linux, Windows, and macOS device stays in sync automatically — <strong>no plugins, no Git setup</strong>.
       </p>
 
       <div class="install-bar">
@@ -986,26 +987,26 @@
 
       <div class="hero-cta">
         <a class="btn primary lg" href="#studio" data-i18n="cta_studio">Try Interactive Studio ↓</a>
-        <a class="btn lg" href="#demo" data-i18n="cta_video">Watch 16s Launch Film</a>
+        <a class="btn lg" href="#demo" data-i18n="cta_video">Watch 16s Demo</a>
         <a class="btn lg" href="https://github.com/Scrates1/paseo-fleet" target="_blank" rel="noopener" data-i18n="cta_github">Star on GitHub ↗</a>
       </div>
 
       <div class="hero-metrics">
         <div class="metric-card">
-          <div class="metric-val" style="color:var(--fg);">1 Hub</div>
-          <div class="metric-label" data-i18n="m1_label">Single plugin install manages your entire fleet</div>
+          <div class="metric-val" style="color:var(--fg);" data-i18n="m1_val">1 Install</div>
+          <div class="metric-label" data-i18n="m1_label">Install on one main machine to manage all devices</div>
         </div>
         <div class="metric-card">
-          <div class="metric-val" style="color:var(--accent);">0 Target Git</div>
-          <div class="metric-label" data-i18n="m2_label">No Git, SSH keys, plugins, or cron on target hosts</div>
+          <div class="metric-val" style="color:var(--accent);" data-i18n="m2_val">0 Extra Setup</div>
+          <div class="metric-label" data-i18n="m2_label">No Git, SSH keys, or plugins needed on other PCs</div>
         </div>
         <div class="metric-card">
-          <div class="metric-val" style="color:var(--emerald);">4 Runtimes</div>
-          <div class="metric-label" data-i18n="m3_label">Mirror skills to Paseo, Antigravity, Codex &amp; .agents</div>
+          <div class="metric-val" style="color:var(--emerald);" data-i18n="m3_val">4 AI Tools</div>
+          <div class="metric-label" data-i18n="m3_label">Syncs skills to Paseo, Antigravity, Codex &amp; .agents</div>
         </div>
         <div class="metric-card">
-          <div class="metric-val" style="color:var(--amber);">extends + CoW</div>
-          <div class="metric-label" data-i18n="m4_label">Inherit upstream kits with Copy-on-Write overrides</div>
+          <div class="metric-val" style="color:var(--amber);" data-i18n="m4_val">Inherit + Custom</div>
+          <div class="metric-label" data-i18n="m4_label">Built-in starter roles &amp; skills, plus your own</div>
         </div>
       </div>
     </section>
@@ -1349,32 +1350,36 @@
       en: {
         nav_demo: "Watch Video",
         nav_studio: "Live Studio",
-        nav_arch: "Architecture",
+        nav_arch: "Why Paseo Fleet",
         nav_quick: "Quick Start",
-        hero_kicker: "PURE HUB-FIRST · ZERO-GIT TARGETS · APACHE-2.0",
-        hero_h1_a: "One Hub. Every Paseo Host.",
-        hero_h1_b: "Zero Target Setup.",
-        hero_sub: "Install on <strong>1 Hub host</strong>. Visually edit Agent Profiles &amp; multi-runtime Skills in Paseo, commit atomically to your private Git repo, and push compressed snapshots over E2EE to every Linux, Windows, and macOS host — no Git, no deploy keys, no plugins on target machines.",
+        hero_kicker: "PASEO MULTI-DEVICE SYNC PLUGIN · APACHE-2.0",
+        hero_h1_a: "Edit AI Roles & Skills Once.",
+        hero_h1_b: "Auto-Sync Every Machine.",
+        hero_sub: "Install on <strong>1 main machine</strong> to visually manage Agent Roles &amp; Skills in Paseo. Every other Linux, Windows, and macOS device stays in sync automatically — <strong>no plugins, no Git setup</strong>.",
         copy: "Copy",
         copied: "✓ Copied",
         cta_studio: "Try Interactive Studio ↓",
-        cta_video: "Watch 16s Launch Film",
+        cta_video: "Watch 16s Demo",
         cta_github: "Star on GitHub ↗",
-        m1_label: "Single plugin install manages your entire fleet",
-        m2_label: "No Git, SSH keys, plugins, or cron on target hosts",
-        m3_label: "Mirror skills to Paseo, Antigravity, Codex & .agents",
-        m4_label: "Inherit upstream kits with Copy-on-Write overrides",
-        demo_kicker: "16-SECOND PRODUCT FILM · 1080P VP9",
-        demo_title: "See the Entire Hub-to-Fleet Workflow in Motion",
-        demo_sub: "From private Git source of truth to per-host model auto-adaptation, live split Markdown skill authoring, and parallel E2EE push.",
-        ch1: "E2EE Topology",
-        ch2: "Roles & Adaptation",
-        ch3: "Split Skills Studio",
-        ch4: "CAS + E2EE Push",
-        ch5: "1-Command Install",
-        studio_kicker: "INTERACTIVE PLAYGROUND · 1:1 NATIVE PASEO UI",
-        studio_title: "Test-Drive Paseo Fleet Studio Right Here",
-        studio_sub: "Switch default models to watch Copy-on-Write overrides and per-device adaptation react live, edit Markdown skills with split preview, and click Save &amp; Sync.",
+        m1_val: "1 Install",
+        m1_label: "Install on one main machine to manage all devices",
+        m2_val: "0 Extra Setup",
+        m2_label: "No Git, SSH keys, or plugins needed on other PCs",
+        m3_val: "4 AI Tools",
+        m3_label: "Syncs skills to Paseo, Antigravity, Codex & .agents",
+        m4_val: "Inherit + Custom",
+        m4_label: "Built-in starter roles & skills, plus your own",
+        demo_kicker: "16-SECOND DEMO",
+        demo_title: "See How It Works in 16 Seconds",
+        demo_sub: "Edit roles and skills in one place, back them up to your private Git repo, and sync every online computer at once.",
+        ch1: "One-to-All Sync",
+        ch2: "Roles & Auto Model",
+        ch3: "Split Skill Editor",
+        ch4: "1-Click Sync",
+        ch5: "1-Line Install",
+        studio_kicker: "LIVE PLAYGROUND · REAL PASEO UI",
+        studio_title: "Try the Interface Right in Your Browser",
+        studio_sub: "Switch models, edit a Markdown skill side-by-side, and click Save &amp; Sync to feel the daily workflow.",
         studio_bar: "Paseo",
         rail_title: "Shared Config",
         rail_ws: "Workspace",
@@ -1387,21 +1392,21 @@
         rail_sync_btn: "Sync All (3)",
         sim_reset: "Reset Demo",
         sim_publish: "Save & Sync (3)",
-        arch_kicker: "ENGINEERED FOR REAL MULTI-MACHINE FLEETS",
-        arch_title: "Why Pure Hub-First Beats Dotfile Managers",
-        arch_sub: "Designed specifically for heterogeneous Linux, Windows, and intranet environments where target machines shouldn't hold Git credentials or background cron jobs.",
-        f1_t: "Zero Target Dependencies",
-        f1_d: "Target hosts need zero plugins, zero Git binaries, zero SSH deploy keys, and zero scheduled tasks. The Hub bundles <code>sync.py</code> and streams compressed snapshots over Paseo's native E2EE channel.",
-        f2_t: "Per-Host Model Auto-Adaptation",
-        f2_d: "Intranet host missing <code>gpt-5.4</code>? Paseo Fleet probes each host's available providers and silently falls back via <code>fallbackModels</code>, writing overrides strictly to local <code>host.json</code> without polluting Git.",
-        f3_t: "4-Runtime Skill Mirroring",
-        f3_d: "Sync full skill folders (<code>SKILL.md</code>, <code>scripts/</code> with POSIX <code>0700 +x</code>, <code>references/</code>) simultaneously across Paseo, Antigravity, Codex, and <code>~/.agents/skills</code> via <code>skill_targets</code>.",
-        f4_t: "Two-Stage Atomic CAS Publish",
-        f4_d: "Every edit commits in an isolated Hub workspace using compare-and-swap optimistic locking (never <code>--force</code>), then pushes in parallel to online hosts. Partial failures are reported per host.",
-        f5_t: "Layered Upstream Inheritance (extends)",
-        f5_d: "Initialize an empty private repo inheriting <code>Scrates1/paseo-engineering</code> (auto-matched to EN / 中文). Unmodified items auto-update with upstream; edit or freeze any role/skill into a Copy-on-Write <strong>Private Override</strong> or reset back anytime.",
-        f6_t: "Native Bilingual UI & Cross-Platform Transport",
-        f6_d: "Follows Paseo's native English &amp; Simplified Chinese locale in real time, and ships hardened Linux, macOS, and Windows ConPTY 28 KB framed stdin streaming with zero target plugins.",
+        arch_kicker: "WHY NOT MANUAL COPY OR DOTFILES",
+        arch_title: "Skip Repeating Setup on Every Computer",
+        arch_sub: "Home PC, office laptop, or air-gapped intranet box — if Paseo connects, your roles and skills stay in sync.",
+        f1_t: "Nothing to Set Up on Other PCs",
+        f1_d: "Other machines need zero plugins, zero Git, and zero SSH keys. Your main host streams compressed updates directly over Paseo's encrypted channel.",
+        f2_t: "Different Models per PC? Auto-Adapted",
+        f2_d: "Intranet box missing <code>gpt-5.4</code>? Paseo Fleet checks available models on each machine and falls back automatically in local <code>host.json</code> without touching Git.",
+        f3_t: "One Skill Folder, 4 AI Tools",
+        f3_d: "Sync full skill folders (<code>SKILL.md</code>, executable <code>scripts/</code>, <code>references/</code>) simultaneously to Paseo, Antigravity, Codex, and <code>~/.agents/skills</code>.",
+        f4_t: "Private Git Backup + Parallel Push",
+        f4_d: "Every save commits cleanly to your own private Git repo (with conflict protection, never <code>--force</code>) and pushes to all online devices in parallel.",
+        f5_t: "Ready-Made Starter Pack + Your Own",
+        f5_d: "Start with <code>Scrates1/paseo-engineering</code> out of the box. Untouched items auto-upgrade with upstream; add your own private items or tweak any item anytime.",
+        f6_t: "Works Across Linux, Windows & macOS",
+        f6_d: "Follows Paseo's English &amp; Chinese UI automatically and syncs reliably across Linux, macOS, and Windows terminals.",
         cmp_dim: "Capability",
         cmp_manual: "Manual Copy / Export",
         cmp_dot: "chezmoi / Dotfiles",
@@ -1461,32 +1466,36 @@
       zh: {
         nav_demo: "演示视频",
         nav_studio: "在线体验",
-        nav_arch: "核心架构",
+        nav_arch: "解决什么问题",
         nav_quick: "快速上手",
-        hero_kicker: "PURE HUB-FIRST · 目标机零 GIT · APACHE-2.0 开源",
-        hero_h1_a: "一次 Hub 安装，全网秒级同步。",
-        hero_h1_b: "目标机零 Git、零插件。",
-        hero_sub: "仅在 <strong>1 台 Hub 设备</strong>安装插件。在 Paseo 内可视化编辑 Agent 角色与多运行时共享技能，原子化提交至你的私有 Git 仓库，并通过 Paseo 原生 E2EE 通道直推至每台 Linux、Windows 与 macOS 设备——目标机免装插件、免配 Git、免配密钥、免配定时任务。",
+        hero_kicker: "PASEO 多设备同步插件 · APACHE-2.0 开源",
+        hero_h1_a: "AI 角色与技能，改一次，",
+        hero_h1_b: "所有电脑自动同步。",
+        hero_sub: "只在 <strong>1 台主力电脑</strong>装插件，在 Paseo 里直接管理角色和技能；其他 Linux、Windows、macOS 电脑<strong>免装插件、免配 Git</strong>，自动保持一致。",
         copy: "复制",
         copied: "✓ 已复制",
-        cta_studio: "立即在线体验 Studio ↓",
-        cta_video: "观看 16 秒产品演示片",
-        cta_github: "前往 GitHub 点 Star ↗",
-        m1_label: "仅需在 1 台 Hub 设备安装即可统管全机群",
-        m2_label: "目标机免 Git、免 SSH 密钥、免插件、免 Cron",
-        m3_label: "同时镜像至 Paseo、Antigravity、Codex 与 .agents",
-        m4_label: "默认继承上游套件，按需写时复制覆写",
-        demo_kicker: "16 秒产品宣传片 · 1080P VP9 高清渲染",
-        demo_title: "一览从私有 Git 到全机群 E2EE 同步的完整闭环",
-        demo_sub: "涵盖 Hub 拓扑直推、异构设备模型自动适配、实时分屏 Markdown 技能编辑与两阶段原子发布。",
-        ch1: "E2EE 拓扑",
-        ch2: "角色与按机适配",
-        ch3: "分屏技能 Studio",
-        ch4: "CAS + 并行推送",
-        ch5: "一行安装",
-        studio_kicker: "浏览器交互式演练场 · 1:1 还原 Paseo 原生界面",
-        studio_title: "现在就在浏览器里试用 Paseo Fleet",
-        studio_sub: "切换默认模型观察写时复制覆写与单机模型适配，在分屏编辑器里实时修改 Markdown 技能，再点击「保存并同步」体验完整闭环。",
+        cta_studio: "立即在线体验 ↓",
+        cta_video: "看 16 秒演示",
+        cta_github: "GitHub 点 Star ↗",
+        m1_val: "只装 1 台",
+        m1_label: "只在主力电脑装插件，统管你所有设备",
+        m2_val: "其他电脑零配置",
+        m2_label: "不用装 Git、不用配密钥、不用装插件",
+        m3_val: "4 端技能通用",
+        m3_label: "技能同时同步到 Paseo、Antigravity、Codex 与 .agents",
+        m4_val: "开箱即用 + 自定义",
+        m4_label: "自带成熟角色技能包，也能随时加你自己的",
+        demo_kicker: "16 秒功能演示",
+        demo_title: "16 秒看懂它是怎么工作的",
+        demo_sub: "在一台电脑改好角色和技能，自动存进你的私有 Git 仓库，并同步给所有在线电脑。",
+        ch1: "一处改全网通",
+        ch2: "角色与自动选模型",
+        ch3: "分屏编辑技能",
+        ch4: "一键保存同步",
+        ch5: "一行命令安装",
+        studio_kicker: "在线交互体验 · 1:1 还原真实界面",
+        studio_title: "不用安装，先在这里点点看",
+        studio_sub: "试试切换模型、分屏修改技能，再点右下角「保存并同步」，直观感受日常怎么用。",
         studio_bar: "Paseo",
         rail_title: "共享配置",
         rail_ws: "工作区",
@@ -1499,21 +1508,21 @@
         rail_sync_btn: "同步全部 (3)",
         sim_reset: "重置演练",
         sim_publish: "保存并同步 (3)",
-        arch_kicker: "为真实多机异构研发环境打造",
-        arch_title: "为什么 Pure Hub-First 远胜传统 Dotfiles 方案",
-        arch_sub: "专为跨 Linux、Windows、macOS 与内网隔离机群设计，彻底告别每台机器重复配 SSH 密钥与手写模板的噩梦。",
-        f1_t: "目标机真正零依赖",
-        f1_d: "目标机无需安装任何插件、Git、Deploy Key 或后台 Cron。Hub 内置 <code>sync.py</code> 引擎，通过 Paseo 原生 E2EE 通道将压缩快照流式送达并落地。",
-        f2_t: "异构设备模型自动适配",
-        f2_d: "内网机未开通 <code>gpt-5.4</code>？Hub 自动探测每台设备可用模型并按 <code>fallbackModels</code> 静默降级，覆写仅存于本机 <code>host.json</code>，绝不污染 Git 仓库。",
-        f3_t: "4 运行时技能同步镜像",
-        f3_d: "完整同步 <code>SKILL.md</code>、<code>scripts/</code>（自动授予 POSIX <code>0700 +x</code>）与 <code>references/</code>，并支持按 <code>skill_targets</code> 一键镜像至 Paseo、Antigravity、Codex 与 <code>~/.agents/skills</code>。",
-        f4_t: "两阶段原子 CAS 发布",
-        f4_d: "所有修改先在 Hub 隔离工作区完成 CAS 乐观锁提交（绝不 <code>--force</code>），再并发推送给在线设备；单机异常精准上报且不阻塞其余设备。",
-        f5_t: "声明式上游继承（extends）与转私有",
-        f5_d: "空仓库默认一键继承 <code>Scrates1/paseo-engineering</code>（自动匹配中/英语言包）。未改项随上游自动升级，编辑或冻结任意角色/技能即按 Copy-on-Write 转为<strong>私有覆写</strong>，随时一键恢复跟随上游。",
-        f6_t: "原生中英双语 & 跨平台传输加固",
-        f6_d: "接入 Paseo 原生多语言 API 实时跟随系统语言切换，并针对 Linux、macOS 与 Windows ConPTY 28 KB 帧分片流式传输完成全链路端到端验证。",
+        arch_kicker: "为什么不用手动拷文件或折腾同步脚本",
+        arch_title: "省掉每台电脑重复配环境的麻烦",
+        arch_sub: "不管是家里电脑、公司电脑还是连不上 GitHub 的内网机，只要连上 Paseo 就能自动同步。",
+        f1_t: "其他电脑不用配任何环境",
+        f1_d: "其他电脑免装插件、免装 Git、免配 SSH 密钥。主力电脑通过 Paseo 原生加密通道直接把最新配置推送到位。",
+        f2_t: "各电脑可用模型不同？自动适配",
+        f2_d: "内网机没有 <code>gpt-5.4</code>？系统会自动探测每台电脑的可用模型并按备选列表降级，单机配置只存本地 <code>host.json</code>，不污染仓库。",
+        f3_t: "一套技能，4 个 AI 工具同时生效",
+        f3_d: "完整同步 <code>SKILL.md</code>、脚本与参考资料，并同时镜像到 Paseo、Antigravity、Codex 和 <code>~/.agents/skills</code>。",
+        f4_t: "私有 Git 自动备份 + 多机同时推送",
+        f4_d: "每次点保存都会先安全提交到你自己的私有 Git 仓库（带冲突保护，绝不强推覆盖），再并发同步给所有在线电脑。",
+        f5_t: "自带现成套件，也能随时加自己的",
+        f5_d: "默认可一键继承 <code>Scrates1/paseo-engineering</code> 角色与技能包：未改项随上游自动升级，点「+ 添加」即可新建你独有的私有项。",
+        f6_t: "跨 Linux / Windows / macOS 即开即用",
+        f6_d: "界面自动跟随 Paseo 中英文切换，跨系统终端传输与权限均已做好开箱兼容。",
         cmp_dim: "能力维度",
         cmp_manual: "手动复制 / 导出",
         cmp_dot: "chezmoi / Dotfiles",

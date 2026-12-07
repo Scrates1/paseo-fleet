@@ -5,6 +5,13 @@
   "changelog": "CHANGELOG.md",
   "versionFiles": [
     { "path": "VERSION", "type": "raw" },
-    { "path": "plugin/package.json", "type": "json", "keys": ["version"] }
+    { "path": "plugin/package.json", "type": "json", "keys": ["version"] },
+    {
+      "path": "docs/index.html",
+      "type": "regex",
+      "pattern": "<span class=\"brand-ver\">v\\d+\\.\\d+\\.\\d+</span>",
+      "replacement": "<span class=\"brand-ver\">v{version}</span>",
+      "count": 1
+    }
   ]
 }

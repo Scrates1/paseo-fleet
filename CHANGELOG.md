@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## Unreleased
 
+## 0.1.1 - 2026-12-07
+
+### Changed
+- **UI & Microcopy Slimming**: Streamlined `HostRow` information density (single status dot per row, quiet healthy state, concise local-model count summary, and muted `Last sync incomplete` trace on offline devices), separated private repository and upstream Git revisions in `Sync Settings`, moved Copy-on-Write override/reset controls into `RoleEditView` and `SkillEditorView` headers, and hid clean-state no-op banners.
+- **Newcomer Onboarding & Coexistence Guides**: Clarified zero-to-one empty-repository initialization, 1-click Read-Only Trial, and how inherited (`Scrates1/paseo-engineering`), private (`+ Add Role / Skill`), Copy-on-Write overrides, and per-host `host.json` model selections coexist across in-app onboarding hints, `README.md`, `README_zh.md`, and the interactive website.
+- **1:1 Native Paseo Website, Demo Video & Chinese Typography**: Rebuilt the 16-second 1080p launch video and interactive browser Studio to match Paseo's native dark UI 1:1, rewrote site copy in plain language, and upgraded Chinese (`zh-CN`) typography with unicode-range sliced `IBM Plex Sans SC`.
+
+### Fixed
+- **Sandboxed HTML Preview Compatibility**: Guarded `localStorage` access with safe `try / catch` helpers, added `?lang=zh|en` query parameter support, and provided static fallback rendering in `docs/index.html` for sandboxed preview contexts.
+
 ## 0.1.0 - 2026-12-06
 
 ### Added

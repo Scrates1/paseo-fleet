@@ -1,6 +1,6 @@
 {
   "name": "paseo-fleet",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Hub-first fleet sync and visual studio for Paseo agent profiles and skills",
   "license": "Apache-2.0",
   "repository": {

@@ -21,8 +21,9 @@ See also: [Plugin Developer Guide](../plugin/README.md) · [Config & RPC Interfa
 | `plugin/server/hub-sync.ts` | Hub server | Local Git mirror with dirty-tree self-healing, dynamic multi-skill scanning, asymmetric-TTL write probe, and 9-step isolated CAS publish transaction |
 | `plugin/server/hub-manager.ts` | Hub server | Host directory (`list/add/remove`), instant new-host auto-align, read-only RPC inspection, compressed snapshot push, kit read/publish, and background periodic sync |
 | `plugin/server/coordinator.ts` | Hub server | Short-lived per-host operation leases and `0600` atomic sanitized `ObservationStore` |
+| `plugin/server/version-check.ts` | Hub server | Non-interactive `git ls-remote` stable tag checker with `12h`/`15m` caching, `0600` dismiss state (`~/.paseo-shared/plugin-update-state.json`), install-kind CLI command synthesis, and `PASEO_FLEET_DISABLE_UPDATE_CHECK=1` opt-out |
 | `plugin/shared/frame-codec.ts` & `remote-ops.ts` | Hub server / shared | Leased workspace terminal wrapper, native `config`/`providers` RPC discovery & model adaptation, and Gzip + 64-col Base64 + SHA-256 framed push |
-| `plugin/client/*` | Paseo client | Modular full-canvas workspace (`dashboard.tsx`, `workspace-nav-rail.tsx`, `detail-page-layout.tsx`, `roles-view.tsx`, `role-edit-view.tsx`, `role-hosts-section.tsx`, `skills-view.tsx`, `skill-editor-view.tsx`, `devices-view.tsx`, `device-manage-view.tsx`, `settings-view.tsx`, `settings-screen.tsx`, `sidebar-observer.tsx`, and shared state controllers) |
+| `plugin/client/*` | Paseo client | Modular full-canvas bilingual workspace (`dashboard.tsx`, `workspace-nav-rail.tsx`, `detail-page-layout.tsx`, `roles-view.tsx`, `role-edit-view.tsx`, `role-hosts-section.tsx`, `skills-view.tsx`, `skill-editor-view.tsx`, `devices-view.tsx`, `device-manage-view.tsx`, `settings-view.tsx`, `settings-screen.tsx`, `kit-init-card.tsx`, `plugin-update-banner.tsx`, `sidebar-observer.tsx`, `i18n.ts`, and shared state controllers) |
 | `sync.py` | Streamed to target host | Sole target-host config writer: OS process lock, immutable skill releases, field-level Paseo CLI updates, `managed_profile_ids` deletion propagation, and transactional recovery/rollback |
 
 ## Data Flow
@@ -49,7 +50,7 @@ flowchart LR
     TERM --> SYNC --> CFG
   end
   R <-->|"Mirror sync / non-force CAS push"| HS
-  UI <-->|"12 Typed Zod RPCs"| HM
+  UI <-->|"14 Typed Zod RPCs"| HM
   HM -->|"E2EE read-only inspect"| RPC
   HM -->|"E2EE compressed snapshot + SHA-256 ACK"| TERM
 ```

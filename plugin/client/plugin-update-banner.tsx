@@ -10,6 +10,7 @@ import {
   PLUGIN_VERSION,
 } from "../shared/version.ts";
 import { useFleetTranslation } from "./i18n.ts";
+import { resolveObserverRpcIdentity } from "./observer-state.ts";
 import { ActionButton, HairlineList, QuietTag } from "./ui-primitives.tsx";
 
 const MONO_FONT_FAMILY = "monospace";
@@ -26,7 +27,7 @@ let storeState: PluginUpdateStoreState = {
   initialChecked: false,
 };
 let storeEpoch = 0;
-let activeRpcIdentity: Rpc | null = null;
+let activeRpcIdentity: unknown = null;
 let sessionDismissedVersion: string | null = null;
 let inFlightBackgroundCheck: Promise<c.HubPluginVersionOutput | null> | null = null;
 const storeListeners = new Set<() => void>();
@@ -55,14 +56,15 @@ export function clearPluginUpdateClientCache(): void {
 }
 
 function ensureRpcBoundToStore(rpc: Rpc): void {
+  const rpcIdentity = resolveObserverRpcIdentity(rpc);
   if (activeRpcIdentity === null) {
-    activeRpcIdentity = rpc;
+    activeRpcIdentity = rpcIdentity;
     return;
   }
-  if (activeRpcIdentity !== rpc) {
+  if (activeRpcIdentity !== rpcIdentity) {
     // Active Paseo daemon / host switched — reset singleton cache cleanly.
     storeEpoch += 1;
-    activeRpcIdentity = rpc;
+    activeRpcIdentity = rpcIdentity;
     sessionDismissedVersion = null;
     storeState = {
       snapshot: null,
@@ -578,6 +580,9 @@ export function PluginVersionAboutCard({
   );
 
   const subtitle = (() => {
+    if (snapshot?.checkDisabled) {
+      return t("pluginUpdate.checkDisabledToast");
+    }
     if (snapshot?.updateAvailable && snapshot.latestStableVersion && snapshot.shouldNotify) {
       return t("pluginUpdate.aboutUpdateAvailableAboveHint", {
         latest: snapshot.latestStableVersion,
@@ -602,6 +607,10 @@ export function PluginVersionAboutCard({
       const res = await requestPluginVersionCheck(rpc, { forceRefresh: true });
       if (!res || res.error) {
         toast.error(t("pluginUpdate.checkOfflineToast"));
+        return;
+      }
+      if (res.checkDisabled || (!res.checkedAt && !res.latestStableVersion)) {
+        toast.show(t("pluginUpdate.checkDisabledToast"));
         return;
       }
       if (res.updateAvailable && res.latestStableVersion) {

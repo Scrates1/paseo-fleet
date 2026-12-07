@@ -55,6 +55,7 @@ A minimal Paseo Fleet config repository only needs `profiles.json` and at least 
 
 - `expected_server_id` pins the local Paseo instance identity so mismatched environments cannot write to the wrong instance.
 - `profile_overrides` stays strictly local to each host; orphan entries for deleted shared roles are automatically pruned after a successful sync.
+- On the Hub host, `~/.paseo-shared/plugin-update-state.json` (`0600` atomic JSON, symlink-protected) caches the latest stable plugin release tag (`12h` TTL) and any dismissed version. Set `PASEO_FLEET_DISABLE_UPDATE_CHECK=1` in the Hub daemon environment to disable all plugin update checks.
 
 ## 2. Target-Host Local Adapter CLI (`sync.py`)
 
@@ -72,11 +73,11 @@ python3 sync.py --local --host-config <path> --rollback
 
 ## 3. Plugin Typed RPC Contracts (`plugin/shared/contracts.ts`)
 
-All 13 RPC contracts validate inputs and outputs strictly with Zod:
+All 14 RPC contracts validate inputs and outputs strictly with Zod:
 
 | RPC Method | Direction & Purpose |
 | --- | --- |
-| `paseoshared.lease.acquire` | Acquire a short-lived per-host operation lease |
+| `paseoshared.lease.claim` | Claim a short-lived per-host operation lease |
 | `paseoshared.lease.renew` | Renew an active host lease |
 | `paseoshared.lease.release` | Release a host lease |
 | `paseoshared.observation.list` | Read sanitized fleet observation summaries from the Hub store |
@@ -89,6 +90,7 @@ All 13 RPC contracts validate inputs and outputs strictly with Zod:
 | `paseoshared.hub.kit.get` | Fetch full composed shared kit (`cache_first` SWR or `refresh`), provenance (`private` / `upstream` / `override`), upstream metadata, disabled upstream items, `baseRevision` / `effectiveRevision`, `needsInit`, and write-access probe (`readOnlyCode`) |
 | `paseoshared.hub.kit.publish` | Publish delta-first Copy-on-Write changes (`upsertedProfiles`, `deletedProfiles`, `resetProfiles`, `profileOrder`, `upsertedSkills`, `deletedSkills`, `resetSkills`, `disabledUpstream*`, `extends`, `materializeOnDisconnect`, or legacy full `profiles`) via CAS optimistic locking in an isolated staging clone without `--force` |
 | `paseoshared.hub.kit.init` | One-click initialize an empty or uninitialized Git repository (`mode: "extends" | "minimal"`, `locale: "en" | "zh-CN"`, optional custom upstream URL/branch) without `--force` |
+| `paseoshared.hub.plugin.version` | Check current vs. latest stable plugin release tag (`12h` positive cache, `15m` offline negative cooldown, `dismissVersion` persistence, tailored `updateCommand`, and `checkDisabled` reporting when `PASEO_FLEET_DISABLE_UPDATE_CHECK=1`) |
 
 ## 4. Framed Result Protocol
 

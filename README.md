@@ -95,7 +95,7 @@ paseo plugin install git:https://github.com/Scrates1/paseo-fleet.git:plugin
 paseo plugin ls
 ```
 
-Open Paseo (desktop or mobile) and click **Shared Config (`共享配置`)** at the bottom of the left sidebar (or search **`Paseo Fleet`** in Command Center). *(Upgrade anytime via `paseo plugin update paseo-fleet --yes`.)*
+Open Paseo (desktop or mobile) and click **Shared Config (`共享配置`)** at the bottom of the left sidebar (or search **`Paseo Fleet`** in Command Center). *(Upgrade anytime using the exact command shown in **Sync Settings**, e.g. `paseo plugin update paseo-fleet --ref vX.Y.Z` for Git installs or `paseo plugin update paseo-fleet --yes`.)*
 
 ### Step 2: Bootstrap in one click (zero hand-edited JSON)
 
@@ -189,6 +189,7 @@ Looking for a battle-tested skill & role pack to sync right away? **[Paseo Engin
   - Provider API keys / OAuth logins, project source code, and conversation histories
   - `$HOME/.paseo-shared/host.json` (`expected_server_id` pinning + local `profile_overrides`)
   - `$HOME/.paseo-shared/last-run.json` (last Hub push summary)
+  - `$HOME/.paseo-shared/plugin-update-state.json` (Hub-local `0600` stable release tag cache and dismissed-version state; set `PASEO_FLEET_DISABLE_UPDATE_CHECK=1` on the Hub daemon to disable plugin update checks completely)
   - `$PASEO_HOME/shared-config/` *(default `$PASEO_HOME` is `~/.paseo`)*: `installed.json`, `pending.json`, and immutable `releases/<digest>/skills/`
 - **Workspace safety**: Remote pushes reuse an active workspace or create a temporary background workspace and `archive()` it immediately after. Paseo Fleet never silently opens `~` as a workspace and always refuses root paths (`/` or drive roots).
 

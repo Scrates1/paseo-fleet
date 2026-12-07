@@ -24,6 +24,8 @@ const {
   PLUGIN_VERSION,
 } = await import("../shared/version.ts");
 const {
+  assertSafePrivateFileTarget,
+  buildGitLsRemoteEnv,
   buildPluginUpdateCommand,
   DEFAULT_POSITIVE_CACHE_TTL_MS,
   detectPluginInstallation,
@@ -460,6 +462,101 @@ test("Audit regressions: RC/dev currentVersion never crashes, SemVer §11 RC -> 
     });
     assert.deepEqual(detected, { pluginId: "fleet-prod", installKind: "managed_git" });
   } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("[P1-2] & [P2-1]: PASEO_FLEET_DISABLE_UPDATE_CHECK=1 always disables probes even with custom remoteUrl/probeRemoteTags, buildGitLsRemoteEnv strips LC_ALL & preserves GIT_SSH_COMMAND, and dangling symlinks are rejected", async () => {
+  const work = mkdtempSync(join(tmpdir(), "qa-version-check-p1-p2-"));
+  const prevDisable = process.env.PASEO_FLEET_DISABLE_UPDATE_CHECK;
+  try {
+    // 1. [P1-2]: PASEO_FLEET_DISABLE_UPDATE_CHECK=1 suppresses checks even when remoteUrl & probeRemoteTags are passed
+    process.env.PASEO_FLEET_DISABLE_UPDATE_CHECK = "1";
+    const stateFile = join(work, "should-not-exist.json");
+    let probeInvocations = 0;
+    const disabledChecker = new PluginVersionChecker({
+      currentVersion: "0.1.1",
+      remoteUrl: "https://example.invalid/paseo-fleet.git",
+      stateFilePath: stateFile,
+      detectInstall: async () => ({ pluginId: "paseo-fleet", installKind: "managed_git" }),
+      probeRemoteTags: async () => {
+        probeInvocations++;
+        return "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\trefs/tags/v0.9.0\n";
+      },
+    });
+    const disabledRes = await disabledChecker.check({}, { forceRefresh: true });
+    assert.equal(probeInvocations, 0, "PASEO_FLEET_DISABLE_UPDATE_CHECK=1 must never run remote tag probe");
+    assert.equal(disabledRes.checkDisabled, true);
+    assert.equal(disabledRes.updateAvailable, false);
+    assert.equal(disabledRes.shouldNotify, false);
+    assert.equal(disabledRes.latestStableVersion, null);
+    assert.equal(disabledRes.checkedAt, null);
+    assert.equal(existsSync(stateFile), false, "disabled checker must not write state file");
+
+    if (prevDisable === undefined) {
+      delete process.env.PASEO_FLEET_DISABLE_UPDATE_CHECK;
+    } else {
+      process.env.PASEO_FLEET_DISABLE_UPDATE_CHECK = prevDisable;
+    }
+
+    // 2. [P2-1]: buildGitLsRemoteEnv deletes LC_ALL, sets LC_MESSAGES=C, preserves custom GIT_SSH_COMMAND, and omits accept-new
+    const defaultPosixEnv = buildGitLsRemoteEnv({ LC_ALL: "zh_CN.UTF-8", PATH: "/usr/bin" }, "linux");
+    assert.equal("LC_ALL" in defaultPosixEnv, false, "LC_ALL must be deleted so LC_MESSAGES=C takes effect");
+    assert.equal(defaultPosixEnv.LC_MESSAGES, "C");
+    assert.equal(defaultPosixEnv.GIT_SSH_COMMAND, "ssh -o BatchMode=yes -o ConnectTimeout=8");
+    assert.doesNotMatch(defaultPosixEnv.GIT_SSH_COMMAND ?? "", /accept-new/i);
+
+    const customSshEnv = buildGitLsRemoteEnv(
+      { LC_ALL: "en_US.UTF-8", GIT_SSH_COMMAND: "ssh -F /etc/ssh/corp_config -o BatchMode=yes" },
+      "linux",
+    );
+    assert.equal("LC_ALL" in customSshEnv, false);
+    assert.equal(
+      customSshEnv.GIT_SSH_COMMAND,
+      "ssh -F /etc/ssh/corp_config -o BatchMode=yes",
+      "user-configured GIT_SSH_COMMAND must be preserved",
+    );
+
+    const winEnv = buildGitLsRemoteEnv({ LC_ALL: "zh_CN.UTF-8" }, "win32");
+    assert.equal("LC_ALL" in winEnv, false);
+    assert.equal(winEnv.GIT_SSH_COMMAND, undefined);
+
+    // 3. [P2-1]: Dangling symlinks (where existsSync returns false!) are caught and rejected by lstatSync
+    const nonexistentVictim = join(work, "dangling-target.json");
+    const danglingStateLink = join(work, "dangling-state.json");
+    symlinkSync(nonexistentVictim, danglingStateLink);
+    assert.equal(existsSync(danglingStateLink), false, "sanity: dangling symlink has existsSync === false");
+    assert.throws(
+      () => assertSafePrivateFileTarget(danglingStateLink),
+      /Plugin update state path is unsafe/,
+    );
+
+    const nonexistentDirTarget = join(work, "missing-dir-target");
+    const danglingDirLink = join(work, "dangling-dir");
+    symlinkSync(nonexistentDirTarget, danglingDirLink);
+    assert.throws(
+      () => assertSafePrivateFileTarget(join(danglingDirLink, "plugin-update-state.json")),
+      /Plugin update state directory is unsafe/,
+    );
+
+    const danglingChecker = new PluginVersionChecker({
+      currentVersion: "0.1.1",
+      stateFilePath: danglingStateLink,
+      detectInstall: async () => ({ pluginId: "paseo-fleet", installKind: "managed_git" }),
+      probeRemoteTags: async () => "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\trefs/tags/v0.1.2\n",
+    });
+    await danglingChecker.check({}, { dismissVersion: "0.1.2" });
+    assert.equal(
+      existsSync(nonexistentVictim),
+      false,
+      "dangling symlink target must never be created on disk",
+    );
+  } finally {
+    if (prevDisable === undefined) {
+      delete process.env.PASEO_FLEET_DISABLE_UPDATE_CHECK;
+    } else {
+      process.env.PASEO_FLEET_DISABLE_UPDATE_CHECK = prevDisable;
+    }
     rmSync(work, { recursive: true, force: true });
   }
 });

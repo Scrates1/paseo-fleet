@@ -14,14 +14,18 @@ import {
   SHARED_INSPECTION_SWR_TTL_MS,
   SHARED_INSPECTION_TTL_MS,
   clearSharedInspections,
+  ensureObserverRpcBound,
   getFreshSharedInspections,
   getSharedHubDirectory,
   getSharedObservations,
+  getSharedSourceEpoch,
   publishHubDirectoryUpdate,
   publishObservationRemoval,
   publishObservationSnapshot,
   publishObservationUpdate,
   publishSharedInspection,
+  publishSharedPolicy,
+  resolveObserverRpcIdentity,
   subscribeHubDirectoryUpdates,
   subscribeObservationRemovals,
   subscribeObservationUpdates,
@@ -76,7 +80,6 @@ export interface UseFleetControllerOptions {
 interface FleetRuntimeAux {
   inFlightPushes: Record<string, Promise<HostPushResult>>;
   canShowInteractiveAnchor: ((serverId: string) => boolean) | null;
-  initialObsFetching: boolean;
 }
 
 const FLEET_RUNTIME_AUX = new WeakMap<object, FleetRuntimeAux>();
@@ -84,7 +87,7 @@ const FLEET_RUNTIME_AUX = new WeakMap<object, FleetRuntimeAux>();
 function getFleetAux(key: object): FleetRuntimeAux {
   let aux = FLEET_RUNTIME_AUX.get(key);
   if (!aux) {
-    aux = { inFlightPushes: {}, canShowInteractiveAnchor: null, initialObsFetching: false };
+    aux = { inFlightPushes: {}, canShowInteractiveAnchor: null };
     FLEET_RUNTIME_AUX.set(key, aux);
   }
   return aux;
@@ -98,6 +101,12 @@ function getFleetAux(key: object): FleetRuntimeAux {
  * `hubDirectory` followed immediately by `hubLoaded`).
  */
 export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetControllerOptions) {
+  ensureObserverRpcBound(rpc);
+  if (policy.status === "ready") {
+    publishSharedPolicy(policy.values);
+  }
+  const rpcIdentity = resolveObserverRpcIdentity(rpc);
+  const currentSourceEpoch = getSharedSourceEpoch();
   const initialSharedDir = getSharedHubDirectory();
   const initialSharedObs = getSharedObservations();
   const initialSwrInspections = getFreshSharedInspections(
@@ -136,6 +145,9 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     }
     return initStatus;
   });
+  const [obsSettledState, setObsSettledState] = useState<boolean>(
+    () => initialSharedObs.loaded || Boolean(initialSharedDir && !initialSharedDir.supported),
+  );
   const [hubDirectory, setHubDirectory] = useState<HubDirectoryState>(() =>
     initialSharedDir?.supported
       ? initialSharedDir
@@ -146,7 +158,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
           hubSource: null,
         },
   );
-  const [hubLoaded, setHubLoaded] = useState(() => Boolean(initialSharedDir?.supported));
+  const [hubLoaded, setHubLoaded] = useState(() => Boolean(initialSharedDir));
   const [hubLoadError, setHubLoadError] = useState<string | null>(null);
   const [addHostOpen, setAddHostOpen] = useState(false);
   const [addHostLabel, setAddHostLabel] = useState("");
@@ -174,9 +186,94 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
   const lastInspectedSourceSigRef = useRef<string>(
     computeHubSourceSignature(initialSharedDir?.hubSource),
   );
+  const confirmedAnchorsRef = useRef<Record<string, boolean>>(confirmedAnchors);
+  const overridesRef = useRef<Record<string, Record<string, any>>>(overrides);
+  const prevRpcIdentityRef = useRef<unknown>(rpcIdentity);
+  const prevSourceEpochRef = useRef<number>(currentSourceEpoch);
+  const activeRpcRef = useRef<Rpc>(rpc);
 
   hubDirectoryRef.current = hubDirectory;
   optionsRef.current = { policy, toast, t, locale };
+  confirmedAnchorsRef.current = confirmedAnchors;
+  overridesRef.current = overrides;
+  activeRpcRef.current = rpc;
+
+  function updateConfirmedAnchors(
+    updater:
+      | Record<string, boolean>
+      | ((prev: Record<string, boolean>) => Record<string, boolean>),
+  ): void {
+    const next = typeof updater === "function" ? updater(confirmedAnchorsRef.current) : updater;
+    confirmedAnchorsRef.current = next;
+    setConfirmedAnchors(next);
+  }
+
+  function updateOverrides(
+    updater:
+      | Record<string, Record<string, any>>
+      | ((prev: Record<string, Record<string, any>>) => Record<string, Record<string, any>>),
+  ): void {
+    const next = typeof updater === "function" ? updater(overridesRef.current) : updater;
+    overridesRef.current = next;
+    setOverrides(next);
+  }
+
+  function resetInspectionsForSourceChange(): void {
+    for (const key of Object.keys(inspectSeq)) {
+      inspectSeq[key] = (inspectSeq[key] ?? 0) + 1;
+    }
+    hydratedFreshIdsRef.current.clear();
+    lastInspectedSourceSigRef.current = "";
+    clearSharedInspections();
+    setInspection({});
+    setInspectStatus({});
+    setHubDirectory((prev) => {
+      if (!prev.hubSource) return prev;
+      const cleared: HubDirectoryState = { ...prev, hubSource: null };
+      hubDirectoryRef.current = cleared;
+      return cleared;
+    });
+  }
+
+  if (prevRpcIdentityRef.current !== rpcIdentity) {
+    prevRpcIdentityRef.current = rpcIdentity;
+    prevSourceEpochRef.current = currentSourceEpoch;
+    for (const key of Object.keys(inspectSeq)) {
+      inspectSeq[key] = (inspectSeq[key] ?? 0) + 1;
+    }
+    for (const key of Object.keys(lastRevSeen)) {
+      delete lastRevSeen[key];
+    }
+    hydratedFreshIdsRef.current.clear();
+    prevOnlineIdsRef.current.clear();
+    prevAutoAlignIdsRef.current.clear();
+    lastInspectedSourceSigRef.current = "";
+    busyTokensRef.current = {};
+    const emptyDir: HubDirectoryState = {
+      supported: false,
+      self: null,
+      hosts: [],
+      hubSource: null,
+    };
+    hubDirectoryRef.current = emptyDir;
+    setCache({});
+    setInspection({});
+    setInspectStatus({});
+    updateConfirmedAnchors({});
+    updateOverrides({});
+    setBusyMap({});
+    setLastHostNote({});
+    setBatchOutcome(null);
+    setAnchorPrompt(null);
+    setManagedHost(null);
+    setObsSettledState(getSharedObservations().loaded);
+    setHubDirectory(emptyDir);
+    setHubLoaded(false);
+    setHubLoadError(null);
+  } else if (prevSourceEpochRef.current !== currentSourceEpoch) {
+    prevSourceEpochRef.current = currentSourceEpoch;
+    resetInspectionsForSourceChange();
+  }
 
   const tr = (): TranslateFn => optionsRef.current.t ?? defaultZhTranslator;
 
@@ -271,8 +368,11 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
   }
 
   async function refreshHubDirectory(refreshSnapshot = false): Promise<HubDirectoryState | null> {
+    const callRpc = rpc;
+    const reqRpcId = resolveObserverRpcIdentity(callRpc);
     try {
-      const res = await rpc(hubHostsListRpc, { refreshSnapshot });
+      const res = await callRpc(hubHostsListRpc, { refreshSnapshot });
+      if (resolveObserverRpcIdentity(activeRpcRef.current) !== reqRpcId) return null;
       if (res && typeof res === "object" && typeof res.supported === "boolean") {
         const next: HubDirectoryState = {
           supported: res.supported,
@@ -284,28 +384,34 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
         setHubDirectory(next);
         setHubLoadError(null);
         setHubLoaded(true);
-        if (next.supported) publishHubDirectoryUpdate(next);
+        publishHubDirectoryUpdate(next);
+        if (!next.supported) {
+          setCache({});
+          setInspection({});
+          setInspectStatus({});
+          setObsSettledState(true);
+        }
         return next;
       }
     } catch (err: any) {
+      if (resolveObserverRpcIdentity(activeRpcRef.current) !== reqRpcId) return null;
       setHubLoadError(
         localizeServerMessage(err?.message, "errors.fleet.hubConnectFailed", tr()).slice(0, 140),
       );
     }
-    setHubLoaded(true);
+    if (resolveObserverRpcIdentity(activeRpcRef.current) === reqRpcId) {
+      setHubLoaded(true);
+    }
     return null;
   }
 
   async function refreshObservations(silent = true): Promise<string[]> {
     const changedRevisions: string[] = [];
-    const aux = getFleetAux(busyTokensRef);
-    const wasFetchingCold =
-      !getSharedObservations().loaded && Object.keys(cache).length === 0;
-    if (wasFetchingCold) {
-      aux.initialObsFetching = true;
-    }
+    const callRpc = rpc;
+    const reqRpcId = resolveObserverRpcIdentity(callRpc);
     try {
-      const rows: any[] = await rpc(observationListRpc, {});
+      const rows: any[] = await callRpc(observationListRpc, {});
+      if (resolveObserverRpcIdentity(activeRpcRef.current) !== reqRpcId) return changedRevisions;
       if (!Array.isArray(rows)) return changedRevisions;
       publishObservationSnapshot(rows);
       const serverIds = new Set<string>();
@@ -335,11 +441,12 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
         return next;
       });
     } catch {
-      if (!silent) optionsRef.current.toast.error(tr()("errors.fleet.loadObservationsFailed"));
+      if (!silent && resolveObserverRpcIdentity(activeRpcRef.current) === reqRpcId) {
+        optionsRef.current.toast.error(tr()("errors.fleet.loadObservationsFailed"));
+      }
     } finally {
-      if (aux.initialObsFetching) {
-        aux.initialObsFetching = false;
-        setCache((old) => ({ ...old }));
+      if (resolveObserverRpcIdentity(activeRpcRef.current) === reqRpcId) {
+        setObsSettledState(true);
       }
     }
     return changedRevisions;
@@ -354,11 +461,18 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     if (hostInfo && !hostInfo.hasRealServerId) return null;
     if (silent && (busyTokensRef.current[serverId] || hostInfo?.autoAligning)) return null;
     const seq = (inspectSeq[serverId] = (inspectSeq[serverId] ?? 0) + 1);
+    const callRpc = rpc;
+    const reqRpcId = resolveObserverRpcIdentity(callRpc);
     const startedAt = new Date().toISOString();
     setInspectStatus((old) => ({ ...old, [serverId]: { state: "loading" } }));
     try {
-      const raw = await rpc(hubInspectRpc, { targetServerId: serverId, label });
-      if (inspectSeq[serverId] !== seq) return null;
+      const raw = await callRpc(hubInspectRpc, { targetServerId: serverId, label });
+      if (
+        inspectSeq[serverId] !== seq ||
+        resolveObserverRpcIdentity(activeRpcRef.current) !== reqRpcId
+      ) {
+        return null;
+      }
       const enriched: LiveHostInspection = {
         inspectedAt: raw?.inspectedAt ?? startedAt,
         paseoHome: raw?.paseoHome,
@@ -395,7 +509,10 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
       }
       return enriched;
     } catch (e: any) {
-      if (inspectSeq[serverId] === seq) {
+      if (
+        inspectSeq[serverId] === seq &&
+        resolveObserverRpcIdentity(activeRpcRef.current) === reqRpcId
+      ) {
         const translate = tr();
         const errMsg = localizeServerMessage(
           e?.message,
@@ -416,9 +533,26 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
   // Initial load & shared observer subscriptions
   useEffect(() => {
     const shared = getSharedHubDirectory();
-    if (shared?.supported) {
-      setHubDirectory(shared);
+    if (shared) {
+      setHubDirectory(
+        shared.supported
+          ? shared
+          : {
+              supported: false,
+              self: null,
+              hosts: [],
+              hubSource: null,
+            },
+      );
       setHubLoaded(true);
+      if (!shared.supported) {
+        setObsSettledState(true);
+      }
+    }
+    const sharedObs = getSharedObservations();
+    if (sharedObs.loaded) {
+      setCache(sharedObs.records);
+      setObsSettledState(true);
     }
     void refreshHubDirectory(false);
     void refreshObservations(false);
@@ -431,6 +565,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
       const revChanged = hasPrev && nextKey !== "||" && lastRevSeen[record.serverId] !== nextKey;
       lastRevSeen[record.serverId] = nextKey;
       clearStaleNoteIfNewer(record.serverId, record.lastSyncAt ?? record.lastObservedAt);
+      setObsSettledState(true);
       setCache((old) => ({
         ...old,
         [record.serverId]: mergeObservationRecord(old[record.serverId], record),
@@ -459,6 +594,12 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     const unsubHub = subscribeHubDirectoryUpdates((dir) => {
       setHubDirectory(dir);
       setHubLoaded(true);
+      if (!dir.supported) {
+        setCache({});
+        setInspection({});
+        setInspectStatus({});
+        setObsSettledState(true);
+      }
     });
     return () => {
       unsubRecord();
@@ -542,7 +683,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
   const fleetCatalog = useMemo(() => aggregateFleetCatalog(inspection), [inspection]);
 
   function clearHostRoleOverride(serverId: string, profileId: string) {
-    setOverrides((old) => {
+    updateOverrides((old) => {
       const hostMap = old[serverId];
       if (!hostMap || !(profileId in hostMap)) return old;
       const nextHost = { ...hostMap };
@@ -555,7 +696,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
   }
 
   function clearAllHostOverrides(serverId: string) {
-    setOverrides((old) => {
+    updateOverrides((old) => {
       if (!(serverId in old)) return old;
       const next = { ...old };
       delete next[serverId];
@@ -605,16 +746,21 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
 
     const runPromise = (async (): Promise<HostPushResult> => {
       try {
-        const useAnchor = allowHomeAnchor || confirmedAnchors[serverId];
-        if (allowHomeAnchor) {
-          setConfirmedAnchors((old) => (old[serverId] ? old : { ...old, [serverId]: true }));
+        const currentRpc = activeRpcRef.current;
+        const reqRpcId = resolveObserverRpcIdentity(currentRpc);
+        const useAnchor = allowHomeAnchor || Boolean(confirmedAnchorsRef.current[serverId]);
+        if (allowHomeAnchor && !confirmedAnchorsRef.current[serverId]) {
+          updateConfirmedAnchors((old) => (old[serverId] ? old : { ...old, [serverId]: true }));
         }
+        const sentStagedOverrides = includeStagedOverrides
+          ? { ...(overridesRef.current[serverId] ?? {}) }
+          : null;
         const mergedExplicitOverrides = {
-          ...(includeStagedOverrides ? (overrides[serverId] ?? {}) : {}),
+          ...(sentStagedOverrides ?? {}),
           ...(overridePatch ?? {}),
         };
         const hasExplicitOverrides = Object.keys(mergedExplicitOverrides).length > 0;
-        const pushed = await rpc(hubPushRpc, {
+        const pushed = await currentRpc(hubPushRpc, {
           targetServerId: serverId,
           clientInstanceId,
           label: hostLabel,
@@ -623,6 +769,9 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
           profileOverrides: hasExplicitOverrides ? mergedExplicitOverrides : undefined,
           autoAdaptModels: true,
         });
+        if (resolveObserverRpcIdentity(activeRpcRef.current) !== reqRpcId) {
+          return { ok: false, message: "" };
+        }
         const hostWasRemoved =
           hubHostsRef.current.length > 0 &&
           !hubHostsRef.current.some((h) => h.serverId === serverId);
@@ -664,8 +813,32 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
         }));
         publishObservationUpdate(result);
 
-        if (includeStagedOverrides && result.status !== "blocked" && result.status !== "failed") {
-          clearAllHostOverrides(serverId);
+        if (
+          sentStagedOverrides &&
+          Object.keys(sentStagedOverrides).length > 0 &&
+          result.status !== "blocked" &&
+          result.status !== "failed"
+        ) {
+          updateOverrides((old) => {
+            const curHost = old[serverId];
+            if (!curHost) return old;
+            const nextHost = { ...curHost };
+            let changed = false;
+            for (const [roleId, sentVal] of Object.entries(sentStagedOverrides)) {
+              if (
+                roleId in nextHost &&
+                JSON.stringify(nextHost[roleId]) === JSON.stringify(sentVal)
+              ) {
+                delete nextHost[roleId];
+                changed = true;
+              }
+            }
+            if (!changed) return old;
+            const next = { ...old };
+            if (Object.keys(nextHost).length > 0) next[serverId] = nextHost;
+            else delete next[serverId];
+            return next;
+          });
         }
         if (!serverReturnedInspection) {
           await inspectSingleHost(serverId, hostLabel, true);
@@ -953,8 +1126,8 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
       setCache(dropKeys);
       setInspection(dropKeys);
       setInspectStatus(dropKeys);
-      setConfirmedAnchors(dropKeys);
-      setOverrides(dropKeys);
+      updateConfirmedAnchors(dropKeys);
+      updateOverrides(dropKeys);
       setLastHostNote(dropKeys);
       setAnchorPrompt((cur) => (cur && keysToClean.includes(cur.serverId) ? null : cur));
       setBatchOutcome((cur) =>
@@ -1129,11 +1302,14 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     );
   }
 
+  const initialObsFetching =
+    !obsSettledState && !getSharedObservations().loaded && !(hubLoaded && !hubDirectory.supported);
+
   return {
     cache,
     inspection,
     overrides,
-    setOverrides,
+    setOverrides: updateOverrides,
     busyMap,
     batchBusy,
     batchBusyRef,
@@ -1153,7 +1329,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     hubDirectory,
     hubLoaded,
     hubLoadError,
-    initialObsFetching: getFleetAux(busyTokensRef).initialObsFetching,
+    initialObsFetching,
     hubHosts,
     fleetCatalog,
     addHostOpen,
@@ -1172,6 +1348,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
       getFleetAux(busyTokensRef).canShowInteractiveAnchor = fn;
     },
     handleHubSourceFromKit,
+    resetInspectionsForSourceChange,
     refreshHubDirectory,
     inspectSingleHost,
     clearHostNote,
@@ -1189,7 +1366,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     runBackgroundPollTick,
     isAnyOperationBusy,
     confirmAnchorTarget: (target: AnchorPromptState) => {
-      setConfirmedAnchors((old) => ({ ...old, [target.serverId]: true }));
+      updateConfirmedAnchors((old) => ({ ...old, [target.serverId]: true }));
       setAnchorPrompt(null);
       void pushHost(
         target.serverId,

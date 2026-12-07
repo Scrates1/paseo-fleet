@@ -7574,3 +7574,603 @@ test('Zero-flash Dashboard mount from SidebarObserver: Frame-0 renders 3/4 在�
     (globalThis as any).__uiHook.locale = prevLocale;
   }
 });
+
+test('Holistic audit regressions [P0-1], [P1-1], [P1-2], [P1-4] & [P2-2]: rpc/policy cache isolation, unsupported Hub reset, deleted-host pruning, Frame-0 unsettled race gate (Roles + Devices), checkDisabled manual toast, fresh Stage-2 refs, stable rail footer, and active Roles click during background sync', async () => {
+  const {
+    clearSharedObserverState,
+    ensureObserverRpcBound,
+    getFreshSharedInspections,
+    getSharedHubDirectory,
+    getSharedObservations,
+    publishObservationSnapshot,
+    publishObservationUpdate,
+    publishSharedPolicy,
+  } = await import('../client/observer-state.ts');
+  const { readKitClientCache, writeKitClientCache } = await import('../client/kit-store.ts');
+  const {
+    PluginVersionAboutCard,
+    clearPluginUpdateClientCache,
+  } = await import('../client/plugin-update-banner.tsx');
+  const { WorkspaceNavRail } = await import('../client/workspace-nav-rail.tsx');
+  const { useKitPublishController } = await import('../client/use-kit-publish.ts');
+
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  const prevRpcIdentity = (globalThis as any).__uiHook.rpcIdentity;
+  const cleanups: Array<() => void> = [];
+  const flushEffects = () => {
+    for (const fn of [...effectCallbacks]) {
+      const cleanup = fn();
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+    }
+  };
+
+  try {
+    (globalThis as any).__uiHook.locale = 'zh-CN';
+    clearKitClientCache();
+    clearPluginUpdateClientCache();
+
+    // 1. [P0-1a] Rpc identity switch clears observer-state AND kitClientCache
+    const rpcHubA: any = async () => ({});
+    const rpcHubB: any = async () => ({});
+    const revA = '1'.repeat(40);
+    const kitA = makeSampleKit({ baseRevision: revA });
+
+    ensureObserverRpcBound(rpcHubA);
+    writeKitClientCache(`${TEST_REPO}|main||1`, kitA);
+    publishHubDirectoryUpdate({
+      supported: true,
+      self: { serverId: 'srv_a1', label: 'hub-a' },
+      hosts: [{ registrationId: null, serverId: 'srv_a1', label: 'hub-a', status: 'online', enabled: true, isSelf: true }],
+      hubSource: { repository: TEST_REPO, branch: 'main', sourceRevision: revA, fetchedAt: '2026-12-07T10:00:00Z', error: null },
+    });
+    publishSharedInspection(
+      'srv_a1',
+      {
+        inspectedAt: '2026-12-07T10:00:00Z',
+        skillMounted: true,
+        mcpEnabled: true,
+        roleStatuses: [],
+        detectedOverrides: {},
+        autoMatchedOverrides: {},
+        blockers: [],
+        catalog: {},
+      },
+      revA,
+    );
+    publishObservationSnapshot([{ serverId: 'srv_a1', status: 'applied', sourceRevision: revA }]);
+
+    assert.ok(readKitClientCache(`${TEST_REPO}|main||1`));
+    assert.ok(getSharedHubDirectory()?.supported);
+    assert.ok(getFreshSharedInspections()[`srv_a1`]);
+    assert.equal(getSharedObservations().loaded, true);
+
+    const switched = ensureObserverRpcBound(rpcHubB);
+    assert.equal(switched, true, 'switching rpc identity must trigger observer + kit reset');
+    assert.equal(readKitClientCache(`${TEST_REPO}|main||1`), null, 'kitClientCache must be cleared on rpc switch');
+    assert.equal(getSharedHubDirectory(), null, 'sharedHubDirectory must be cleared on rpc switch');
+    assert.deepEqual(getFreshSharedInspections(), {}, 'sharedInspections must be cleared on rpc switch');
+    assert.equal(getSharedObservations().loaded, false, 'sharedObservations must reset on rpc switch');
+    assert.deepEqual(getSharedObservations().records, {});
+
+    // 2. [P0-1b] publishSharedPolicy invalidates stale Repo A directory/inspections/kitCache when repository/branch/locale changes
+    const repoB = 'https://example.invalid/acme/repo-b.git';
+    publishSharedPolicy(PolicySchema.parse({ repository: TEST_REPO, branch: 'main' }));
+    writeKitClientCache(`${TEST_REPO}|main||1`, kitA);
+    publishHubDirectoryUpdate({
+      supported: true,
+      self: { serverId: 'srv_a1', label: 'hub-a' },
+      hosts: [{ registrationId: null, serverId: 'srv_a1', label: 'hub-a', status: 'online', enabled: true, isSelf: true }],
+      hubSource: { repository: TEST_REPO, branch: 'main', sourceRevision: revA, fetchedAt: '2026-12-07T10:00:00Z', error: null },
+    });
+    publishSharedInspection(
+      'srv_a1',
+      {
+        inspectedAt: '2026-12-07T10:00:00Z',
+        skillMounted: true,
+        mcpEnabled: true,
+        roleStatuses: [],
+        detectedOverrides: {},
+        autoMatchedOverrides: {},
+        blockers: [],
+        catalog: {},
+      },
+      revA,
+    );
+    const invalidated = publishSharedPolicy(PolicySchema.parse({ repository: repoB, branch: 'main' }));
+    assert.equal(invalidated, true);
+    assert.equal(getSharedHubDirectory(), null, 'Repo A sharedHubDirectory must be cleared when policy switches to Repo B');
+    assert.deepEqual(getFreshSharedInspections(), {}, 'Repo A inspections must be cleared when policy switches to Repo B');
+    assert.equal(readKitClientCache(`${TEST_REPO}|main||1`), null, 'Repo A kit cache must be cleared on policy switch');
+
+    // 3. [P0-1c] publishHubDirectoryUpdate({ supported: false }) clears supported Hub A fleet state instead of returning early
+    publishHubDirectoryUpdate({
+      supported: true,
+      self: { serverId: 'srv_a1', label: 'hub-a' },
+      hosts: [{ registrationId: null, serverId: 'srv_a1', label: 'hub-a', status: 'online', enabled: true, isSelf: true }],
+      hubSource: { repository: repoB, branch: 'main', sourceRevision: revA, fetchedAt: '2026-12-07T10:00:00Z', error: null },
+    });
+    publishObservationSnapshot([{ serverId: 'srv_a1', status: 'applied' }]);
+    publishHubDirectoryUpdate({ supported: false, self: null, hosts: [], hubSource: null });
+    assert.equal(getSharedHubDirectory()?.supported, false);
+    assert.deepEqual(getFreshSharedInspections(), {});
+    assert.deepEqual(getSharedObservations().records, {});
+    assert.equal(getSharedObservations().loaded, true);
+
+    // 4. [P0-1d] publishObservationSnapshot never resurrects deleted hosts & respects validIds.size === 0
+    publishObservationUpdate({ serverId: 'srv_deleted', status: 'applied', lastObservedAt: '2026-12-07T10:00:00Z' });
+    publishObservationUpdate({ serverId: 'srv_alive', status: 'applied', lastObservedAt: '2026-12-07T10:05:00Z' });
+    publishObservationSnapshot([
+      { serverId: 'srv_alive', status: 'applied', lastObservedAt: '2026-12-07T10:01:00Z' },
+    ]);
+    assert.equal('srv_deleted' in getSharedObservations().records, false, 'deleted host omitted from observationListRpc must be pruned');
+    assert.equal(
+      getSharedObservations().records.srv_alive?.lastObservedAt,
+      '2026-12-07T10:05:00Z',
+      'monotonic newer timestamp for surviving host must be preserved',
+    );
+    publishObservationSnapshot(
+      [{ serverId: 'srv_alive', status: 'applied', lastObservedAt: '2026-12-07T10:06:00Z' }],
+      new Set<string>(),
+    );
+    assert.deepEqual(
+      getSharedObservations().records,
+      {},
+      'empty validIds set (0 hosts remaining) must prune all stale observations',
+    );
+
+    // 5. [P1-1] Frame-0 race window when sharedHubDirectory (supported: true) settles 20ms BEFORE observationListRpc:
+    //    BOTH Roles tab AND Synced Devices tab must render zero red dot, zero yellow banner, zero 同步全部 (3), and zero 待首次同步 flash!
+    clearSharedObserverState();
+    clearKitClientCache();
+    const raceHosts = [
+      { registrationId: null, serverId: 'srv_1', label: 'hub-1', status: 'online', enabled: true, isSelf: true },
+      { registrationId: 'r2', serverId: 'srv_2', label: 'node-2', status: 'online', enabled: true, isSelf: false },
+      { registrationId: 'r3', serverId: 'srv_3', label: 'node-3', status: 'online', enabled: true, isSelf: false },
+    ];
+    settingsState = {
+      status: 'ready',
+      revision: 'r1',
+      values: PolicySchema.parse({ repository: TEST_REPO }),
+      saving: false,
+      saveError: null,
+      save: async () => true,
+      reload: async () => {},
+      reset: async () => true,
+    };
+    publishSharedPolicy(settingsState.values);
+    publishHubDirectoryUpdate({
+      supported: true,
+      self: { serverId: 'srv_1', label: 'hub-1' },
+      hosts: raceHosts,
+      hubSource: {
+        repository: TEST_REPO,
+        branch: 'main',
+        sourceRevision: revA,
+        fetchedAt: '2026-12-07T10:10:00Z',
+        error: null,
+        profiles: kitA.profiles,
+        skills: ['paseo-auto-dev', 'code-review'],
+        enablePaseoTools: true,
+      },
+    });
+    writeKitClientCache(`${TEST_REPO}|main||1`, kitA);
+    assert.equal(getSharedObservations().loaded, false, 'precondition: hubDirectory ready before observationListRpc');
+
+    let resolveRaceObs: ((rows: any[]) => void) | null = null;
+    rpcHandler = (name) => {
+      if (name === 'paseoshared.observation.list') {
+        return new Promise((r) => {
+          resolveRaceObs = r;
+        });
+      }
+      if (name === 'paseoshared.hub.hosts.list') {
+        return getSharedHubDirectory();
+      }
+      if (name === 'paseoshared.hub.kit.get') {
+        return kitA;
+      }
+      if (name === 'paseoshared.hub.inspect') {
+        return {
+          inspectedAt: '2026-12-07T10:10:01Z',
+          installedDigest: 'dig_ok',
+          skillMounted: true,
+          mcpEnabled: true,
+          roleStatuses: kitA.profiles.map((p: any) => ({
+            id: p.id,
+            name: p.name,
+            state: 'synced',
+            expectedProvider: p.provider,
+            expectedModel: p.model,
+            expectedThinking: p.thinkingOptionId ?? null,
+            installed: true,
+            actualProvider: p.provider,
+            actualModel: p.model,
+            actualThinking: p.thinkingOptionId ?? null,
+            defaultAvailable: true,
+          })),
+          detectedOverrides: {},
+          autoMatchedOverrides: {},
+          blockers: [],
+          catalog: {},
+        };
+      }
+      return {};
+    };
+
+    // 5a. Frame 0 on default Roles tab
+    states = [];
+    expectedHookOrder = null;
+    const raceRolesFrame0 = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+    const raceRolesText = textOf(raceRolesFrame0);
+    assert.match(raceRolesText, /检查中…/, 'Frame 0 must show calm 检查中… while observations are still in-flight');
+    assert.doesNotMatch(raceRolesText, /需处理|需要处理/, 'Frame 0 must not flash false Needs Attention count or banner');
+    assert.doesNotMatch(raceRolesText, /同步全部/, 'Frame 0 must not flash 同步全部 (3) button');
+
+    // 5b. Frame 0 opening directly on Synced Devices tab (`params: { tab: 'devices' }`)
+    states = [];
+    const raceDevicesFrame0 = render(Dashboard, {
+      layout: { compact: false, platform: 'web' },
+      params: { tab: 'devices' },
+    });
+    const raceDevicesText = textOf(raceDevicesFrame0);
+    assert.match(raceDevicesText, /hub-1/);
+    assert.doesNotMatch(raceDevicesText, /待首次同步|首次同步|同步全部|需处理/, 'DevicesView Frame 0 must be 100% zero-flash while observations settle');
+
+    // Once observationListRpc resolves, Dashboard transitions directly to 3/3 已同步!
+    flushEffects();
+    assert.ok(resolveRaceObs);
+    (resolveRaceObs as (rows: any[]) => void)(
+      ['srv_1', 'srv_2', 'srv_3'].map((sid) => ({
+        serverId: sid,
+        installedDigest: 'dig_ok',
+        sourceRevision: revA,
+        targetRevision: revA,
+        syncMode: 'hub_push',
+        status: 'applied',
+        lastSyncAt: '2026-12-07T10:10:00Z',
+        lastObservedAt: '2026-12-07T10:10:00Z',
+      })),
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    const settledDevicesTree = render(Dashboard, {
+      layout: { compact: false, platform: 'web' },
+      params: { tab: 'devices' },
+    });
+    assert.match(textOf(settledDevicesTree), /3\/3 已同步/);
+
+    // 6. [P1-2] Manual Check for Updates when PASEO_FLEET_DISABLE_UPDATE_CHECK=1 shows honest checkDisabledToast
+    clearPluginUpdateClientCache();
+    toasts.length = 0;
+    const disabledUpdateRpc: any = async (contract: any) => {
+      if (contract.name === 'paseoshared.hub.plugin.version') {
+        return {
+          currentVersion: '0.1.1',
+          latestStableVersion: null,
+          updateAvailable: false,
+          dismissedVersion: null,
+          shouldNotify: false,
+          checkedAt: null,
+          fromCache: false,
+          pluginId: 'paseo-fleet',
+          installKind: 'managed_git',
+          updateCommand: 'paseo plugin update paseo-fleet --yes',
+          releaseUrl: 'https://github.com/Scrates1/paseo-fleet/releases',
+          error: null,
+          checkDisabled: true,
+        };
+      }
+      return {};
+    };
+    const expandAbout = new Set(
+      [...STATEFUL_BOUNDARIES].filter((name) => name !== 'PluginVersionAboutCard'),
+    );
+    states = [];
+    const aboutTree = render(
+      PluginVersionAboutCard,
+      {
+        rpc: disabledUpdateRpc,
+        compact: false,
+        colors: FALLBACK_COLORS,
+        toast: {
+          show: (m: string) => toasts.push(['show', m]),
+          error: (m: string) => toasts.push(['error', m]),
+        },
+      },
+      expandAbout,
+    );
+    const manualCheckBtn = collect(
+      aboutTree,
+      (el) => el.type === 'Pressable' && el.props?.accessibilityLabel === '检查 Paseo Fleet 插件更新',
+    )[0];
+    assert.ok(manualCheckBtn);
+    manualCheckBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0][0], 'show');
+    assert.match(toasts[0][1], /PASEO_FLEET_DISABLE_UPDATE_CHECK=1/);
+    assert.doesNotMatch(toasts[0][1], /已是最新正式版/);
+
+    // 7. [P1-4a] useFleetController.pushHostDetailed waiting behind prevInFlight reads fresh confirmedAnchorsRef & overridesRef
+    clearKitClientCache();
+    let releaseFirstPush: (() => void) | null = null;
+    const pushInputs: any[] = [];
+    const pushTestRpc: any = async (contract: any, input: any) => {
+      if (contract.name === 'paseoshared.hub.push') {
+        pushInputs.push(input);
+        if (pushInputs.length === 1) {
+          await new Promise<void>((r) => {
+            releaseFirstPush = r;
+          });
+        }
+        return {
+          observation: {
+            serverId: input.targetServerId,
+            status: 'applied',
+            sourceRevision: revA,
+            lastSyncAt: '2026-12-07T10:20:00Z',
+            lastObservedAt: '2026-12-07T10:20:00Z',
+          },
+          inspection: {
+            inspectedAt: '2026-12-07T10:20:00Z',
+            skillMounted: true,
+            mcpEnabled: true,
+            roleStatuses: [],
+            detectedOverrides: {},
+            autoMatchedOverrides: {},
+            blockers: [],
+            catalog: {},
+          },
+        };
+      }
+      return {};
+    };
+    states = [];
+    let liveFleetCtrl: any = null;
+    function StaleClosureFleetHarness() {
+      liveFleetCtrl = useFleetController({
+        rpc: pushTestRpc,
+        policy: settingsState,
+        toast: { show: () => {}, error: () => {} },
+        t: createStaticTranslator('en'),
+      });
+      return null;
+    }
+    render(StaleClosureFleetHarness, {});
+    const stalePushFnFromRender1 = liveFleetCtrl.pushHostDetailed;
+
+    // Start Push #1 (without home anchor) and hold it in flight
+    const p1 = stalePushFnFromRender1('srv_wait', false, true, false, undefined, true, false);
+    // Start Push #2 from Render-1's closure with waitIfPushing=true BEFORE mutating overrides/anchors!
+    const p2 = stalePushFnFromRender1('srv_wait', false, true, false, undefined, true, true);
+
+    // While Push #1 is in flight, user stages an override AND confirms home anchor on a newer render!
+    liveFleetCtrl.setOverrides({
+      srv_wait: { coordinator: { provider: 'codex', model: 'gpt-5.4-mini' } },
+    });
+    // Confirming anchor on srv_wait while Push #1 is busy updates confirmedAnchorsRef synchronously (even though confirmAnchorTarget's immediate pushHost returns busy)
+    liveFleetCtrl.confirmAnchorTarget({ serverId: 'srv_wait', hostLabel: 'wait-node' });
+    render(StaleClosureFleetHarness, {});
+    assert.ok(releaseFirstPush);
+    (releaseFirstPush as () => void)();
+    await Promise.all([p1, p2]);
+    assert.equal(pushInputs.length, 2);
+    assert.equal(pushInputs[0].fallbackAnchorPath, undefined);
+    assert.equal(
+      pushInputs[1].fallbackAnchorPath,
+      '~',
+      'queued Stage-2 push must read fresh confirmedAnchorsRef.current updated while Push #1 was in flight',
+    );
+    assert.deepEqual(
+      pushInputs[1].profileOverrides,
+      { coordinator: { provider: 'codex', model: 'gpt-5.4-mini' } },
+      'queued Stage-2 push must read fresh overridesRef.current updated while Push #1 was in flight',
+    );
+
+    // 8. [P1-4b] useKitPublishController invokes the freshest onPushHost callback after re-render between Stage-1 and Stage-2
+    let releaseGitPublish: (() => void) | null = null;
+    const invokedCallbackVersions: string[] = [];
+    let currentCallbackTag = 'v1_stale';
+    const publishRpc: any = async (contract: any) => {
+      if (contract.name === 'paseoshared.hub.kit.publish') {
+        await new Promise<void>((r) => {
+          releaseGitPublish = r;
+        });
+        return {
+          ok: true,
+          unchanged: false,
+          previousRevision: revA,
+          newRevision: '2'.repeat(40),
+          commitShortSha: '2222222',
+          hubSource: { repository: TEST_REPO, branch: 'main', sourceRevision: '2'.repeat(40), fetchedAt: '2026-12-07T10:25:00Z', error: null },
+          kit: kitA,
+        };
+      }
+      return {};
+    };
+    states = [];
+    let pubCtrl: any = null;
+    function PublishRefHarness() {
+      const tag = currentCallbackTag;
+      pubCtrl = useKitPublishController({
+        rpc: publishRpc,
+        onPublishBusyChange: () => {},
+        onGitPublished: () => {},
+        onPushHost: async (sid) => {
+          invokedCallbackVersions.push(`${tag}:${sid}`);
+          return { ok: true, message: 'ok' };
+        },
+        toast: { show: () => {}, error: () => {} },
+        t: createStaticTranslator('en'),
+      });
+      return null;
+    }
+    render(PublishRefHarness, {});
+    const runTask = pubCtrl.run({
+      publishInput: {
+        baseRevision: revA,
+        enablePaseoTools: true,
+        upsertedSkills: [],
+        deletedSkills: [],
+        commitMessage: 'chore(kit): test fresh push ref',
+      },
+      targets: [{ serverId: 'srv_fresh', label: 'fresh-node' }],
+    });
+    // Re-render with updated onPushHost callback while Stage-1 Git publish is still awaiting
+    currentCallbackTag = 'v2_fresh';
+    render(PublishRefHarness, {});
+    assert.ok(releaseGitPublish);
+    (releaseGitPublish as () => void)();
+    await runTask;
+    assert.deepEqual(
+      invokedCallbackVersions,
+      ['v2_fresh:srv_fresh'],
+      'Stage-2 host push must invoke freshest onPushHostRef.current rather than stale render-1 closure',
+    );
+
+    // 9. [P2-2a] WorkspaceNavRail keeps one stable footer <View> container with PluginUpdateRailPill at child[0] across backgroundSyncing toggles
+    const sampleNavItems = [
+      { id: 'roles' as const, label: 'Agent 角色', compactLabel: '角色', icon: 'Users', group: 'workspace' as const },
+      { id: 'settings' as const, label: '同步设置', compactLabel: '设置', icon: 'Settings', group: 'config' as const },
+    ];
+    const railIdle = WorkspaceNavRail({
+      activeNav: 'roles',
+      navItems: sampleNavItems,
+      fleetHealthSummary: { text: '1/1 已同步', tone: 'success', quiet: true },
+      syncableTargetsCount: 1,
+      batchPushUrgent: false,
+      backgroundSyncing: false,
+      anyBusy: false,
+      refreshing: false,
+      rpc: disabledUpdateRpc,
+      colors: FALLBACK_COLORS,
+      onSelectNav: () => {},
+      onRefreshAll: () => {},
+      onBatchPush: () => {},
+    });
+    const railSyncing = WorkspaceNavRail({
+      activeNav: 'roles',
+      navItems: sampleNavItems,
+      fleetHealthSummary: { text: '后台同步 1 台…', tone: 'accent', quiet: false, spinning: true },
+      syncableTargetsCount: 1,
+      batchPushUrgent: false,
+      backgroundSyncing: true,
+      anyBusy: true,
+      refreshing: false,
+      rpc: disabledUpdateRpc,
+      colors: FALLBACK_COLORS,
+      onSelectNav: () => {},
+      onRefreshAll: () => {},
+      onBatchPush: () => {},
+    });
+    const idleFooter = railIdle.props.children[1];
+    const syncingFooter = railSyncing.props.children[1];
+    assert.equal(idleFooter.type, 'View');
+    assert.equal(syncingFooter.type, 'View');
+    assert.equal(idleFooter.props.children[0].type.name, 'PluginUpdateRailPill');
+    assert.equal(syncingFooter.props.children[0].type.name, 'PluginUpdateRailPill');
+
+    // 10. [P2-2b] Clicking the already-active Roles tab during roleReorder Stage-2 background sync does NOT pop reorderBusyError or pendingNav
+    clearKitClientCache();
+    writeKitClientCache(`${TEST_REPO}|main||1`, kitA);
+    publishHubDirectoryUpdate({
+      supported: true,
+      self: { serverId: 'srv_1', label: 'hub-1' },
+      hosts: [{ registrationId: null, serverId: 'srv_1', label: 'hub-1', status: 'online', enabled: true, isSelf: true }],
+      hubSource: {
+        repository: TEST_REPO,
+        branch: 'main',
+        sourceRevision: revA,
+        fetchedAt: '2026-12-07T10:30:00Z',
+        error: null,
+        profiles: kitA.profiles,
+        skills: ['paseo-auto-dev'],
+        enablePaseoTools: true,
+      },
+    });
+    publishObservationSnapshot([
+      { serverId: 'srv_1', installedDigest: 'd1', sourceRevision: revA, status: 'applied', lastSyncAt: '2026-12-07T10:30:00Z', lastObservedAt: '2026-12-07T10:30:00Z' },
+    ]);
+    let releaseReorderHostPush: (() => void) | null = null;
+    rpcHandler = async (name) => {
+      if (name === 'paseoshared.hub.kit.publish') {
+        return {
+          ok: true,
+          unchanged: false,
+          previousRevision: revA,
+          newRevision: '3'.repeat(40),
+          commitShortSha: '3333333',
+          hubSource: { repository: TEST_REPO, branch: 'main', sourceRevision: '3'.repeat(40), fetchedAt: '2026-12-07T10:31:00Z', error: null, profiles: [...kitA.profiles].reverse(), skills: ['paseo-auto-dev'], enablePaseoTools: true },
+          kit: { ...kitA, baseRevision: '3'.repeat(40), profiles: [...kitA.profiles].reverse() },
+        };
+      }
+      if (name === 'paseoshared.hub.push') {
+        await new Promise<void>((r) => {
+          releaseReorderHostPush = r;
+        });
+        return {
+          observation: { serverId: 'srv_1', status: 'applied', sourceRevision: '3'.repeat(40), lastSyncAt: '2026-12-07T10:31:01Z', lastObservedAt: '2026-12-07T10:31:01Z' },
+        };
+      }
+      return {};
+    };
+    states = [];
+    toasts.length = 0;
+    let dashReorderTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+    const enterReorderBtn = collect(
+      dashReorderTree,
+      (el) => el.type === 'Pressable' && el.props?.accessibilityLabel === '调整角色顺序',
+    )[0];
+    assert.ok(enterReorderBtn, 'expected enter role reorder button');
+    enterReorderBtn.props.onPress();
+    dashReorderTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+
+    const moveDownBtn = collect(
+      dashReorderTree,
+      (el) => el.type === 'Pressable' && /下移/.test(el.props?.accessibilityLabel ?? ''),
+    )[0];
+    assert.ok(moveDownBtn, 'expected move down button in role reorder');
+    moveDownBtn.props.onPress();
+    dashReorderTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+
+    // Click already-active Roles tab while roleReorder is dirty -> must NOT show dirtySwitchBanner!
+    const activeRolesTab1 = collect(
+      dashReorderTree,
+      (el) => el.type === 'Pressable' && el.props?.accessibilityRole === 'tab' && el.props?.accessibilityLabel === 'Agent 角色',
+    )[0];
+    activeRolesTab1.props.onPress();
+    dashReorderTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+    assert.doesNotMatch(textOf(dashReorderTree), /放弃并切换/, 'clicking already-active Roles tab while dirty must not open pendingNav banner');
+
+    // Trigger Save & Sync on roleReorder so Stage-1 finishes and Stage-2 host push is running in background
+    const saveOrderBtn = collect(
+      dashReorderTree,
+      (el) => el.type === 'Pressable' && el.props?.accessibilityLabel === '保存角色顺序',
+    )[0];
+    assert.ok(saveOrderBtn, 'expected save role order button');
+    saveOrderBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 15));
+    dashReorderTree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
+    toasts.length = 0;
+
+    // Click already-active Roles tab during Stage-2 background sync -> ZERO error toast!
+    const activeRolesTab2 = collect(
+      dashReorderTree,
+      (el) => el.type === 'Pressable' && el.props?.accessibilityRole === 'tab' && el.props?.accessibilityLabel === 'Agent 角色',
+    )[0];
+    activeRolesTab2.props.onPress();
+    assert.equal(
+      toasts.filter(([kind]) => kind === 'error').length,
+      0,
+      'clicking already-active Roles tab during Stage-2 background sync must not pop reorderBusyError toast',
+    );
+    if (releaseReorderHostPush) (releaseReorderHostPush as () => void)();
+    await new Promise((r) => setTimeout(r, 15));
+  } finally {
+    for (const fn of cleanups) fn();
+    clearKitClientCache();
+    clearPluginUpdateClientCache();
+    rpcHandler = null;
+    (globalThis as any).__uiHook.locale = prevLocale;
+    (globalThis as any).__uiHook.rpcIdentity = prevRpcIdentity;
+  }
+});

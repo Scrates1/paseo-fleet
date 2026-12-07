@@ -276,47 +276,51 @@ export function WorkspaceNavRail({
         </View>
       </View>
 
-      {/* Bottom footer: unified top divider wrapping quiet plugin update pill + contextual sync button */}
-      {backgroundSyncing || (syncableTargetsCount > 0 && batchPushUrgent) ? (
-        <View
-          style={{
-            paddingTop: 10,
-            borderTopWidth: 1,
-            borderTopColor: colors.border,
-            gap: 8,
-          }}
-        >
-          {rpc && (
-            <PluginUpdateRailPill
-              rpc={rpc}
-              colors={colors}
-              onOpenSettings={() => onSelectNav("settings")}
-            />
-          )}
-          <ActionButton
-            label={
-              backgroundSyncing
-                ? t("nav.syncingInBackground")
-                : t("nav.syncAllButton", { count: syncableTargetsCount })
+      {/* Bottom footer: single stable <View> wrapper so PluginUpdateRailPill never unmounts when backgroundSyncing toggles */}
+      {(() => {
+        const showSyncFooter = backgroundSyncing || (syncableTargetsCount > 0 && batchPushUrgent);
+        if (!showSyncFooter && !rpc) return null;
+        return (
+          <View
+            style={
+              showSyncFooter
+                ? {
+                    paddingTop: 10,
+                    borderTopWidth: 1,
+                    borderTopColor: colors.border,
+                    gap: 8,
+                  }
+                : undefined
             }
-            testActionLabel={
-              backgroundSyncing ? t("nav.syncingInBackground") : t("nav.railSyncAllA11y")
-            }
-            variant={backgroundSyncing ? "secondary" : "primary"}
-            size="sm"
-            disabled={anyBusy || backgroundSyncing}
-            onPress={onBatchPush}
-            colors={colors}
-          />
-        </View>
-      ) : rpc ? (
-        <PluginUpdateRailPill
-          standalone
-          rpc={rpc}
-          colors={colors}
-          onOpenSettings={() => onSelectNav("settings")}
-        />
-      ) : null}
+          >
+            {rpc && (
+              <PluginUpdateRailPill
+                standalone={!showSyncFooter}
+                rpc={rpc}
+                colors={colors}
+                onOpenSettings={() => onSelectNav("settings")}
+              />
+            )}
+            {showSyncFooter && (
+              <ActionButton
+                label={
+                  backgroundSyncing
+                    ? t("nav.syncingInBackground")
+                    : t("nav.syncAllButton", { count: syncableTargetsCount })
+                }
+                testActionLabel={
+                  backgroundSyncing ? t("nav.syncingInBackground") : t("nav.railSyncAllA11y")
+                }
+                variant={backgroundSyncing ? "secondary" : "primary"}
+                size="sm"
+                disabled={anyBusy || backgroundSyncing}
+                onPress={onBatchPush}
+                colors={colors}
+              />
+            )}
+          </View>
+        );
+      })()}
     </View>
   );
 }

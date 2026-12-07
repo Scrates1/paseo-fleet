@@ -842,7 +842,7 @@ export const HubKitInitOutputSchema = z.discriminatedUnion("ok", [
 ]);
 export type HubKitInitOutput = z.infer<typeof HubKitInitOutputSchema>;
 
-// 13 Pure-Hub RPC contracts
+// 14 Pure-Hub RPC contracts
 export const leaseClaimRpc = defineRpc({
   name: "paseoshared.lease.claim",
   input: z.object({
@@ -967,6 +967,7 @@ export const HubPluginVersionOutputSchema = z
     updateCommand: z.string().min(1).max(512),
     releaseUrl: z.string().url().max(512),
     error: z.string().max(240).nullable(),
+    checkDisabled: z.boolean().optional(),
   })
   .passthrough();
 export type HubPluginVersionOutput = z.infer<typeof HubPluginVersionOutputSchema>;

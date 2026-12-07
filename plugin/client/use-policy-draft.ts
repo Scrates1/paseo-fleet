@@ -8,6 +8,7 @@ import {
   policySettings,
   type EnrollmentPolicy,
 } from "../shared/settings.ts";
+import { publishSharedPolicy } from "./observer-state.ts";
 import { createStaticTranslator, type TranslateFn } from "./i18n-resources.ts";
 
 const defaultZhTranslator = createStaticTranslator("zh-CN");
@@ -164,6 +165,7 @@ export function usePolicyDraft(options?: UsePolicyDraftOptions) {
     const savedData = validation.parsed.data;
     const ok = await state.save(savedData, baseRevision);
     if (ok) {
+      publishSharedPolicy(savedData);
       setSyncedRevision("");
       setDirty(false);
       setLocalError(null);

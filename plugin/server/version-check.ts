@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import {
   chmodSync,
   closeSync,
-  existsSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -68,6 +67,7 @@ export interface PluginVersionCheckerOptions {
   probeRemoteTags?: (remoteUrl: string) => Promise<string>;
   detectInstall?: (paseo: any) => Promise<DetectedPluginInstallation>;
   forceEnableInTests?: boolean;
+  ignoreDisableEnv?: boolean;
   forceNotifyLocalDir?: boolean;
 }
 
@@ -152,6 +152,27 @@ export function buildPluginUpdateCommand(
   }
 }
 
+export function buildGitLsRemoteEnv(
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...baseEnv,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_OPTIONAL_LOCKS: "0",
+    GCM_INTERACTIVE: "never",
+    GIT_ASKPASS: "",
+    SSH_ASKPASS: "",
+    SSH_ASKPASS_REQUIRE: "never",
+    LC_MESSAGES: "C",
+  };
+  delete env.LC_ALL;
+  if (platform !== "win32" && !env.GIT_SSH_COMMAND) {
+    env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes -o ConnectTimeout=8";
+  }
+  return env;
+}
+
 export async function runGitLsRemoteTags(
   remoteUrl: string,
   options?: { gitBin?: string; timeoutMs?: number },
@@ -179,22 +200,7 @@ export async function runGitLsRemoteTags(
       timeout: timeoutMs,
       maxBuffer: 2 * 1024 * 1024,
       windowsHide: true,
-      env: {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_OPTIONAL_LOCKS: "0",
-        GCM_INTERACTIVE: "never",
-        GIT_ASKPASS: "",
-        SSH_ASKPASS: "",
-        SSH_ASKPASS_REQUIRE: "never",
-        LC_MESSAGES: "C",
-        ...(process.platform !== "win32"
-          ? {
-              GIT_SSH_COMMAND:
-                "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=8",
-            }
-          : {}),
-      },
+      env: buildGitLsRemoteEnv(),
     },
   );
   return typeof stdout === "string" ? stdout : String(stdout ?? "");
@@ -202,7 +208,6 @@ export async function runGitLsRemoteTags(
 
 function readRegularJsonObject(filePath: string): Record<string, any> | null {
   try {
-    if (!existsSync(filePath)) return null;
     const st = lstatSync(filePath);
     if (st.isSymbolicLink() || !st.isFile()) return null;
     const parsed = JSON.parse(readFileSync(filePath, "utf8"));
@@ -251,8 +256,13 @@ function findSourcesJsonFromPluginPaths(entries: ReadonlyArray<{ id: string; pat
       if (parent === cur) break;
       if (basename(parent) === "plugins" && basename(cur) === entry.id) {
         const candidate = join(parent, "sources.json");
-        if (existsSync(candidate)) {
-          return candidate;
+        try {
+          const st = lstatSync(candidate);
+          if (!st.isSymbolicLink() && st.isFile()) {
+            return candidate;
+          }
+        } catch {
+          // Ignore missing or unreadable candidate.
         }
       }
       cur = parent;
@@ -408,10 +418,15 @@ export async function detectPluginInstallation(
   return { pluginId: DEFAULT_PLUGIN_ID, installKind: "unknown" };
 }
 
-function assertSafePrivateFileTarget(filePath: string): void {
+export function assertSafePrivateFileTarget(filePath: string): void {
   const dir = dirname(filePath);
-  if (existsSync(dir)) {
-    const dirStat = lstatSync(dir);
+  let dirStat: ReturnType<typeof lstatSync> | null = null;
+  try {
+    dirStat = lstatSync(dir);
+  } catch (err: any) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  if (dirStat) {
     if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
       throw new Error("Plugin update state directory is unsafe");
     }
@@ -423,11 +438,14 @@ function assertSafePrivateFileTarget(filePath: string): void {
   } catch {
     // Best-effort chmod on platforms without POSIX mode bits.
   }
-  if (existsSync(filePath)) {
-    const fileStat = lstatSync(filePath);
-    if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
-      throw new Error("Plugin update state path is unsafe");
-    }
+  let fileStat: ReturnType<typeof lstatSync> | null = null;
+  try {
+    fileStat = lstatSync(filePath);
+  } catch (err: any) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+  if (fileStat && (fileStat.isSymbolicLink() || !fileStat.isFile())) {
+    throw new Error("Plugin update state path is unsafe");
   }
 }
 
@@ -479,6 +497,8 @@ export class PluginVersionChecker {
   private readonly probeRemoteTagsFn: (remoteUrl: string) => Promise<string>;
   private readonly detectInstallFn: (paseo: any) => Promise<DetectedPluginInstallation>;
   private readonly hermeticShortCircuit: boolean;
+  private readonly disabledByEnv: boolean;
+  private readonly ignoreDisableEnv: boolean;
   private readonly forceNotifyLocalDir?: boolean;
 
   private stateLoaded = false;
@@ -502,19 +522,22 @@ export class PluginVersionChecker {
     this.currentVersionValid = parsedCurrent !== null;
     this.remoteUrl = options?.remoteUrl ?? PLUGIN_REPO_HTTPS_URL;
 
-    const isImplicitTestOrDisabled =
+    this.ignoreDisableEnv = Boolean(options?.ignoreDisableEnv);
+    const isExplicitlyDisabled =
+      !this.ignoreDisableEnv && process.env.PASEO_FLEET_DISABLE_UPDATE_CHECK === "1";
+    const isImplicitTest =
       !options?.forceEnableInTests &&
       !options?.probeRemoteTags &&
       !options?.remoteUrl &&
-      (Boolean(process.env.NODE_TEST_CONTEXT) ||
-        process.env.PASEO_FLEET_DISABLE_UPDATE_CHECK === "1");
+      Boolean(process.env.NODE_TEST_CONTEXT);
 
-    this.hermeticShortCircuit = isImplicitTestOrDisabled;
+    this.disabledByEnv = isExplicitlyDisabled;
+    this.hermeticShortCircuit = isImplicitTest || isExplicitlyDisabled;
     this.forceNotifyLocalDir = options?.forceNotifyLocalDir;
 
     if (options?.stateFilePath !== undefined) {
       this.stateFilePath = options.stateFilePath;
-    } else if (isImplicitTestOrDisabled) {
+    } else if (this.hermeticShortCircuit) {
       this.stateFilePath = null;
     } else {
       this.stateFilePath = join(homedir(), ".paseo-shared", "plugin-update-state.json");
@@ -655,17 +678,19 @@ export class PluginVersionChecker {
     checkedAt: string | null;
     fromCache: boolean;
     error: string | null;
+    checkDisabled?: boolean;
   }): HubPluginVersionOutput {
-    const { install, latestStableVersion, checkedAt, fromCache, error } = params;
+    const { install, latestStableVersion, checkedAt, fromCache, error, checkDisabled } = params;
     const cmp =
-      latestStableVersion && this.currentVersionValid
+      !checkDisabled && latestStableVersion && this.currentVersionValid
         ? compareSemverToStable(this.currentVersion, latestStableVersion)
         : null;
     const updateAvailable = cmp === -1;
     const allowLocalNotify =
       this.forceNotifyLocalDir === true || process.env.PASEO_FLEET_FORCE_UPDATE_CHECK === "1";
     const shouldNotify = Boolean(
-      updateAvailable &&
+      !checkDisabled &&
+        updateAvailable &&
         latestStableVersion &&
         (install.installKind !== "local_dir" || allowLocalNotify) &&
         this.dismissedVersion !== latestStableVersion,
@@ -673,27 +698,44 @@ export class PluginVersionChecker {
 
     return {
       currentVersion: this.currentVersion,
-      latestStableVersion,
+      latestStableVersion: checkDisabled ? null : latestStableVersion,
       updateAvailable,
       dismissedVersion: this.dismissedVersion,
       shouldNotify,
-      checkedAt,
+      checkedAt: checkDisabled ? null : checkedAt,
       fromCache,
       pluginId: install.pluginId,
       installKind: install.installKind,
       updateCommand: buildPluginUpdateCommand(
         install.pluginId,
         install.installKind,
-        latestStableVersion,
+        checkDisabled ? null : latestStableVersion,
       ),
       releaseUrl: buildReleaseTagUrl(updateAvailable ? latestStableVersion : null),
       error,
+      ...(checkDisabled ? { checkDisabled: true } : {}),
     };
   }
 
   async check(paseo: any, input?: HubPluginVersionInput): Promise<HubPluginVersionOutput> {
-    this.ensureStateLoaded();
+    const isDisabled =
+      this.disabledByEnv ||
+      (!this.ignoreDisableEnv && process.env.PASEO_FLEET_DISABLE_UPDATE_CHECK === "1");
+    if (!isDisabled) {
+      this.ensureStateLoaded();
+    }
     const install = await this.detectInstallFn(paseo);
+
+    if (isDisabled) {
+      return this.buildOutput({
+        install,
+        latestStableVersion: null,
+        checkedAt: null,
+        fromCache: false,
+        error: null,
+        checkDisabled: true,
+      });
+    }
 
     // Dismiss/un-dismiss mutation: persist immediately without blocking on a network probe
     // unless forceRefresh was explicitly requested alongside it.

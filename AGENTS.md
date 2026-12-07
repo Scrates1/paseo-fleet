@@ -7,7 +7,7 @@ This document is the single source of truth for AI agents and human contributors
 1. **Strict Client / Shared / Server Layering**:
    - `plugin/shared/` must depend only on `@getpaseo/plugin`, `zod`, and runtime-agnostic TypeScript/Node primitives. Never import React or UI modules here.
    - `plugin/server/` must never import `@getpaseo/plugin/client` or `plugin/client/*`.
-   - `plugin/client/` presentation components outside stateful boundaries (`Dashboard`, `SettingsView`, `SettingsScreen`, `SidebarObserver`, `RoleEditBody`, `SkillEditorBody`, `DeviceManageBody`, `FormSelectRow`) must remain stateless (0 React hooks) and preserve hook ordering covered by `plugin/tests/ui-schedule-switch.test.ts`.
+   - `plugin/client/` presentation components outside stateful boundaries (`Dashboard`, `SettingsView`, `SettingsScreen`, `SidebarObserver`, `RoleEditBody`, `SkillEditorBody`, `DeviceManageBody`, `ModelConfigForm`, `FormSelectRow`, `PublishProgressPanel`, `PluginUpdateRailPill`, `PluginUpdateCompactDot`, `PluginUpdateSettingsCard`, `PluginVersionAboutCard`) must remain stateless (0 React hooks) and preserve hook ordering covered by `plugin/tests/ui-schedule-switch.test.ts`.
 2. **Bundled `sync.py` Single Source of Truth**:
    - Edit repo-root `sync.py` only, then immediately run `node scripts/sync-embedded-sync-py.mjs` to regenerate `plugin/server/embedded-sync-py.ts`.
    - Never hand-edit `plugin/server/embedded-sync-py.ts`. CI enforces byte-for-byte parity via `node scripts/sync-embedded-sync-py.mjs --check`.
@@ -26,6 +26,7 @@ Run every command from the repository root before opening a PR:
 ```sh
 python3 scripts/check_privacy.py --repo . --include-untracked
 node scripts/sync-embedded-sync-py.mjs --check
+python3 scripts/release_tool.py verify --repo .
 python3 -B -m unittest discover -s tests -p "test_*.py"
 node --experimental-strip-types --test plugin/tests/*.test.ts
 git diff --check
@@ -34,4 +35,6 @@ git diff --check
 ## Release Discipline
 
 - Never push release commits directly to a protected `main` branch or push a `v*` tag before all required CI checks are green on a PR.
-- Cut a `release/vX.Y.Z` branch, run `python3 scripts/release_tool.py prepare X.Y.Z --repo .`, fill in `CHANGELOG.md` (zero `TODO`/`TBD`), verify via `python3 scripts/release_tool.py verify --repo . --tag vX.Y.Z`, merge via PR, then tag `vX.Y.Z` (or `vX.Y.Z-rc.N` for pre-releases).
+- `release.config.json` uses `"prereleaseMode": "manifest"` across all 4 version files (`VERSION`, `plugin/package.json`, `plugin/shared/version.ts`, and `docs/index.html`):
+  - **Pre-release / RC (`vX.Y.Z-rc.N`)**: Cut a `release/vX.Y.Z-rc.N` branch, run `python3 scripts/release_tool.py prepare X.Y.Z-rc.N --repo .` (which stamps `PLUGIN_VERSION = "X.Y.Z-rc.N"` so RC testers are automatically notified as soon as stable `vX.Y.Z` ships), fill in `CHANGELOG.md` under `## X.Y.Z` (zero `TODO`/`TBD`), verify via `python3 scripts/release_tool.py verify --repo . --tag vX.Y.Z-rc.N`, merge via PR, then tag `vX.Y.Z-rc.N`.
+  - **Stable release (`vX.Y.Z`)**: Cut a `release/vX.Y.Z` branch, run `python3 scripts/release_tool.py prepare X.Y.Z --repo .`, fill in `CHANGELOG.md` (zero `TODO`/`TBD`), verify via `python3 scripts/release_tool.py verify --repo . --tag vX.Y.Z`, merge via PR, then tag `vX.Y.Z`.

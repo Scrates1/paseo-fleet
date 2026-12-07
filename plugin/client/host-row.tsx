@@ -29,6 +29,7 @@ export type HostManageTab = "models" | "manage";
 export interface HostRowProps {
   model: HostViewModel;
   index: number;
+  obsSettled?: boolean;
   compact: boolean;
   colors: PluginTheme["colors"];
   policySaving: boolean;
@@ -174,6 +175,7 @@ export function HostRow(props: HostRowProps) {
   const {
     model,
     index,
+    obsSettled = true,
     compact,
     colors,
     policySaving,
@@ -210,9 +212,21 @@ export function HostRow(props: HostRowProps) {
     driftedRoles,
   } = model;
 
+  const hostObsUnsettled =
+    !obsSettled &&
+    !r &&
+    !live &&
+    online &&
+    !excluded &&
+    h.hasRealServerId &&
+    !h.autoAligning &&
+    !busyThis;
   const hostLocked = Boolean(busyThis) || Boolean(h.autoAligning) || batchBusy;
-  const { statusText, statusTone, quietStatusText, allZeroCandidates } =
-    deriveHostStatusPresentation(model, busyThis, t);
+  const derivedPresentation = deriveHostStatusPresentation(model, busyThis, t);
+  const statusText = hostObsUnsettled ? t("common.checking") : derivedPresentation.statusText;
+  const statusTone: BadgeTone = hostObsUnsettled ? "neutral" : derivedPresentation.statusTone;
+  const quietStatusText = hostObsUnsettled ? true : derivedPresentation.quietStatusText;
+  const allZeroCandidates = hostObsUnsettled ? false : derivedPresentation.allZeroCandidates;
 
   // Single presence/health dot on left edge
   const presenceColor = excluded
@@ -248,7 +262,7 @@ export function HostRow(props: HostRowProps) {
       disabled: hostLocked,
       onPress: () => onOpenManage("manage"),
     };
-  } else if (online && !h.autoAligning) {
+  } else if (online && !h.autoAligning && !hostObsUnsettled) {
     if (allZeroCandidates) {
       quickAction = {
         label: t("deviceDetail.recheck"),
@@ -307,11 +321,13 @@ export function HostRow(props: HostRowProps) {
 
   // Calm, zero-noise subtitle: healthy devices stay quiet; offline devices show muted trace only
   const lastActivityIso = r?.lastSyncAt ?? r?.lastObservedAt;
-  const timeSummary = r?.lastSyncAt
-    ? t("devices.row.lastSyncAt", { time: formatLocalTime(r.lastSyncAt, t, locale) })
-    : r?.lastObservedAt
-      ? t("devices.row.lastCheckAt", { time: formatLocalTime(r.lastObservedAt, t, locale) })
-      : t("devices.row.neverChecked");
+  const timeSummary = hostObsUnsettled
+    ? t("common.checking")
+    : r?.lastSyncAt
+      ? t("devices.row.lastSyncAt", { time: formatLocalTime(r.lastSyncAt, t, locale) })
+      : r?.lastObservedAt
+        ? t("devices.row.lastCheckAt", { time: formatLocalTime(r.lastObservedAt, t, locale) })
+        : t("devices.row.neverChecked");
 
   let subtitleText = timeSummary;
   let subtitleColor = colors.foregroundMuted;

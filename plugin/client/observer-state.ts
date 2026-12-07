@@ -30,6 +30,57 @@ const sharedInspections = new Map<string, CachedInspectionEntry>();
 let sharedObservations: Record<string, any> = {};
 let sharedObservationsLoaded = false;
 let sharedPolicyValues: any = null;
+let sharedPolicySourceKey: string | null = null;
+let sharedSourceEpoch = 0;
+let boundObserverRpc: unknown = null;
+const resetCallbacks = new Set<() => void>();
+
+const UI_HOOK_INLINE_RPC_RE = /^\([^)]*\)\s*=>\s*\(?\s*globalThis\s*\)?\.__uiHook\.rpc\s*\(/;
+
+export function resolveObserverRpcIdentity(rpc: unknown): unknown {
+  if (typeof rpc !== "function") return rpc;
+  const explicitKey = (rpc as { __observerRpcIdentity?: unknown }).__observerRpcIdentity;
+  if (explicitKey !== undefined) return explicitKey;
+  const uiHook = (globalThis as { __uiHook?: { rpcIdentity?: unknown } }).__uiHook;
+  if (uiHook && UI_HOOK_INLINE_RPC_RE.test(Function.prototype.toString.call(rpc))) {
+    return uiHook.rpcIdentity ?? uiHook;
+  }
+  return rpc;
+}
+
+export function registerObserverResetCallback(cb: () => void): () => void {
+  resetCallbacks.add(cb);
+  return () => {
+    resetCallbacks.delete(cb);
+  };
+}
+
+export function getSharedSourceEpoch(): number {
+  return sharedSourceEpoch;
+}
+
+export function ensureObserverRpcBound(rpc: unknown): boolean {
+  if (!rpc) return false;
+  const identity = resolveObserverRpcIdentity(rpc);
+  if (boundObserverRpc === null) {
+    boundObserverRpc = identity;
+    return false;
+  }
+  if (boundObserverRpc === identity) {
+    return false;
+  }
+  clearSharedObserverState();
+  boundObserverRpc = identity;
+  return true;
+}
+
+export function computePolicySourceKey(values: any): string | null {
+  if (!values || typeof values !== "object") return null;
+  const repo = typeof values.repository === "string" ? values.repository.trim() : "";
+  const branch = typeof values.branch === "string" ? values.branch.trim() : "";
+  const locale = typeof values.locale === "string" ? values.locale.trim() : "";
+  return `${repo}\0${branch}\0${locale}`;
+}
 
 function compareObsIso(a?: string | null, b?: string | null): number {
   const ta = a ? Date.parse(a) : NaN;
@@ -71,10 +122,31 @@ export function subscribeObserverStatus(listener: Listener): () => void {
   };
 }
 
-export function publishSharedPolicy(values: any): void {
-  if (values && typeof values === "object") {
-    sharedPolicyValues = values;
+export function publishSharedPolicy(values: any): boolean {
+  if (!values || typeof values !== "object") return false;
+  const sourceKey = computePolicySourceKey(values)!;
+  const repo = typeof values.repository === "string" ? values.repository.trim() : "";
+  const branch = typeof values.branch === "string" ? values.branch.trim() : "";
+  const hubSrc = sharedHubDirectory?.hubSource;
+  const hubDisagrees = Boolean(
+    hubSrc &&
+      ((repo && hubSrc.repository && hubSrc.repository.trim() !== repo) ||
+        (!repo && hubSrc.repository && hubSrc.repository.trim() !== "") ||
+        (branch && hubSrc.branch && hubSrc.branch.trim() !== branch)),
+  );
+  const keyChanged = sharedPolicySourceKey !== null && sharedPolicySourceKey !== sourceKey;
+  sharedPolicyValues = values;
+  sharedPolicySourceKey = sourceKey;
+  if (keyChanged || hubDisagrees) {
+    sharedHubDirectory = null;
+    sharedInspections.clear();
+    sharedSourceEpoch += 1;
+    for (const cb of resetCallbacks) {
+      cb();
+    }
+    return true;
   }
+  return false;
 }
 
 export function getSharedPolicy(): any {
@@ -87,17 +159,13 @@ export function publishObservationSnapshot(
 ): void {
   if (!Array.isArray(rows)) return;
   const next: Record<string, any> = {};
-  if (validIds && validIds.size > 0) {
-    for (const [id, rec] of Object.entries(sharedObservations)) {
-      if (validIds.has(id)) next[id] = rec;
-    }
-  } else {
-    Object.assign(next, sharedObservations);
-  }
   for (const row of rows) {
     if (!row || typeof row.serverId !== "string") continue;
-    if (validIds && validIds.size > 0 && !validIds.has(row.serverId)) continue;
-    next[row.serverId] = mergeObsRecord(next[row.serverId], row);
+    if (validIds !== undefined && !validIds.has(row.serverId)) continue;
+    next[row.serverId] = mergeObsRecord(
+      next[row.serverId] ?? sharedObservations[row.serverId],
+      row,
+    );
   }
   sharedObservations = next;
   sharedObservationsLoaded = true;
@@ -150,10 +218,22 @@ export function getSharedHubDirectory(): HubDirectoryState | null {
 }
 
 export function publishHubDirectoryUpdate(directory: HubDirectoryState): void {
-  if (!directory || !directory.supported) return;
+  if (!directory) return;
+  if (!directory.supported) {
+    sharedHubDirectory = directory;
+    sharedInspections.clear();
+    sharedObservations = {};
+    sharedObservationsLoaded = true;
+    for (const listener of hubDirectoryListeners) listener(directory);
+    return;
+  }
   const prevRev = sharedHubDirectory?.hubSource?.sourceRevision ?? null;
   const nextRev = directory.hubSource?.sourceRevision ?? null;
-  if (prevRev !== nextRev) {
+  const prevRepo = sharedHubDirectory?.hubSource?.repository ?? null;
+  const nextRepo = directory.hubSource?.repository ?? null;
+  const prevBranch = sharedHubDirectory?.hubSource?.branch ?? null;
+  const nextBranch = directory.hubSource?.branch ?? null;
+  if (prevRev !== nextRev || prevRepo !== nextRepo || prevBranch !== nextBranch) {
     sharedInspections.clear();
   }
   sharedHubDirectory = directory;
@@ -206,11 +286,17 @@ export function getFreshSharedInspections(
 }
 
 export function clearSharedObserverState(): void {
+  boundObserverRpc = null;
   sharedHubDirectory = null;
   sharedInspections.clear();
   sharedObservations = {};
   sharedObservationsLoaded = false;
   sharedPolicyValues = null;
+  sharedPolicySourceKey = null;
+  sharedSourceEpoch += 1;
+  for (const cb of resetCallbacks) {
+    cb();
+  }
 }
 
 export function clearSharedInspections(serverId?: string): void {

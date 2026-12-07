@@ -412,7 +412,7 @@ export function deriveHostViewModel(params: {
   } = params;
 
   const online = h.status === "online" && h.hasRealServerId;
-  const excluded = values.excludedServerIds.includes(h.serverId);
+  const excluded = (values.excludedServerIds ?? []).includes(h.serverId);
 
   const cacheNewer =
     Boolean(r?.installedDigest) &&
@@ -478,7 +478,7 @@ export function deriveHostViewModel(params: {
   const driftedRoles = live?.roleStatuses?.filter((role) => role.state === "drifted") ?? [];
 
   const repoConfigured = isRepositoryConfigured(values.repository);
-  const hubPushPaused = values.hubAutoPushPausedServerIds.includes(h.serverId);
+  const hubPushPaused = (values.hubAutoPushPausedServerIds ?? []).includes(h.serverId);
   const hubPushIncluded = Boolean(h.hasRealServerId && !excluded && !hubPushPaused);
   const hubAutoPushOn = Boolean(hubPushIncluded && values.hubAutoPush);
 

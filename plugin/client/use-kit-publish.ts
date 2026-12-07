@@ -67,9 +67,11 @@ export function useKitPublishController({
   const runGenRef = useRef(0);
   const mountedRef = useRef(true);
   const lastInvocationRef = useRef<KitPublishInvocation | null>(null);
+  const onPushHostRef = useRef<HostPushExecutor>(onPushHost);
 
   VISIBILITY_CALLBACKS.set(mountedRef, isProgressVisible);
   stateRef.current = state;
+  onPushHostRef.current = onPushHost;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -140,7 +142,7 @@ export function useKitPublishController({
         rpc,
         publishInput: invocation.publishInput,
         targets: invocation.targets,
-        onPushHost,
+        onPushHost: (serverId, opts) => onPushHostRef.current(serverId, opts),
         onStateChange: commitStateForRun(gen),
         onGitPublished: (kit, hubSource) => {
           releaseGitBusy();
@@ -173,7 +175,7 @@ export function useKitPublishController({
         currentState: stateRef.current,
         targetServerId,
         allowHomeAnchor,
-        onPushHost,
+        onPushHost: (serverId, opts) => onPushHostRef.current(serverId, opts),
         onStateChange: commitStateForRun(gen),
         onHostSucceeded: (sid) => {
           if (isActiveRun(gen)) inv?.onHostSucceeded?.(sid);
@@ -212,7 +214,7 @@ export function useKitPublishController({
         rpc,
         publishInput: inv.publishInput,
         targets: inv.targets,
-        onPushHost,
+        onPushHost: (serverId, opts) => onPushHostRef.current(serverId, opts),
         onStateChange: commitStateForRun(gen),
         onGitPublished: (kit, hubSource) => {
           releaseGitBusy();

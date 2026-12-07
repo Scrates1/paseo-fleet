@@ -1393,6 +1393,7 @@ export const en = {
       "Latest stable release is v{{latest}} (reminders muted; see command below)",
     checkOfflineToast:
       "Could not reach GitHub right now. Please check your network and try again later.",
+    checkDisabledToast: "Update checks are disabled via PASEO_FLEET_DISABLE_UPDATE_CHECK=1",
   },
 } as const;
 
@@ -2655,6 +2656,7 @@ export const zhCN = {
     updateFoundToast: "发现新正式版 Paseo Fleet v{{latest}}",
     updateFoundMutedToast: "最新正式版为 v{{latest}}（全局提醒已静音，可直接使用下方命令）",
     checkOfflineToast: "暂时无法连接 GitHub 检查版本，请稍后重试。",
+    checkDisabledToast: "已通过 PASEO_FLEET_DISABLE_UPDATE_CHECK=1 禁用自动更新检查",
   },
 } as const;
 

@@ -95,7 +95,7 @@ paseo plugin install git:https://github.com/Scrates1/paseo-fleet.git:plugin
 paseo plugin ls
 ```
 
-安装后打开 Paseo 客户端（桌面或手机端），点击左下角侧边栏 **「共享配置」**（或命令面板搜索 **`Paseo Fleet`**）。*(后续升级插件只需执行 `paseo plugin update paseo-fleet --yes`。)*
+安装后打开 Paseo 客户端（桌面或手机端），点击左下角侧边栏 **「共享配置」**（或命令面板搜索 **`Paseo Fleet`**）。*(后续升级插件可直接复制 **「同步设置」** 内的升级命令，如 Git 安装使用 `paseo plugin update paseo-fleet --ref vX.Y.Z` 或 `paseo plugin update paseo-fleet --yes`。)*
 
 ### 第 2 步：一键继承起步（无需手写任何 JSON）
 
@@ -189,6 +189,7 @@ paseo plugin ls
   - 各模型厂商登录凭据 / API Key、项目代码与对话记录
   - `$HOME/.paseo-shared/host.json`（本机 `expected_server_id` 身份固定与单机覆写 `profile_overrides`）
   - `$HOME/.paseo-shared/last-run.json`（最近一次中枢推送摘要）
+  - `$HOME/.paseo-shared/plugin-update-state.json`（Hub 本机 `0600` 插件正式版标签缓存与已忽略版本记录；在 Hub 进程设置 `PASEO_FLEET_DISABLE_UPDATE_CHECK=1` 可完全关闭插件更新检查）
   - `$PASEO_HOME/shared-config/` *（`$PASEO_HOME` 默认 `~/.paseo`）*：`installed.json`、`pending.json` 与不可变快照 `releases/<digest>/skills/`
 - **工作区锚点保护**：远端推送优先复用活跃工作区或创建临时后台工作区并在结束后自动归档；绝不静默打开 `~` 作为工作区，永久拒绝 `/` 与盘符根目录。
 

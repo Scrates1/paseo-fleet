@@ -32,7 +32,7 @@ import {
 import { AnchorPromptModal } from "./host-modals.tsx";
 import type { KitProfile } from "./kit-model.ts";
 import { KitInitCard, useKitInitDraft } from "./kit-init-card.tsx";
-import { clearKitClientCache, useKitStore } from "./kit-store.ts";
+import { clearKitMemoryOnly, useKitStore } from "./kit-store.ts";
 import { getSharedPolicy, publishSharedPolicy } from "./observer-state.ts";
 import { useFleetController } from "./use-fleet-controller.ts";
 import { useHiddenUpstreamController } from "./use-hidden-upstream.ts";
@@ -283,7 +283,8 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
     }
     if (prevRepoBranchRef.current === repoBranchKey) return;
     prevRepoBranchRef.current = repoBranchKey;
-    clearKitClientCache();
+    clearKitMemoryOnly();
+    fleet.resetInspectionsForSourceChange();
     setRoleEditor({ open: false });
     setRoleDirty(false);
     setSkillEditor({ open: false, originalName: null });
@@ -570,8 +571,12 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
         if (roleCloseHandlerRef.current) roleCloseHandlerRef.current();
         else closeRoleDetail();
       } else if (activeNav === "roles" && roleReorder.active) {
-        if (roleReorder.dirty) setPendingNav(nextNav);
-        else roleReorder.cancel();
+        if (roleReorder.publish.isRunning || roleReorder.dirty) {
+          // Stage-2 background sync is already running or user is still reordering on Roles:
+          // never pop a busy error toast or dirty switch banner when clicking the already-active Roles tab.
+          return;
+        }
+        roleReorder.cancel();
       } else if (activeNav === "skills" && skillEditor.open) {
         if (skillCloseHandlerRef.current) skillCloseHandlerRef.current();
         else closeSkillDetail();
@@ -624,7 +629,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
       ) {
         return false;
       }
-      if (fleet.filter === "attention") return m.needsAttention;
+      if (fleet.filter === "attention") return fleetObsSettled && m.needsAttention;
       if (fleet.filter === "synced") return m.isConfirmedSynced;
       if (fleet.filter === "unconfirmed") return m.isUnconfirmed;
       if (fleet.filter === "offline_excluded") return !m.online || m.excluded;
@@ -1083,6 +1088,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
           hubSupported={fleet.hubDirectory.supported}
           hubLoaded={fleet.hubLoaded}
           hubLoadError={fleet.hubLoadError}
+          obsSettled={fleetObsSettled}
           hostModels={hostModels}
           visibleModels={visibleModels}
           syncableTargetsCount={syncableTargets.length}

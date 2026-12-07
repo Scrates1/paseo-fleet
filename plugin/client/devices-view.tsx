@@ -18,6 +18,7 @@ export interface DevicesViewProps {
   hubSupported: boolean;
   hubLoaded: boolean;
   hubLoadError: string | null;
+  obsSettled?: boolean;
   hostModels: readonly HostViewModel[];
   visibleModels: readonly HostViewModel[];
   syncableTargetsCount: number;
@@ -67,6 +68,7 @@ export function DevicesView({
   hubSupported,
   hubLoaded,
   hubLoadError,
+  obsSettled = true,
   hostModels,
   visibleModels,
   syncableTargetsCount,
@@ -112,22 +114,25 @@ export function DevicesView({
   onToggleExclude,
 }: DevicesViewProps) {
   const { t, locale } = useFleetTranslation();
+  const effectiveAttentionCount = obsSettled ? attentionCount : 0;
+  const effectiveSyncedCount = obsSettled ? syncedCount : 0;
+  const effectiveUnconfirmedCount = obsSettled ? unconfirmedCount : 0;
   const showFilterBar = hostModels.length > 3 || filter !== "all" || search.trim().length > 0;
   const allFilterTabs: Array<{ id: FilterKind; label: string; count: number; tone?: BadgeTone }> = [
     { id: "all", label: t("devices.filterAll"), count: hostModels.length },
     {
       id: "attention",
       label: t("devices.filterAttention"),
-      count: attentionCount,
-      tone: attentionCount > 0 ? "warning" : "neutral",
+      count: effectiveAttentionCount,
+      tone: effectiveAttentionCount > 0 ? "warning" : "neutral",
     },
     {
       id: "synced",
       label: t("devices.filterSynced"),
-      count: syncedCount,
-      tone: syncedCount > 0 ? "success" : "neutral",
+      count: effectiveSyncedCount,
+      tone: effectiveSyncedCount > 0 ? "success" : "neutral",
     },
-    { id: "unconfirmed", label: t("devices.filterUnconfirmed"), count: unconfirmedCount },
+    { id: "unconfirmed", label: t("devices.filterUnconfirmed"), count: effectiveUnconfirmedCount },
     {
       id: "offline_excluded",
       label: t("devices.filterOfflineExcluded"),
@@ -167,7 +172,7 @@ export function DevicesView({
         </Text>
 
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          {syncableTargetsCount > 0 && (
+          {(obsSettled || backgroundSyncing) && syncableTargetsCount > 0 && (
             <ActionButton
               label={
                 backgroundSyncing
@@ -609,6 +614,7 @@ export function DevicesView({
               key={h.serverId}
               model={m}
               index={index}
+              obsSettled={obsSettled}
               compact={compact}
               colors={colors}
               policySaving={policySaving}

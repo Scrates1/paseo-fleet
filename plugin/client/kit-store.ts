@@ -13,7 +13,12 @@ import {
 } from "../shared/contracts.ts";
 import type { Rpc } from "../shared/remote-ops.ts";
 import type { HubSourceInfo } from "./fleet-model.ts";
-import { clearSharedObserverState } from "./observer-state.ts";
+import {
+  clearSharedObserverState,
+  ensureObserverRpcBound,
+  registerObserverResetCallback,
+  resolveObserverRpcIdentity,
+} from "./observer-state.ts";
 import {
   createStaticTranslator,
   localizeServerMessage,
@@ -50,8 +55,14 @@ export function writeKitClientCache(sourceKey: string | undefined, data: HubKitG
   }
 }
 
-export function clearKitClientCache(): void {
+export function clearKitMemoryOnly(): void {
   kitClientCache.clear();
+}
+
+registerObserverResetCallback(clearKitMemoryOnly);
+
+export function clearKitClientCache(): void {
+  clearKitMemoryOnly();
   clearSharedObserverState();
 }
 
@@ -142,6 +153,8 @@ export function useKitStore(options: UseKitStoreOptions): KitStoreState {
     t,
   } = options;
 
+  ensureObserverRpcBound(rpc);
+  const rpcIdentity = resolveObserverRpcIdentity(rpc);
   const initialHit = enabled ? readKitClientCache(sourceKey) : null;
   const [kit, setKit] = useState<HubKitGetOutput | null>(initialHit);
   const [loading, setLoading] = useState<boolean>(enabled && !initialHit);
@@ -160,6 +173,7 @@ export function useKitStore(options: UseKitStoreOptions): KitStoreState {
   const lastLoadedKeyRef = useRef<string>("");
   const onHubSourceRef = useRef(onHubSourceUpdated);
   const uiRef = useRef({ toast, t });
+  const prevRpcIdentityRef = useRef<unknown>(rpcIdentity);
 
   kitRef.current = kit;
   enabledRef.current = enabled;
@@ -347,6 +361,19 @@ export function useKitStore(options: UseKitStoreOptions): KitStoreState {
   }
 
   useEffect(() => {
+    const rpcSwitched = prevRpcIdentityRef.current !== rpcIdentity;
+    if (rpcSwitched) {
+      prevRpcIdentityRef.current = rpcIdentity;
+      fetchSeqRef.current++;
+      lastLoadedKeyRef.current = "";
+      kitRef.current = null;
+      setKit(null);
+      setLoadError(null);
+      setRemoteUpdateNotice(null);
+      setInitError(null);
+      setInitErrorCode(null);
+      setRevalidating(false);
+    }
     if (!enabled || !sourceKey) {
       if (!enabled) {
         kitRef.current = null;
@@ -359,7 +386,7 @@ export function useKitStore(options: UseKitStoreOptions): KitStoreState {
       return;
     }
     const prevKey = lastLoadedKeyRef.current;
-    if (prevKey === sourceKey && kitRef.current) return;
+    if (!rpcSwitched && prevKey === sourceKey && kitRef.current) return;
     lastLoadedKeyRef.current = sourceKey;
     setInitError(null);
     setInitErrorCode(null);

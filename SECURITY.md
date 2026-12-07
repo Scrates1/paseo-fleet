@@ -7,6 +7,7 @@ Paseo Fleet is designed around strict isolation between shared configuration and
 1. **Zero secrets in shared Git repositories**:
    - Provider API keys, OAuth tokens, pairing URLs, project source code, and conversation histories are never written to your shared configuration repository.
    - `ObservationStore` (`~/.paseo-shared/manager-observations.json`) enforces a strict schema whitelist, recursively rejects sensitive keys (`password`, `token`, `secret`, `privateKey`, `authorization`, `cookie`, `env`), writes atomically with `0600` permissions + `fsync`, and refuses symlinks.
+   - `PluginVersionChecker` (`~/.paseo-shared/plugin-update-state.json`) stores only the cached latest stable SemVer tag, check timestamp, and dismissed version (`0600` atomic write + `lstat` symlink/dangling-symlink rejection). Update checks probe public release tags via non-interactive `git ls-remote --tags --refs` with zero telemetry and can be disabled completely on air-gapped or zero-egress Hubs via `PASEO_FLEET_DISABLE_UPDATE_CHECK=1`.
 2. **Safe Git operations**:
    - Repository URLs reject embedded credentials (`https://user:pass@...`).
    - Online kit publishing runs in an isolated temporary working copy, verifies remote `HEAD` via CAS optimistic locking, stages strictly `profiles.json` and `skills/`, and pushes strictly without `--force`.

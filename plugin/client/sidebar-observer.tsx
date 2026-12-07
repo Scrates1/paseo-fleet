@@ -4,13 +4,16 @@ import { useSettings, type PluginSidebarItemProps } from "@getpaseo/plugin/clien
 import { hubHostsListRpc, hubInspectRpc, observationListRpc } from "../shared/contracts.ts";
 import { isRepositoryConfigured, policySettings } from "../shared/settings.ts";
 import {
+  ensureObserverRpcBound,
   getSharedHubDirectory,
+  getSharedObservations,
   observerStatus,
   publishHubDirectoryUpdate,
   publishObservationSnapshot,
   publishObservationUpdate,
   publishSharedInspection,
   publishSharedPolicy,
+  resolveObserverRpcIdentity,
   subscribeHubDirectoryUpdates,
   subscribeObservationRemovals,
   subscribeObservationUpdates,
@@ -40,12 +43,29 @@ export function SidebarObserver(props: PluginSidebarItemProps) {
   const { t } = useFleetTranslation();
   const settings = useSettings(policySettings);
   const rpc = useManagerRpc();
+  ensureObserverRpcBound(rpc);
+  const rpcIdentity = resolveObserverRpcIdentity(rpc);
   const [last, setLast] = useState<string | null>(observerStatus.lastScan);
-  const [obsCache, setObsCache] = useState<Record<string, any>>({});
-  const [hubDirectory, setHubDirectory] = useState<HubDirectoryState>(EMPTY_HUB_DIR);
-  const [hubUnsupported, setHubUnsupported] = useState(false);
+  const [obsCache, setObsCache] = useState<Record<string, any>>(() => getSharedObservations().records);
+  const [hubDirectory, setHubDirectory] = useState<HubDirectoryState>(() => {
+    const shared = getSharedHubDirectory();
+    return shared?.supported ? shared : EMPTY_HUB_DIR;
+  });
+  const [hubUnsupported, setHubUnsupported] = useState<boolean>(() => {
+    const shared = getSharedHubDirectory();
+    return Boolean(shared && !shared.supported);
+  });
   const scanGenRef = useRef(0);
   const policyRef = useRef(settings.status === "ready" ? settings.values : null);
+  const prevRpcIdentityRef = useRef<unknown>(rpcIdentity);
+  if (prevRpcIdentityRef.current !== rpcIdentity) {
+    prevRpcIdentityRef.current = rpcIdentity;
+    scanGenRef.current++;
+    setObsCache({});
+    setHubDirectory(EMPTY_HUB_DIR);
+    setHubUnsupported(false);
+    setLast(null);
+  }
   if (settings.status === "ready") {
     policyRef.current = settings.values;
     publishSharedPolicy(settings.values);
@@ -54,7 +74,10 @@ export function SidebarObserver(props: PluginSidebarItemProps) {
   useEffect(() => {
     updateObserverStatus({ active: true });
     const shared = getSharedHubDirectory();
-    if (shared?.supported) setHubDirectory(shared);
+    if (shared) {
+      setHubDirectory(shared.supported ? shared : EMPTY_HUB_DIR);
+      setHubUnsupported(!shared.supported);
+    }
     const unsubRecord = subscribeObservationUpdates((record) => {
       setObsCache((old) => ({
         ...old,
@@ -70,7 +93,11 @@ export function SidebarObserver(props: PluginSidebarItemProps) {
       });
     });
     const unsubHub = subscribeHubDirectoryUpdates((dir) => {
-      setHubDirectory(dir);
+      setHubDirectory(dir.supported ? dir : EMPTY_HUB_DIR);
+      setHubUnsupported(!dir.supported);
+      if (!dir.supported) {
+        setObsCache({});
+      }
     });
     return () => {
       unsubRecord();
@@ -93,9 +120,11 @@ export function SidebarObserver(props: PluginSidebarItemProps) {
     void (async () => {
       try {
         let activeHubDir: HubDirectoryState = EMPTY_HUB_DIR;
+        let hubDirAuthoritative = false;
         try {
           const hubRes = await rpc(hubHostsListRpc, {});
           if (hubRes && typeof hubRes === "object" && typeof hubRes.supported === "boolean") {
+            hubDirAuthoritative = true;
             if (hubRes.supported && Array.isArray(hubRes.hosts)) {
               activeHubDir = {
                 supported: true,
@@ -111,6 +140,7 @@ export function SidebarObserver(props: PluginSidebarItemProps) {
             } else if (!hubRes.supported && !cancelled) {
               setHubUnsupported(true);
               setHubDirectory(EMPTY_HUB_DIR);
+              publishHubDirectoryUpdate(EMPTY_HUB_DIR);
             }
           }
         } catch {
@@ -118,17 +148,23 @@ export function SidebarObserver(props: PluginSidebarItemProps) {
         }
 
         const hubHosts = buildHubHosts(activeHubDir);
-        const validIds = new Set(hubHosts.filter((h) => h.hasRealServerId).map((h) => h.serverId));
+        const validIds = hubDirAuthoritative
+          ? new Set(hubHosts.filter((h) => h.hasRealServerId).map((h) => h.serverId))
+          : undefined;
         const obsMap: Record<string, any> = {};
+        let obsListLoaded = false;
         try {
           const existingObs = await rpc(observationListRpc, {});
           if (Array.isArray(existingObs)) {
+            obsListLoaded = true;
             for (const r of existingObs) {
-              if (r?.serverId && (validIds.size === 0 || validIds.has(r.serverId))) {
+              if (r?.serverId && (validIds === undefined || validIds.has(r.serverId))) {
                 obsMap[r.serverId] = r;
               }
             }
-            publishObservationSnapshot(existingObs, validIds);
+            if (!cancelled) {
+              publishObservationSnapshot(existingObs, validIds);
+            }
           }
         } catch {
           // Non-fatal cache preload error.
@@ -183,11 +219,14 @@ export function SidebarObserver(props: PluginSidebarItemProps) {
         if (!cancelled) {
           setObsCache((old) => {
             const next: Record<string, any> = {};
-            for (const [id, rec] of Object.entries(old)) {
-              if (validIds.size === 0 || validIds.has(id)) next[id] = rec;
+            if (!obsListLoaded) {
+              for (const [id, rec] of Object.entries(old)) {
+                if (validIds === undefined || validIds.has(id)) next[id] = rec;
+              }
             }
             for (const [id, rec] of Object.entries(obsMap)) {
-              next[id] = mergeObservationRecord(next[id], rec);
+              if (validIds !== undefined && !validIds.has(id)) continue;
+              next[id] = mergeObservationRecord(next[id] ?? old[id], rec);
             }
             return next;
           });
@@ -219,9 +258,11 @@ export function SidebarObserver(props: PluginSidebarItemProps) {
           if (cancelled || !Array.isArray(rows)) return;
           publishObservationSnapshot(rows);
           setObsCache((old) => {
-            const next: Record<string, any> = { ...old };
+            const next: Record<string, any> = {};
             for (const r of rows) {
-              if (r?.serverId) next[r.serverId] = mergeObservationRecord(next[r.serverId], r);
+              if (r?.serverId) {
+                next[r.serverId] = mergeObservationRecord(next[r.serverId] ?? old[r.serverId], r);
+              }
             }
             return next;
           });

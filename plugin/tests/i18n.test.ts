@@ -69,6 +69,7 @@ const REQUIRED_NAMESPACES = [
   "validation",
   "errors",
   "time",
+  "pluginUpdate",
 ] as const;
 
 const PLURAL_SUFFIX_RE = /_(zero|one|two|few|many|other)$/;
@@ -105,7 +106,7 @@ function extractPlaceholders(template: string): string[] {
   ].sort();
 }
 
-test("standalone strict i18n parity validator: canonical locales, all 19 namespaces, 100% en <-> zh-CN key & placeholder parity, and plural soundness", () => {
+test("standalone strict i18n parity validator: canonical locales, all 20 namespaces, 100% en <-> zh-CN key & placeholder parity, and plural soundness", () => {
   const resources = { en, "zh-CN": zhCN } as const;
 
   for (const locale of Object.keys(resources)) {

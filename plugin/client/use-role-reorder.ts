@@ -21,6 +21,7 @@ export interface UseRoleReorderOptions {
   onPublishBusyChange: (busy: boolean) => void;
   onGitPublished: (kit: HubKitGetOutput, hubSource: HubSourceInfo) => void;
   onPushHost: HostPushExecutor;
+  isProgressVisible?: () => boolean;
   toast: { show: (message: string) => void; error: (message: string) => void };
   t?: TranslateFn;
 }
@@ -48,6 +49,7 @@ export function useRoleReorderController({
   onPublishBusyChange,
   onGitPublished,
   onPushHost,
+  isProgressVisible,
   toast,
   t,
 }: UseRoleReorderOptions): RoleReorderController {
@@ -60,6 +62,7 @@ export function useRoleReorderController({
     onPublishBusyChange,
     onGitPublished,
     onPushHost,
+    isProgressVisible,
     toast,
     t: tr,
   });

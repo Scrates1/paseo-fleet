@@ -19,6 +19,7 @@ export interface UseHiddenUpstreamOptions {
   onPublishBusyChange: (busy: boolean) => void;
   onGitPublished: (kit: HubKitGetOutput, hubSource: HubSourceInfo) => void;
   onPushHost: HostPushExecutor;
+  isProgressVisible?: () => boolean;
   toast: { show: (message: string) => void; error: (message: string) => void };
   t?: TranslateFn;
 }
@@ -52,6 +53,7 @@ export function useHiddenUpstreamController({
   onPublishBusyChange,
   onGitPublished,
   onPushHost,
+  isProgressVisible,
   toast,
   t,
 }: UseHiddenUpstreamOptions): HiddenUpstreamController {
@@ -67,6 +69,7 @@ export function useHiddenUpstreamController({
     onPublishBusyChange,
     onGitPublished,
     onPushHost,
+    isProgressVisible,
     toast,
     t: tr,
   });

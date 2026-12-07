@@ -478,7 +478,13 @@ export function HostRow(props: HostRowProps) {
       >
         {quickAction && (
           <ActionButton
-            label={busyThis ? t("common.busyWorking") : quickAction.label}
+            label={
+              busyThis
+                ? busyThis.operation === "hub_push"
+                  ? t("deviceDetail.syncingBtn")
+                  : t("common.busyWorking")
+                : quickAction.label
+            }
             testActionLabel={quickAction.testActionLabel}
             variant={quickAction.variant}
             size="sm"

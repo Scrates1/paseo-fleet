@@ -14,7 +14,7 @@ import {
   writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type {
   HubPluginVersionInput,
@@ -24,7 +24,9 @@ import type {
 import { canonicalRepoId } from "../shared/settings.ts";
 import {
   buildReleaseTagUrl,
+  compareSemverToStable,
   compareStableSemver,
+  parseAnySemver,
   parseStableSemver,
   PLUGIN_REPO_HTTPS_URL,
   PLUGIN_VERSION,
@@ -73,7 +75,11 @@ function sanitizeShortError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? "probe failed");
   const singleLine = raw.replace(/\s+/g, " ").trim();
   if (!singleLine) return "Remote tag check failed";
-  if (/password|token|secret|private.?key|authorization|cookie/i.test(singleLine)) {
+  if (
+    /password|token|secret|private.?key|authorization|cookie|\/\/[^/\s@]+@|\b(?:gh[pousr]_|github_pat_|glpat-)/i.test(
+      singleLine,
+    )
+  ) {
     return "Remote tag check failed";
   }
   return singleLine.slice(0, 220);
@@ -176,10 +182,18 @@ export async function runGitLsRemoteTags(
       env: {
         ...process.env,
         GIT_TERMINAL_PROMPT: "0",
+        GIT_OPTIONAL_LOCKS: "0",
         GCM_INTERACTIVE: "never",
         GIT_ASKPASS: "",
         SSH_ASKPASS: "",
-        LC_ALL: "C",
+        SSH_ASKPASS_REQUIRE: "never",
+        LC_MESSAGES: "C",
+        ...(process.platform !== "win32"
+          ? {
+              GIT_SSH_COMMAND:
+                "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=8",
+            }
+          : {}),
       },
     },
   );
@@ -224,6 +238,30 @@ function classifySourceRecord(record: any): PluginInstallKind {
 }
 
 /**
+ * If Paseo daemon was launched with a custom `--home` without setting `PASEO_HOME` in `process.env`,
+ * infer `<customHome>/plugins/sources.json` by walking up from configured managed plugin paths
+ * (`<paseoHome>/plugins/<pluginId>/<versionRoot>/(checkout|node_modules)/...`).
+ */
+function findSourcesJsonFromPluginPaths(entries: ReadonlyArray<{ id: string; path?: string }>): string | null {
+  for (const entry of entries) {
+    if (!entry.path) continue;
+    let cur = resolve(expandHomePath(entry.path));
+    for (let depth = 0; depth < 7; depth++) {
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      if (basename(parent) === "plugins" && basename(cur) === entry.id) {
+        const candidate = join(parent, "sources.json");
+        if (existsSync(candidate)) {
+          return candidate;
+        }
+      }
+      cur = parent;
+    }
+  }
+  return null;
+}
+
+/**
  * Inspect `paseo.config.get()` + `$PASEO_HOME/plugins/sources.json` to determine the actual
  * installed plugin ID and installation kind (`managed_git`, `managed_registry`, `managed_npm`, `local_dir`, `unknown`).
  */
@@ -231,12 +269,6 @@ export async function detectPluginInstallation(
   paseo: any,
   options?: { paseoHome?: string },
 ): Promise<DetectedPluginInstallation> {
-  const paseoHome = resolve(
-    expandHomePath(options?.paseoHome ?? process.env.PASEO_HOME ?? join(homedir(), ".paseo")),
-  );
-  const sourcesPath = join(paseoHome, "plugins", "sources.json");
-  const sources = readRegularJsonObject(sourcesPath) ?? {};
-
   let rawPlugins: unknown = null;
   if (typeof paseo?.config?.get === "function") {
     try {
@@ -247,13 +279,14 @@ export async function detectPluginInstallation(
     }
   }
 
-  const entries: Array<{ id: string; path?: string }> = [];
+  const entries: Array<{ id: string; path?: string; enabled: boolean }> = [];
   if (Array.isArray(rawPlugins)) {
     for (const item of rawPlugins) {
       if (item && typeof item === "object" && typeof (item as any).id === "string") {
         entries.push({
           id: (item as any).id,
           path: typeof (item as any).path === "string" ? (item as any).path : undefined,
+          enabled: (item as any).enabled !== false,
         });
       }
     }
@@ -262,54 +295,115 @@ export async function detectPluginInstallation(
       entries.push({
         id,
         path: val && typeof val === "object" && typeof val.path === "string" ? val.path : undefined,
+        enabled: !(val && typeof val === "object" && val.enabled === false),
       });
     }
   }
+
+  // Prioritize enabled entries ahead of disabled remnants so disabled entries never shadow active installs.
+  entries.sort((a, b) => Number(b.enabled) - Number(a.enabled));
+
+  let sourcesPath: string;
+  if (options?.paseoHome) {
+    sourcesPath = join(resolve(expandHomePath(options.paseoHome)), "plugins", "sources.json");
+  } else {
+    const inferred = findSourcesJsonFromPluginPaths(entries);
+    const defaultHome = resolve(expandHomePath(process.env.PASEO_HOME ?? join(homedir(), ".paseo")));
+    sourcesPath = inferred ?? join(defaultHome, "plugins", "sources.json");
+  }
+  const sources = readRegularJsonObject(sourcesPath) ?? {};
 
   if (entries.length === 0 && Object.keys(sources).length === 0) {
     return { pluginId: DEFAULT_PLUGIN_ID, installKind: "unknown" };
   }
 
-  // Priority 1: Exact canonical or legacy plugin ID in config.plugins or sources.json
-  for (const targetId of [DEFAULT_PLUGIN_ID, LEGACY_PLUGIN_ID]) {
-    const entry = entries.find((e) => e.id === targetId);
-    const rec = Object.prototype.hasOwnProperty.call(sources, targetId) ? sources[targetId] : undefined;
-    if (entry || rec) {
-      const installKind = rec ? classifySourceRecord(rec) : "local_dir";
-      return { pluginId: sanitizePluginId(targetId), installKind };
+  const resolveMatchForEntries = (
+    subset: ReadonlyArray<{ id: string; path?: string; enabled: boolean }>,
+  ): DetectedPluginInstallation | null => {
+    // Priority 1: Exact canonical or legacy plugin ID in subset
+    for (const targetId of [DEFAULT_PLUGIN_ID, LEGACY_PLUGIN_ID]) {
+      const entry = subset.find((e) => e.id === targetId);
+      if (entry) {
+        const rec = Object.prototype.hasOwnProperty.call(sources, targetId)
+          ? sources[targetId]
+          : undefined;
+        return {
+          pluginId: sanitizePluginId(targetId),
+          installKind: rec ? classifySourceRecord(rec) : "local_dir",
+        };
+      }
     }
-  }
 
-  // Priority 2: Custom `--id` matched by sources.json remote URL or registry ID
-  for (const [id, rec] of Object.entries(sources)) {
-    if (!rec || typeof rec !== "object") continue;
-    if (
-      rec?.registry?.id === DEFAULT_PLUGIN_ID ||
-      rec?.registry?.id === LEGACY_PLUGIN_ID ||
-      isFleetRepoRemote(rec.remote)
-    ) {
-      return {
-        pluginId: sanitizePluginId(id),
-        installKind: classifySourceRecord(rec),
-      };
-    }
-  }
-
-  // Priority 3: Custom `--id` matched by reading `<entry.path>/paseo-plugin.json`
-  for (const entry of entries) {
-    if (!entry.path) continue;
-    const manifestPath = join(resolve(expandHomePath(entry.path)), "paseo-plugin.json");
-    const manifest = readRegularJsonObject(manifestPath);
-    if (manifest?.id === DEFAULT_PLUGIN_ID || manifest?.id === LEGACY_PLUGIN_ID) {
+    // Priority 2: Custom `--id` in subset matched by sources.json remote URL or registry ID
+    for (const entry of subset) {
       const rec = Object.prototype.hasOwnProperty.call(sources, entry.id)
         ? sources[entry.id]
         : undefined;
-      return {
-        pluginId: sanitizePluginId(entry.id),
-        installKind: rec ? classifySourceRecord(rec) : "local_dir",
-      };
+      if (!rec || typeof rec !== "object") continue;
+      if (
+        rec?.registry?.id === DEFAULT_PLUGIN_ID ||
+        rec?.registry?.id === LEGACY_PLUGIN_ID ||
+        isFleetRepoRemote(rec.remote)
+      ) {
+        return {
+          pluginId: sanitizePluginId(entry.id),
+          installKind: classifySourceRecord(rec),
+        };
+      }
+    }
+
+    // Priority 3: Custom `--id` in subset matched by reading `<entry.path>/paseo-plugin.json`
+    for (const entry of subset) {
+      if (!entry.path) continue;
+      const manifestPath = join(resolve(expandHomePath(entry.path)), "paseo-plugin.json");
+      const manifest = readRegularJsonObject(manifestPath);
+      if (manifest?.id === DEFAULT_PLUGIN_ID || manifest?.id === LEGACY_PLUGIN_ID) {
+        const rec = Object.prototype.hasOwnProperty.call(sources, entry.id)
+          ? sources[entry.id]
+          : undefined;
+        return {
+          pluginId: sanitizePluginId(entry.id),
+          installKind: rec ? classifySourceRecord(rec) : "local_dir",
+        };
+      }
+    }
+
+    return null;
+  };
+
+  const enabledEntries = entries.filter((e) => e.enabled);
+  const disabledEntries = entries.filter((e) => !e.enabled);
+
+  const fromEnabled = resolveMatchForEntries(enabledEntries);
+  if (fromEnabled) return fromEnabled;
+
+  // Fallback when config.plugins wasn't available (e.g. partial mock) — inspect sources.json directly
+  if (entries.length === 0) {
+    for (const targetId of [DEFAULT_PLUGIN_ID, LEGACY_PLUGIN_ID]) {
+      if (Object.prototype.hasOwnProperty.call(sources, targetId)) {
+        return {
+          pluginId: sanitizePluginId(targetId),
+          installKind: classifySourceRecord(sources[targetId]),
+        };
+      }
+    }
+    for (const [id, rec] of Object.entries(sources)) {
+      if (!rec || typeof rec !== "object") continue;
+      if (
+        rec?.registry?.id === DEFAULT_PLUGIN_ID ||
+        rec?.registry?.id === LEGACY_PLUGIN_ID ||
+        isFleetRepoRemote(rec.remote)
+      ) {
+        return {
+          pluginId: sanitizePluginId(id),
+          installKind: classifySourceRecord(rec),
+        };
+      }
     }
   }
+
+  const fromDisabled = resolveMatchForEntries(disabledEntries);
+  if (fromDisabled) return fromDisabled;
 
   return { pluginId: DEFAULT_PLUGIN_ID, installKind: "unknown" };
 }
@@ -373,6 +467,7 @@ function writePrivateJsonAtomic(filePath: string, payload: PersistedPluginUpdate
 
 export class PluginVersionChecker {
   private readonly currentVersion: string;
+  private readonly currentVersionValid: boolean;
   private readonly remoteUrl: string;
   private readonly stateFilePath: string | null;
   private readonly paseoHome?: string;
@@ -400,11 +495,11 @@ export class PluginVersionChecker {
   }> | null = null;
 
   constructor(options?: PluginVersionCheckerOptions) {
-    const parsedCurrent = parseStableSemver(options?.currentVersion ?? PLUGIN_VERSION);
-    if (!parsedCurrent) {
-      throw new Error(`Invalid current PLUGIN_VERSION: ${options?.currentVersion ?? PLUGIN_VERSION}`);
-    }
-    this.currentVersion = parsedCurrent.version;
+    // Fail-open resilience: never crash the Paseo plugin server worker if a dev/RC build carries a non-standard version string.
+    const rawCurrent = String(options?.currentVersion ?? PLUGIN_VERSION).trim() || PLUGIN_VERSION;
+    const parsedCurrent = parseAnySemver(rawCurrent);
+    this.currentVersion = parsedCurrent ? parsedCurrent.version : rawCurrent.slice(0, 64);
+    this.currentVersionValid = parsedCurrent !== null;
     this.remoteUrl = options?.remoteUrl ?? PLUGIN_REPO_HTTPS_URL;
 
     const isImplicitTestOrDisabled =
@@ -452,7 +547,9 @@ export class PluginVersionChecker {
     if (!raw) return;
 
     const rawDismissed =
-      typeof raw.dismissedVersion === "string" ? parseStableSemver(raw.dismissedVersion)?.version ?? null : null;
+      typeof raw.dismissedVersion === "string"
+        ? parseStableSemver(raw.dismissedVersion)?.version ?? null
+        : null;
     const rawLatest =
       typeof raw.cachedLatestStableVersion === "string"
         ? parseStableSemver(raw.cachedLatestStableVersion)?.version ?? null
@@ -463,7 +560,11 @@ export class PluginVersionChecker {
         : null;
 
     let dirty = false;
-    if (rawDismissed && compareStableSemver(this.currentVersion, rawDismissed) >= 0) {
+    const cmpDismissed =
+      rawDismissed && this.currentVersionValid
+        ? compareSemverToStable(this.currentVersion, rawDismissed)
+        : null;
+    if (rawDismissed && cmpDismissed !== null && cmpDismissed >= 0) {
       this.dismissedVersion = null;
       dirty = true;
     } else {
@@ -556,9 +657,11 @@ export class PluginVersionChecker {
     error: string | null;
   }): HubPluginVersionOutput {
     const { install, latestStableVersion, checkedAt, fromCache, error } = params;
-    const updateAvailable = Boolean(
-      latestStableVersion && compareStableSemver(latestStableVersion, this.currentVersion) > 0,
-    );
+    const cmp =
+      latestStableVersion && this.currentVersionValid
+        ? compareSemverToStable(this.currentVersion, latestStableVersion)
+        : null;
+    const updateAvailable = cmp === -1;
     const allowLocalNotify =
       this.forceNotifyLocalDir === true || process.env.PASEO_FLEET_FORCE_UPDATE_CHECK === "1";
     const shouldNotify = Boolean(
@@ -599,7 +702,11 @@ export class PluginVersionChecker {
         this.dismissedVersion = null;
       } else {
         const parsedDismiss = parseStableSemver(input.dismissVersion);
-        if (parsedDismiss && compareStableSemver(parsedDismiss.version, this.currentVersion) > 0) {
+        const cmpDismiss =
+          parsedDismiss && this.currentVersionValid
+            ? compareSemverToStable(this.currentVersion, parsedDismiss.version)
+            : null;
+        if (parsedDismiss && cmpDismiss === -1) {
           this.dismissedVersion = parsedDismiss.version;
         }
       }
@@ -653,7 +760,7 @@ export class PluginVersionChecker {
       install,
       latestStableVersion: probed.latest,
       checkedAt: probed.checkedAt,
-      fromCache: false,
+      fromCache: Boolean(probed.error && probed.checkedAt !== null),
       error: probed.error,
     });
   }

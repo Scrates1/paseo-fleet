@@ -276,9 +276,16 @@ export function WorkspaceNavRail({
         </View>
       </View>
 
-      {/* Bottom footer: quiet plugin update pill + contextual sync button */}
-      {(rpc || backgroundSyncing || (syncableTargetsCount > 0 && batchPushUrgent)) && (
-        <View style={{ gap: 8 }}>
+      {/* Bottom footer: unified top divider wrapping quiet plugin update pill + contextual sync button */}
+      {backgroundSyncing || (syncableTargetsCount > 0 && batchPushUrgent) ? (
+        <View
+          style={{
+            paddingTop: 10,
+            borderTopWidth: 1,
+            borderTopColor: colors.border,
+            gap: 8,
+          }}
+        >
           {rpc && (
             <PluginUpdateRailPill
               rpc={rpc}
@@ -286,25 +293,30 @@ export function WorkspaceNavRail({
               onOpenSettings={() => onSelectNav("settings")}
             />
           )}
-          {(backgroundSyncing || (syncableTargetsCount > 0 && batchPushUrgent)) && (
-            <View style={{ paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
-              <ActionButton
-                label={
-                  backgroundSyncing
-                    ? t("nav.syncingInBackground")
-                    : t("nav.syncAllButton", { count: syncableTargetsCount })
-                }
-                testActionLabel={t("nav.railSyncAllA11y")}
-                variant={backgroundSyncing ? "secondary" : "primary"}
-                size="sm"
-                disabled={anyBusy || backgroundSyncing}
-                onPress={onBatchPush}
-                colors={colors}
-              />
-            </View>
-          )}
+          <ActionButton
+            label={
+              backgroundSyncing
+                ? t("nav.syncingInBackground")
+                : t("nav.syncAllButton", { count: syncableTargetsCount })
+            }
+            testActionLabel={
+              backgroundSyncing ? t("nav.syncingInBackground") : t("nav.railSyncAllA11y")
+            }
+            variant={backgroundSyncing ? "secondary" : "primary"}
+            size="sm"
+            disabled={anyBusy || backgroundSyncing}
+            onPress={onBatchPush}
+            colors={colors}
+          />
         </View>
-      )}
+      ) : rpc ? (
+        <PluginUpdateRailPill
+          standalone
+          rpc={rpc}
+          colors={colors}
+          onOpenSettings={() => onSelectNav("settings")}
+        />
+      ) : null}
     </View>
   );
 }

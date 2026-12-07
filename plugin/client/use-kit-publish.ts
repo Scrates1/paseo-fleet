@@ -14,12 +14,14 @@ import {
 } from "./kit-publish-runner.ts";
 
 const defaultZhTranslator = createStaticTranslator("zh-CN");
+const VISIBILITY_CALLBACKS = new WeakMap<object, (() => boolean) | undefined>();
 
 export interface UseKitPublishOptions {
   rpc: Rpc;
   onPublishBusyChange: (busy: boolean) => void;
   onGitPublished: (kit: HubKitGetOutput, hubSource: HubSourceInfo) => void;
   onPushHost: HostPushExecutor;
+  isProgressVisible?: () => boolean;
   toast: { show: (message: string) => void; error: (message: string) => void };
   t?: TranslateFn;
 }
@@ -54,6 +56,7 @@ export function useKitPublishController({
   onPublishBusyChange,
   onGitPublished,
   onPushHost,
+  isProgressVisible,
   toast,
   t,
 }: UseKitPublishOptions): KitPublishController {
@@ -65,6 +68,7 @@ export function useKitPublishController({
   const mountedRef = useRef(true);
   const lastInvocationRef = useRef<KitPublishInvocation | null>(null);
 
+  VISIBILITY_CALLBACKS.set(mountedRef, isProgressVisible);
   stateRef.current = state;
 
   useEffect(() => {
@@ -102,13 +106,17 @@ export function useKitPublishController({
       if (mountedRef.current) {
         invocation?.onAllSucceeded?.(finalState);
       }
-    } else if (!mountedRef.current && finalState.phase === "done" && failedCount > 0) {
-      toast.error(
-        tr("devices.batchPartialFailed", {
-          succeeded: okCount,
-          failed: failedCount,
-        }),
-      );
+    } else if (finalState.phase === "done" && failedCount > 0) {
+      const checkVisible = VISIBILITY_CALLBACKS.get(mountedRef);
+      const panelVisible = mountedRef.current && (checkVisible ? checkVisible() : true);
+      if (!panelVisible) {
+        toast.error(
+          tr("devices.batchPartialFailed", {
+            succeeded: okCount,
+            failed: failedCount,
+          }),
+        );
+      }
     }
   };
 

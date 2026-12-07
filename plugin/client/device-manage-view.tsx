@@ -678,7 +678,7 @@ export function DeviceManageBody(props: DeviceManageViewProps) {
     <DetailPageLayout
       backLabel={t("deviceDetail.backLabelArrow")}
       backTestLabel={t("deviceDetail.backLabelA11y")}
-      backDisabled={hostLocked}
+      backDisabled={busyThis?.operation === "remove"}
       onBack={requestClose}
       title={h.label}
       titleAccessory={

@@ -6960,6 +6960,11 @@ test('Background Sync Non-Blocking Navigation: single-device push and batch sync
       new Set(['DetailPageLayout', 'ModelConfigForm']),
     );
     const detailLayout = collect(dmTree, (el) => el.type?.name === 'DetailPageLayout')[0];
+    assert.equal(
+      detailLayout.props.backDisabled,
+      false,
+      'DeviceManageBody top-left Back button must NOT be disabled while hub_push runs in background',
+    );
     detailLayout.props.onBack();
     assert.equal(closedCalled, true, 'DeviceManageBody back button must close immediately while push continues in background');
     states = dmCheckStates;
@@ -7023,6 +7028,7 @@ test('plugin stable-release update notifier: zero sidebar noise, rail pill & mob
     PluginUpdateRailPill,
     PluginUpdateSettingsCard,
     PluginVersionAboutCard,
+    resolveSafeReleaseUrl,
   } = await import('../client/plugin-update-banner.tsx');
   const { FALLBACK_COLORS } = await import('../client/ui-primitives.tsx');
 
@@ -7382,6 +7388,42 @@ test('plugin stable-release update notifier: zero sidebar noise, rail pill & mob
     const enText = textOf(enCardTree);
     assert.match(enText, /Paseo Fleet v0\.1\.3 Available/);
     assert.doesNotMatch(enText, /[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/);
+
+    // 8. Audit regressions: strict URL prefix boundary + offline manual Check for Updates with cached update toasts offline error (never false positive)
+    assert.equal(
+      resolveSafeReleaseUrl('https://github.com/Scrates1/paseo-fleet/releases@evil.com', '0.1.3'),
+      'https://github.com/Scrates1/paseo-fleet/releases/tag/v0.1.3',
+    );
+    assert.equal(
+      resolveSafeReleaseUrl('https://github.com/Scrates1/paseo-fleet/releases-evil/tag/v0.1.3', '0.1.3'),
+      'https://github.com/Scrates1/paseo-fleet/releases/tag/v0.1.3',
+    );
+
+    mockVersionResponse = {
+      ...mockVersionResponse,
+      latestStableVersion: '0.1.3',
+      updateAvailable: true,
+      shouldNotify: true,
+      fromCache: true,
+      error: 'Remote tag check failed',
+    };
+    toasts.length = 0;
+    states = [];
+    const aboutOfflineTree = render(
+      PluginVersionAboutCard,
+      { rpc, compact: false, colors: FALLBACK_COLORS, toast: baseSettingsProps.toast },
+      expandUpdateBoundaries,
+    );
+    const checkBtn = collect(
+      aboutOfflineTree,
+      (el) => el.type === 'Pressable' && el.props?.accessibilityLabel === 'Check for Paseo Fleet plugin updates',
+    )[0];
+    assert.ok(checkBtn, 'expected Check for Updates button');
+    checkBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0][0], 'error');
+    assert.match(toasts[0][1], /Could not reach GitHub/i);
   } finally {
     for (const fn of cleanups) fn();
     clearPluginUpdateClientCache();

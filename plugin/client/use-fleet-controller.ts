@@ -70,6 +70,22 @@ export interface UseFleetControllerOptions {
   locale?: string;
 }
 
+interface FleetRuntimeAux {
+  inFlightPushes: Record<string, Promise<HostPushResult>>;
+  canShowInteractiveAnchor: ((serverId: string) => boolean) | null;
+}
+
+const FLEET_RUNTIME_AUX = new WeakMap<object, FleetRuntimeAux>();
+
+function getFleetAux(key: object): FleetRuntimeAux {
+  let aux = FLEET_RUNTIME_AUX.get(key);
+  if (!aux) {
+    aux = { inFlightPushes: {}, canShowInteractiveAnchor: null };
+    FLEET_RUNTIME_AUX.set(key, aux);
+  }
+  return aux;
+}
+
 /**
  * Encapsulates multi-host fleet directory, observation subscriptions, per-host inspection,
  * Hub snapshot pushes, batch sync (with `needsAnchor` tracking), host overrides, and Add/Remove host RPCs.
@@ -529,7 +545,19 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     forceRefreshSnapshot = true,
     overridePatch?: Record<string, any>,
     includeStagedOverrides = true,
+    waitIfPushing = false,
   ): Promise<HostPushResult> {
+    const aux = getFleetAux(busyTokensRef);
+    let waitedRounds = 0;
+    while (waitIfPushing && aux.inFlightPushes[serverId] && waitedRounds < 4) {
+      waitedRounds += 1;
+      try {
+        await aux.inFlightPushes[serverId];
+      } catch {
+        // Previous background push settled; proceed to push the newer snapshot.
+      }
+    }
+
     const translate = tr();
     const hostMeta = hubHostsRef.current.find((h) => h.serverId === serverId);
     if (hostMeta && !hostMeta.hasRealServerId) {
@@ -549,150 +577,184 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     const hostLabel = hostMeta?.label ?? serverId;
     inspectSeq[serverId] = (inspectSeq[serverId] ?? 0) + 1;
     clearHostNote(serverId);
-    try {
-      const useAnchor = allowHomeAnchor || confirmedAnchors[serverId];
-      if (allowHomeAnchor) {
-        setConfirmedAnchors((old) => (old[serverId] ? old : { ...old, [serverId]: true }));
-      }
-      const mergedExplicitOverrides = {
-        ...(includeStagedOverrides ? (overrides[serverId] ?? {}) : {}),
-        ...(overridePatch ?? {}),
-      };
-      const hasExplicitOverrides = Object.keys(mergedExplicitOverrides).length > 0;
-      const pushed = await rpc(hubPushRpc, {
-        targetServerId: serverId,
-        clientInstanceId,
-        label: hostLabel,
-        forceRefresh: forceRefreshSnapshot,
-        fallbackAnchorPath: useAnchor ? "~" : undefined,
-        profileOverrides: hasExplicitOverrides ? mergedExplicitOverrides : undefined,
-        autoAdaptModels: true,
-      });
-      const result = pushed?.observation ?? pushed;
-      let serverReturnedInspection = false;
 
-      if (pushed?.hubSource) {
-        setHubDirectory((prev) => {
-          const updatedDir: HubDirectoryState = {
-            ...prev,
-            hubSource: pushed.hubSource,
-          };
-          hubDirectoryRef.current = updatedDir;
-          if (updatedDir.supported) publishHubDirectoryUpdate(updatedDir);
-          return updatedDir;
+    const runPromise = (async (): Promise<HostPushResult> => {
+      try {
+        const useAnchor = allowHomeAnchor || confirmedAnchors[serverId];
+        if (allowHomeAnchor) {
+          setConfirmedAnchors((old) => (old[serverId] ? old : { ...old, [serverId]: true }));
+        }
+        const mergedExplicitOverrides = {
+          ...(includeStagedOverrides ? (overrides[serverId] ?? {}) : {}),
+          ...(overridePatch ?? {}),
+        };
+        const hasExplicitOverrides = Object.keys(mergedExplicitOverrides).length > 0;
+        const pushed = await rpc(hubPushRpc, {
+          targetServerId: serverId,
+          clientInstanceId,
+          label: hostLabel,
+          forceRefresh: forceRefreshSnapshot,
+          fallbackAnchorPath: useAnchor ? "~" : undefined,
+          profileOverrides: hasExplicitOverrides ? mergedExplicitOverrides : undefined,
+          autoAdaptModels: true,
         });
-      }
-      if (pushed?.inspection) {
-        serverReturnedInspection = true;
-        inspectSeq[serverId] = (inspectSeq[serverId] ?? 0) + 1;
-        setInspection((old) => ({ ...old, [serverId]: pushed.inspection }));
-        setInspectStatus((old) => ({ ...old, [serverId]: { state: "ready" } }));
-        publishSharedInspection(
-          serverId,
-          pushed.inspection,
-          pushed?.hubSource?.sourceRevision ?? hubDirectoryRef.current.hubSource?.sourceRevision ?? null,
-        );
-      }
+        const hostWasRemoved =
+          hubHostsRef.current.length > 0 &&
+          !hubHostsRef.current.some((h) => h.serverId === serverId);
+        const result = pushed?.observation ?? pushed;
+        let serverReturnedInspection = false;
 
-      if (result) lastRevSeen[serverId] = observationSyncFingerprint(result);
-      setCache((old) => ({
-        ...old,
-        [serverId]: mergeObservationRecord(old[serverId], result),
-      }));
-      publishObservationUpdate(result);
-
-      if (includeStagedOverrides && result.status !== "blocked" && result.status !== "failed") {
-        clearAllHostOverrides(serverId);
-      }
-      if (!serverReturnedInspection) {
-        await inspectSingleHost(serverId, hostLabel, true);
-      }
-
-      const nowIso = new Date().toISOString();
-      if (result.status === "blocked") {
-        const msg = translate("errors.fleet.needsAttentionPrefix", {
-          detail:
-            translateBlockers(result.blockers, translate) ??
-            translate("errors.fleet.openDetailFallback"),
-        });
-        setLastHostNote((old) => ({ ...old, [serverId]: { ok: false, text: msg, at: nowIso } }));
-        if (!quietToast) optionsRef.current.toast.error(`${hostLabel} ${msg}`);
-        return { ok: false, message: msg };
-      }
-      if (result.lastError || result.status === "failed") {
-        const localizedErr = result.lastError
-          ? localizeServerMessage(result.lastError, "errors.fleet.genericPushFailed", translate)
-          : null;
-        const msg = localizedErr
-          ? translate("errors.fleet.syncFailedPrefix", { detail: localizedErr })
-          : translate("errors.fleet.syncFailedPrefix", {
-              detail:
-                translateBlockers(result.blockers, translate) ??
-                translate("errors.fleet.checkDeviceFallback"),
-            });
-        setLastHostNote((old) => ({ ...old, [serverId]: { ok: false, text: msg, at: nowIso } }));
-        if (!quietToast) optionsRef.current.toast.error(`${hostLabel} ${msg}`);
-        return { ok: false, message: msg };
-      }
-
-      const noteText =
-        result.status === "applied"
-          ? translate("errors.fleet.syncedLatestNote")
-          : translate("errors.fleet.alreadyLatestNote");
-      setLastHostNote((old) => ({ ...old, [serverId]: { ok: true, text: noteText, at: nowIso } }));
-      if (!quietToast) {
-        optionsRef.current.toast.show(
-          translate("errors.fleet.hostMessage", { label: hostLabel, message: noteText }),
-        );
-      }
-      return { ok: true, message: noteText };
-    } catch (e: any) {
-      const msg = String(e?.message ?? e);
-      const nowIso = new Date().toISOString();
-      if (/ANCHOR_CONFIRMATION_REQUIRED/.test(msg)) {
-        if (!quietToast && !batchBusyRef.current) {
-          setAnchorPrompt({
-            serverId,
-            hostLabel,
-            overridePatch,
-            forceRefreshSnapshot,
+        if (pushed?.hubSource) {
+          setHubDirectory((prev) => {
+            const updatedDir: HubDirectoryState = {
+              ...prev,
+              hubSource: pushed.hubSource,
+            };
+            hubDirectoryRef.current = updatedDir;
+            if (updatedDir.supported) publishHubDirectoryUpdate(updatedDir);
+            return updatedDir;
           });
         }
-        const anchorMsg =
-          quietToast || batchBusyRef.current
-            ? translate("errors.fleet.anchorNeededBatch")
-            : translate("errors.fleet.anchorNeededWait");
+        if (hostWasRemoved) {
+          return { ok: true, message: "" };
+        }
+        if (pushed?.inspection) {
+          serverReturnedInspection = true;
+          inspectSeq[serverId] = (inspectSeq[serverId] ?? 0) + 1;
+          setInspection((old) => ({ ...old, [serverId]: pushed.inspection }));
+          setInspectStatus((old) => ({ ...old, [serverId]: { state: "ready" } }));
+          publishSharedInspection(
+            serverId,
+            pushed.inspection,
+            pushed?.hubSource?.sourceRevision ??
+              hubDirectoryRef.current.hubSource?.sourceRevision ??
+              null,
+          );
+        }
+
+        if (result) lastRevSeen[serverId] = observationSyncFingerprint(result);
+        setCache((old) => ({
+          ...old,
+          [serverId]: mergeObservationRecord(old[serverId], result),
+        }));
+        publishObservationUpdate(result);
+
+        if (includeStagedOverrides && result.status !== "blocked" && result.status !== "failed") {
+          clearAllHostOverrides(serverId);
+        }
+        if (!serverReturnedInspection) {
+          await inspectSingleHost(serverId, hostLabel, true);
+        }
+
+        const nowIso = new Date().toISOString();
+        if (result.status === "blocked") {
+          const msg = translate("errors.fleet.needsAttentionPrefix", {
+            detail:
+              translateBlockers(result.blockers, translate) ??
+              translate("errors.fleet.openDetailFallback"),
+          });
+          setLastHostNote((old) => ({ ...old, [serverId]: { ok: false, text: msg, at: nowIso } }));
+          if (!quietToast) optionsRef.current.toast.error(`${hostLabel} ${msg}`);
+          return { ok: false, message: msg };
+        }
+        if (result.lastError || result.status === "failed") {
+          const localizedErr = result.lastError
+            ? localizeServerMessage(result.lastError, "errors.fleet.genericPushFailed", translate)
+            : null;
+          const msg = localizedErr
+            ? translate("errors.fleet.syncFailedPrefix", { detail: localizedErr })
+            : translate("errors.fleet.syncFailedPrefix", {
+                detail:
+                  translateBlockers(result.blockers, translate) ??
+                  translate("errors.fleet.checkDeviceFallback"),
+              });
+          setLastHostNote((old) => ({ ...old, [serverId]: { ok: false, text: msg, at: nowIso } }));
+          if (!quietToast) optionsRef.current.toast.error(`${hostLabel} ${msg}`);
+          return { ok: false, message: msg };
+        }
+
+        const noteText =
+          result.status === "applied"
+            ? translate("errors.fleet.syncedLatestNote")
+            : translate("errors.fleet.alreadyLatestNote");
+        setLastHostNote((old) => ({ ...old, [serverId]: { ok: true, text: noteText, at: nowIso } }));
+        if (!quietToast) {
+          optionsRef.current.toast.show(
+            translate("errors.fleet.hostMessage", { label: hostLabel, message: noteText }),
+          );
+        }
+        return { ok: true, message: noteText };
+      } catch (e: any) {
+        const msg = String(e?.message ?? e);
+        const nowIso = new Date().toISOString();
+        const hostWasRemoved =
+          hubHostsRef.current.length > 0 &&
+          !hubHostsRef.current.some((h) => h.serverId === serverId);
+        if (hostWasRemoved) {
+          return { ok: false, message: msg };
+        }
+        if (/ANCHOR_CONFIRMATION_REQUIRED/.test(msg)) {
+          const canShowModal =
+            !quietToast &&
+            !batchBusyRef.current &&
+            (aux.canShowInteractiveAnchor ? aux.canShowInteractiveAnchor(serverId) : true);
+          if (canShowModal) {
+            setAnchorPrompt({
+              serverId,
+              hostLabel,
+              overridePatch,
+              forceRefreshSnapshot,
+            });
+          }
+          const anchorMsg = canShowModal
+            ? translate("errors.fleet.anchorNeededWait")
+            : translate("errors.fleet.anchorNeededBatch");
+          setLastHostNote((old) => ({
+            ...old,
+            [serverId]: { ok: false, text: anchorMsg, at: nowIso },
+          }));
+          if (!quietToast && !batchBusyRef.current && !canShowModal) {
+            optionsRef.current.toast.error(
+              translate("errors.fleet.hostMessage", { label: hostLabel, message: anchorMsg }),
+            );
+          }
+          return { ok: false, message: anchorMsg, needsAnchor: true };
+        }
+        const friendly = /lease busy/i.test(msg)
+          ? translate("errors.fleet.leaseBusy")
+          : /Another configuration update is running/i.test(msg)
+            ? translate("errors.fleet.concurrentUpdate")
+            : /lease lost/i.test(msg)
+              ? translate("errors.fleet.leaseLost")
+              : /timeout/i.test(msg)
+                ? translate("errors.fleet.remoteTimeout")
+                : /exited before/i.test(msg)
+                  ? translate("errors.fleet.remoteExitedEarly")
+                  : /identity mismatch/i.test(msg)
+                    ? translate("errors.fleet.identityMismatch")
+                    : /模型|Provider|Git|主控中枢|目标设备|远端|Python/.test(msg)
+                      ? localizeServerMessage(msg, "errors.fleet.genericPushFailed", translate)
+                      : translate("errors.fleet.genericPushFailed");
         setLastHostNote((old) => ({
           ...old,
-          [serverId]: { ok: false, text: anchorMsg, at: nowIso },
+          [serverId]: { ok: false, text: friendly, at: nowIso },
         }));
-        return { ok: false, message: anchorMsg, needsAnchor: true };
+        if (!quietToast) {
+          optionsRef.current.toast.error(
+            translate("errors.fleet.hostMessage", { label: hostLabel, message: friendly }),
+          );
+        }
+        return { ok: false, message: friendly };
+      } finally {
+        if (aux.inFlightPushes[serverId] === runPromise) {
+          delete aux.inFlightPushes[serverId];
+        }
+        releaseHostBusy(serverId, token);
       }
-      const friendly = /lease busy/i.test(msg)
-        ? translate("errors.fleet.leaseBusy")
-        : /Another configuration update is running/i.test(msg)
-          ? translate("errors.fleet.concurrentUpdate")
-          : /lease lost/i.test(msg)
-            ? translate("errors.fleet.leaseLost")
-            : /timeout/i.test(msg)
-              ? translate("errors.fleet.remoteTimeout")
-              : /exited before/i.test(msg)
-                ? translate("errors.fleet.remoteExitedEarly")
-                : /identity mismatch/i.test(msg)
-                  ? translate("errors.fleet.identityMismatch")
-                  : /模型|Provider|Git|主控中枢|目标设备|远端|Python/.test(msg)
-                    ? localizeServerMessage(msg, "errors.fleet.genericPushFailed", translate)
-                    : translate("errors.fleet.genericPushFailed");
-      setLastHostNote((old) => ({ ...old, [serverId]: { ok: false, text: friendly, at: nowIso } }));
-      if (!quietToast) {
-        optionsRef.current.toast.error(
-          translate("errors.fleet.hostMessage", { label: hostLabel, message: friendly }),
-        );
-      }
-      return { ok: false, message: friendly };
-    } finally {
-      releaseHostBusy(serverId, token);
-    }
+    })();
+
+    aux.inFlightPushes[serverId] = runPromise;
+    return runPromise;
   }
 
   async function pushHost(
@@ -1080,6 +1142,9 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     refreshing,
     publishInFlightRef,
     inspectHostRef,
+    setAnchorPromptChecker: (fn: ((serverId: string) => boolean) | null) => {
+      getFleetAux(busyTokensRef).canShowInteractiveAnchor = fn;
+    },
     handleHubSourceFromKit,
     refreshHubDirectory,
     inspectSingleHost,

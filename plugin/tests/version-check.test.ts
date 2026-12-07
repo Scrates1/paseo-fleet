@@ -17,7 +17,9 @@ import { fileURLToPath } from "node:url";
 import "./setup.ts";
 const {
   buildReleaseTagUrl,
+  compareSemverToStable,
   compareStableSemver,
+  parseAnySemver,
   parseStableSemver,
   PLUGIN_VERSION,
 } = await import("../shared/version.ts");
@@ -357,6 +359,7 @@ test("PluginVersionChecker coalesces concurrent probes, enforces 15m offline neg
     const failed1 = await checker.check({});
     assert.equal(probeCount, 2);
     assert.ok(failed1.error);
+    assert.equal(failed1.fromCache, true);
     assert.doesNotMatch(failed1.error ?? "", /secret123/i);
 
     // Within 15m negative cooldown -> does NOT hammer git ls-remote again
@@ -380,6 +383,82 @@ test("PluginVersionChecker coalesces concurrent probes, enforces 15m offline neg
 
     await checker.check({}, { dismissVersion: "0.1.2" });
     assert.equal(readFileSync(victimFile, "utf8"), "DO_NOT_TOUCH");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("Audit regressions: RC/dev currentVersion never crashes, SemVer §11 RC -> stable upgrade notifies, custom --home sources.json inference, disabled entry priority, and URL/PAT redaction", async () => {
+  assert.equal(parseAnySemver("0.1.2-rc.1")?.prerelease, "rc.1");
+  assert.equal(compareSemverToStable("0.1.2-rc.1", "0.1.1"), 1);
+  assert.equal(compareSemverToStable("0.1.2-rc.1", "0.1.2"), -1);
+
+  // 1. Pre-release currentVersion 0.1.2-rc.1 ignores 0.1.1, notifies on stable 0.1.2, and malformed version never throws
+  let remoteTags = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\trefs/tags/v0.1.1\n";
+  const rcChecker = new PluginVersionChecker({
+    currentVersion: "0.1.2-rc.1",
+    stateFilePath: null,
+    detectInstall: async () => ({ pluginId: "paseo-fleet", installKind: "managed_git" }),
+    probeRemoteTags: async () => remoteTags,
+  });
+  const onOlderStable = await rcChecker.check({}, { forceRefresh: true });
+  assert.equal(onOlderStable.updateAvailable, false);
+  assert.equal(onOlderStable.shouldNotify, false);
+
+  remoteTags = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\trefs/tags/v0.1.2\n";
+  const onFinalStable = await rcChecker.check({}, { forceRefresh: true });
+  assert.equal(onFinalStable.updateAvailable, true);
+  assert.equal(onFinalStable.shouldNotify, true);
+
+  const malformedChecker = new PluginVersionChecker({
+    currentVersion: "custom-dev-snapshot",
+    stateFilePath: null,
+    detectInstall: async () => ({ pluginId: "paseo-fleet", installKind: "managed_git" }),
+    probeRemoteTags: async () => {
+      throw new Error("fatal: could not access https://alice:Spring2026!@proxy.corp.local/repo or ghp_1234567890abcdef");
+    },
+  });
+  const malformedRes = await malformedChecker.check({}, { forceRefresh: true });
+  assert.equal(malformedRes.updateAvailable, false);
+  assert.equal(malformedRes.shouldNotify, false);
+  assert.doesNotMatch(malformedRes.error ?? "", /Spring2026|alice|ghp_/);
+
+  // 2. Custom --home without PASEO_HOME env infers <customHome>/plugins/sources.json from entry.path,
+  //    and disabled paseo-fleet entry does NOT shadow active custom-ID managed entry
+  const work = mkdtempSync(join(tmpdir(), "qa-custom-home-detect-"));
+  try {
+    const customHome = join(work, "isolated-daemon-home");
+    const managedCheckoutDir = join(
+      customHome,
+      "plugins",
+      "fleet-prod",
+      "12345678-1234-1234-1234-1234567890ab",
+      "checkout",
+      "plugin",
+    );
+    mkdirSync(managedCheckoutDir, { recursive: true });
+    writeFileSync(
+      join(customHome, "plugins", "sources.json"),
+      JSON.stringify({
+        "fleet-prod": {
+          kind: "git",
+          remote: "https://github.com/Scrates1/paseo-fleet.git",
+        },
+      }),
+    );
+    const detected = await detectPluginInstallation({
+      config: {
+        get: async () => ({
+          config: {
+            plugins: {
+              "paseo-fleet": { path: join(work, "old-local-dir"), enabled: false },
+              "fleet-prod": { path: managedCheckoutDir, enabled: true },
+            },
+          },
+        }),
+      },
+    });
+    assert.deepEqual(detected, { pluginId: "fleet-prod", installKind: "managed_git" });
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

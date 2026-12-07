@@ -30,6 +30,7 @@ export interface DevicesViewProps {
   search: string;
   anyBusy: boolean;
   batchBusy: boolean;
+  backgroundSyncing?: boolean;
   refreshing: boolean;
   policySaving: boolean;
   busyMap: Record<string, HostBusyState>;
@@ -78,6 +79,7 @@ export function DevicesView({
   search,
   anyBusy,
   batchBusy,
+  backgroundSyncing = false,
   refreshing,
   policySaving,
   busyMap,
@@ -167,10 +169,14 @@ export function DevicesView({
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
           {syncableTargetsCount > 0 && (
             <ActionButton
-              label={t("nav.syncAllButton", { count: syncableTargetsCount })}
+              label={
+                backgroundSyncing
+                  ? t("nav.syncingInBackground")
+                  : t("nav.syncAllButton", { count: syncableTargetsCount })
+              }
               testActionLabel={t("devices.syncAllA11y")}
-              variant={batchPushUrgent ? "primary" : "secondary"}
-              disabled={anyBusy}
+              variant={backgroundSyncing ? "secondary" : batchPushUrgent ? "primary" : "secondary"}
+              disabled={anyBusy || backgroundSyncing}
               onPress={() => onBatchPush()}
               colors={colors}
             />

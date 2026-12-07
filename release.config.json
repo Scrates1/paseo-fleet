@@ -9,14 +9,14 @@
     {
       "path": "plugin/shared/version.ts",
       "type": "regex",
-      "pattern": "export const PLUGIN_VERSION = \"\\d+\\.\\d+\\.\\d+\";",
+      "pattern": "export const PLUGIN_VERSION = \"\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?\";",
       "replacement": "export const PLUGIN_VERSION = \"{version}\";",
       "count": 1
     },
     {
       "path": "docs/index.html",
       "type": "regex",
-      "pattern": "<span class=\"brand-ver\">v\\d+\\.\\d+\\.\\d+</span>",
+      "pattern": "<span class=\"brand-ver\">v\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?</span>",
       "replacement": "<span class=\"brand-ver\">v{version}</span>",
       "count": 1
     }

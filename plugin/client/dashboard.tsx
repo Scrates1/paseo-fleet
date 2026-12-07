@@ -203,6 +203,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
       false,
       opts?.overridePatch,
       false,
+      true,
     );
 
   const roleReorder = useRoleReorderController({
@@ -213,6 +214,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
     onPublishBusyChange: setPublishBusy,
     onGitPublished: kitStore.applyPublishedKit,
     onPushHost: pushHostForKit,
+    isProgressVisible: () => activeNav === "roles" && !roleEditor.open,
     toast,
     t,
   });
@@ -225,6 +227,9 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
     onPublishBusyChange: setPublishBusy,
     onGitPublished: kitStore.applyPublishedKit,
     onPushHost: pushHostForKit,
+    isProgressVisible: () =>
+      (activeNav === "roles" && !roleEditor.open) ||
+      (activeNav === "skills" && !skillEditor.open),
     toast,
     t,
   });
@@ -400,9 +405,14 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
   }
 
   const values = policy.values;
-  const pushingDevicesCount =
-    Object.values(fleet.busyMap).filter((state) => state?.operation === "hub_push").length +
-    (hasAutoAligningHost ? 1 : 0);
+  const pushingServerIds = new Set<string>();
+  for (const [sid, state] of Object.entries(fleet.busyMap)) {
+    if (state?.operation === "hub_push") pushingServerIds.add(sid);
+  }
+  for (const m of hostModels) {
+    if (m.host.autoAligning) pushingServerIds.add(m.host.serverId);
+  }
+  const pushingDevicesCount = pushingServerIds.size;
   const backgroundSyncing = fleet.batchBusy || pushingDevicesCount > 0;
   const anyBusy = fleet.batchBusy || publishBusy || Object.keys(fleet.busyMap).length > 0;
   const stats = computeFleetStats(hostModels);
@@ -582,7 +592,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
       setRoleEditor({ open: false });
       setRoleDirty(false);
     }
-    if (roleReorder.active) roleReorder.cancel();
+    if (roleReorder.active && !roleReorder.publish.isRunning) roleReorder.cancel();
     if (skillEditor.open) {
       setSkillEditor({ open: false, originalName: null });
       setSkillDirty(false);
@@ -628,8 +638,20 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
   const isDeviceDetailOpen = activeNav === "devices" && Boolean(fleet.managedHost && managedModel);
   const isFullHeightDetail = isRoleDetailOpen || isSkillDetailOpen || isDeviceDetailOpen;
 
+  fleet.setAnchorPromptChecker((sid) => {
+    if (activeNav !== "devices") return false;
+    if (isRoleDetailOpen || isSkillDetailOpen) return false;
+    if (isDeviceDetailOpen) return managedModel?.host.serverId === sid;
+    return true;
+  });
+
+  const isInlineAnchorVisible = Boolean(
+    isDeviceDetailOpen &&
+      managedModel &&
+      fleet.anchorPrompt?.serverId === managedModel.host.serverId,
+  );
   const standaloneAnchorPrompt =
-    fleet.anchorPrompt && !isFullHeightDetail ? fleet.anchorPrompt : null;
+    fleet.anchorPrompt && !isInlineAnchorVisible ? fleet.anchorPrompt : null;
 
   const fleetHealthSummary: FleetHealthSummary = (() => {
     if (!repoConfigured) {
@@ -1055,6 +1077,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
           search={fleet.search}
           anyBusy={anyBusy}
           batchBusy={fleet.batchBusy}
+          backgroundSyncing={backgroundSyncing}
           refreshing={fleet.refreshing}
           policySaving={policy.saving}
           busyMap={fleet.busyMap}

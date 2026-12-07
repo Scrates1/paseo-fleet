@@ -955,7 +955,7 @@ export type HubPluginVersionInput = z.infer<typeof HubPluginVersionInputSchema>;
 
 export const HubPluginVersionOutputSchema = z
   .object({
-    currentVersion: z.string().regex(STABLE_SEMVER_CONTRACT_RE),
+    currentVersion: z.string().min(1).max(64),
     latestStableVersion: z.string().regex(STABLE_SEMVER_CONTRACT_RE).nullable(),
     updateAvailable: z.boolean(),
     dismissedVersion: z.string().regex(STABLE_SEMVER_CONTRACT_RE).nullable(),

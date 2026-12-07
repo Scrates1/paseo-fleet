@@ -293,7 +293,9 @@ export function SettingsView({
     withFleetPush: boolean,
     opts?: { materializeOnDisconnect?: boolean; commitMessage?: string; successToast?: string },
   ) {
-    if (!kit || !writable || !kit.baseRevision || upstreamPublish.isRunning) return;
+    if (!kit || !writable || !kit.baseRevision || mcpPublish.isRunning || upstreamPublish.isRunning) {
+      return;
+    }
     // Delta-first publish: OMIT `profiles`!
     const publishInput: KitPublishInputDraft = {
       baseRevision: kit.baseRevision,
@@ -401,11 +403,12 @@ export function SettingsView({
     opacity: disabled ? 0.55 : 1,
   });
 
+  const isTrialMode = kit?.readOnlyCode === "TRIAL_UPSTREAM_ONLY";
   const prioritizeRepoSection = Boolean(
-    policyReady && (!savedRepoConfigured || needsInit || highlightRepo),
+    policyReady && (!savedRepoConfigured || needsInit || highlightRepo || isTrialMode),
   );
   const emphasizeRepoCard = Boolean(
-    policyReady && (!savedRepoConfigured || highlightRepo || needsInit),
+    policyReady && (!savedRepoConfigured || highlightRepo || needsInit || isTrialMode),
   );
 
   // Provenance counts for Upstream Inheritance card
@@ -1686,11 +1689,11 @@ export function SettingsView({
         />
       )}
 
-      {!prioritizeRepoSection && (
+      {policyReady && !prioritizeRepoSection && (
         <PluginUpdateSettingsCard rpc={rpc} compact={compact} colors={colors} toast={toast} />
       )}
 
-      {!prioritizeRepoSection && mcpCard}
+      {policyReady && !prioritizeRepoSection && mcpCard}
 
       {/* Policy loading / error / invalid fallbacks */}
       {policy.state.status === "loading" ? (

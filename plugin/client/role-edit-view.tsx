@@ -1542,7 +1542,7 @@ export function RoleEditBody({
     <DetailPageLayout
       backLabel={t("roleEdit.backLabelArrow")}
       backTestLabel={t("roleEdit.backLabelA11y")}
-      backDisabled={publish.isRunning}
+      backDisabled={publish.isGitSaving}
       onBack={requestClose}
       title={pageTitle}
       titleAccessory={titleAccessory}

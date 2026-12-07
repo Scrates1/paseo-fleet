@@ -1125,7 +1125,7 @@ export function SkillEditorBody({
     <DetailPageLayout
       backLabel={t("skillEdit.backLabelArrow")}
       backTestLabel={t("skillEdit.backLabelA11y")}
-      backDisabled={publish.isRunning}
+      backDisabled={publish.isGitSaving}
       onBack={requestClose}
       title={isCreate ? t("skillEdit.addTitle") : originalName || t("skillEdit.editFallbackTitle")}
       titleAccessory={

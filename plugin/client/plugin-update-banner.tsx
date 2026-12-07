@@ -25,6 +25,9 @@ let storeState: PluginUpdateStoreState = {
   checking: false,
   initialChecked: false,
 };
+let storeEpoch = 0;
+let activeRpcIdentity: Rpc | null = null;
+let sessionDismissedVersion: string | null = null;
 let inFlightBackgroundCheck: Promise<c.HubPluginVersionOutput | null> | null = null;
 const storeListeners = new Set<() => void>();
 
@@ -39,6 +42,9 @@ function notifyListeners(): void {
 }
 
 export function clearPluginUpdateClientCache(): void {
+  storeEpoch += 1;
+  activeRpcIdentity = null;
+  sessionDismissedVersion = null;
   storeState = {
     snapshot: null,
     checking: false,
@@ -46,6 +52,25 @@ export function clearPluginUpdateClientCache(): void {
   };
   inFlightBackgroundCheck = null;
   notifyListeners();
+}
+
+function ensureRpcBoundToStore(rpc: Rpc): void {
+  if (activeRpcIdentity === null) {
+    activeRpcIdentity = rpc;
+    return;
+  }
+  if (activeRpcIdentity !== rpc) {
+    // Active Paseo daemon / host switched — reset singleton cache cleanly.
+    storeEpoch += 1;
+    activeRpcIdentity = rpc;
+    sessionDismissedVersion = null;
+    storeState = {
+      snapshot: null,
+      checking: false,
+      initialChecked: false,
+    };
+    inFlightBackgroundCheck = null;
+  }
 }
 
 function isValidPluginVersionOutput(value: unknown): value is c.HubPluginVersionOutput {
@@ -64,21 +89,37 @@ export function resolveSafeReleaseUrl(
   rawUrl: string | null | undefined,
   version: string | null | undefined,
 ): string {
-  if (typeof rawUrl === "string" && rawUrl.startsWith(PLUGIN_RELEASES_BASE_URL)) {
+  if (
+    typeof rawUrl === "string" &&
+    (rawUrl === PLUGIN_RELEASES_BASE_URL || rawUrl.startsWith(`${PLUGIN_RELEASES_BASE_URL}/tag/v`))
+  ) {
     return rawUrl;
   }
   return buildReleaseTagUrl(version);
+}
+
+function applySessionDismissalGuard(res: c.HubPluginVersionOutput): c.HubPluginVersionOutput {
+  if (sessionDismissedVersion && res.latestStableVersion === sessionDismissedVersion) {
+    return {
+      ...res,
+      dismissedVersion: sessionDismissedVersion,
+      shouldNotify: false,
+    };
+  }
+  return res;
 }
 
 async function requestPluginVersionCheck(
   rpc: Rpc,
   options?: { forceRefresh?: boolean },
 ): Promise<c.HubPluginVersionOutput | null> {
+  ensureRpcBoundToStore(rpc);
   const forceRefresh = Boolean(options?.forceRefresh);
   if (!forceRefresh && inFlightBackgroundCheck) {
     return inFlightBackgroundCheck;
   }
 
+  const reqEpoch = storeEpoch;
   storeState = {
     ...storeState,
     checking: true,
@@ -92,14 +133,16 @@ async function requestPluginVersionCheck(
         c.hubPluginVersionRpc,
         forceRefresh ? { forceRefresh: true } : {},
       );
+      if (reqEpoch !== storeEpoch) return null;
       if (isValidPluginVersionOutput(res)) {
+        const guarded = applySessionDismissalGuard(res);
         storeState = {
-          snapshot: res,
+          snapshot: guarded,
           checking: false,
           initialChecked: true,
         };
         notifyListeners();
-        return res;
+        return guarded;
       }
       storeState = {
         ...storeState,
@@ -109,6 +152,7 @@ async function requestPluginVersionCheck(
       notifyListeners();
       return null;
     } catch {
+      if (reqEpoch !== storeEpoch) return null;
       // 100% silent degradation for background checks on offline/intranet hosts.
       storeState = {
         ...storeState,
@@ -118,7 +162,7 @@ async function requestPluginVersionCheck(
       notifyListeners();
       return null;
     } finally {
-      if (!forceRefresh) {
+      if (!forceRefresh && inFlightBackgroundCheck === task) {
         inFlightBackgroundCheck = null;
       }
     }
@@ -131,11 +175,16 @@ async function requestPluginVersionCheck(
 }
 
 async function dismissPluginVersion(rpc: Rpc, version: string): Promise<void> {
-  if (storeState.snapshot) {
+  ensureRpcBoundToStore(rpc);
+  const reqEpoch = storeEpoch;
+  sessionDismissedVersion = version;
+  const prevSnapshot = storeState.snapshot;
+
+  if (prevSnapshot) {
     storeState = {
       ...storeState,
       snapshot: {
-        ...storeState.snapshot,
+        ...prevSnapshot,
         dismissedVersion: version,
         shouldNotify: false,
       },
@@ -144,10 +193,20 @@ async function dismissPluginVersion(rpc: Rpc, version: string): Promise<void> {
   }
   try {
     const res = await rpc(c.hubPluginVersionRpc, { dismissVersion: version });
+    if (reqEpoch !== storeEpoch) return;
     if (isValidPluginVersionOutput(res)) {
+      // Preserve known latestStableVersion/updateCommand if server worker restarted cold with null cache.
+      const merged: c.HubPluginVersionOutput =
+        res.latestStableVersion === null && prevSnapshot?.latestStableVersion === version
+          ? {
+              ...prevSnapshot,
+              dismissedVersion: version,
+              shouldNotify: false,
+            }
+          : applySessionDismissalGuard(res);
       storeState = {
         ...storeState,
-        snapshot: res,
+        snapshot: merged,
       };
       notifyListeners();
     }
@@ -157,6 +216,7 @@ async function dismissPluginVersion(rpc: Rpc, version: string): Promise<void> {
 }
 
 function usePluginUpdateState(rpc: Rpc, autoBackgroundCheck = true) {
+  ensureRpcBoundToStore(rpc);
   const [, setTick] = useState(0);
   const rpcRef = useRef(rpc);
   rpcRef.current = rpc;
@@ -170,7 +230,7 @@ function usePluginUpdateState(rpc: Rpc, autoBackgroundCheck = true) {
     return () => {
       storeListeners.delete(listener);
     };
-  }, [autoBackgroundCheck]);
+  }, [rpc, autoBackgroundCheck]);
 
   return storeState;
 }
@@ -217,10 +277,12 @@ function ReleaseNotesLinkButton({
 export function PluginUpdateRailPill({
   rpc,
   colors,
+  standalone = false,
   onOpenSettings,
 }: {
   rpc: Rpc;
   colors: PluginTheme["colors"];
+  standalone?: boolean;
   onOpenSettings: () => void;
 }) {
   const { t } = useFleetTranslation();
@@ -232,7 +294,7 @@ export function PluginUpdateRailPill({
 
   const latest = snapshot.latestStableVersion;
 
-  return (
+  const pill = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={t("pluginUpdate.railPillA11y", { version: latest })}
@@ -276,6 +338,14 @@ export function PluginUpdateRailPill({
       </View>
       <Icon name="ChevronRight" size={13} color={colors.foregroundMuted} />
     </Pressable>
+  );
+
+  if (!standalone) return pill;
+
+  return (
+    <View style={{ paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
+      {pill}
+    </View>
   );
 }
 
@@ -449,7 +519,7 @@ export function PluginUpdateSettingsCard({
           <ReleaseNotesLinkButton
             href={releaseUrl}
             label={t("pluginUpdate.releaseNotes")}
-            accessibilityLabel={t("pluginUpdate.releaseNotesA11y")}
+            accessibilityLabel={t("pluginUpdate.releaseNotesA11y", { version: latest })}
             colors={colors}
           />
           <ActionButton
@@ -468,7 +538,7 @@ export function PluginUpdateSettingsCard({
 
 /**
  * Calm bottom Version / Check-for-Updates row in `SettingsView`.
- * If an update exists even after dismissal (or on a local dev install), keeps the command & Release Notes accessible here.
+ * If an update exists even after dismissal on a managed install, keeps the command & Release Notes accessible here.
  */
 export function PluginVersionAboutCard({
   rpc,
@@ -482,7 +552,7 @@ export function PluginVersionAboutCard({
   toast: { show: (message: string) => void; error: (message: string) => void };
 }) {
   const { t } = useFleetTranslation();
-  const { snapshot, checking } = usePluginUpdateState(rpc, true);
+  const { snapshot } = usePluginUpdateState(rpc, true);
   const [manualChecking, setManualChecking] = useState(false);
   const [copied, setCopied] = useState(false);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -500,10 +570,19 @@ export function PluginVersionAboutCard({
   const isLocalDir = snapshot?.installKind === "local_dir";
   const rowPadH = compact ? 12 : 16;
   const showQuietUpgradeRow = Boolean(
-    snapshot && snapshot.updateAvailable && snapshot.latestStableVersion && !snapshot.shouldNotify,
+    snapshot &&
+      !isLocalDir &&
+      snapshot.updateAvailable &&
+      snapshot.latestStableVersion &&
+      !snapshot.shouldNotify,
   );
 
   const subtitle = (() => {
+    if (snapshot?.updateAvailable && snapshot.latestStableVersion && snapshot.shouldNotify) {
+      return t("pluginUpdate.aboutUpdateAvailableAboveHint", {
+        latest: snapshot.latestStableVersion,
+      });
+    }
     if (showQuietUpgradeRow && snapshot?.latestStableVersion) {
       return t("pluginUpdate.aboutUpdateReadyHint", { latest: snapshot.latestStableVersion });
     }
@@ -521,16 +600,18 @@ export function PluginVersionAboutCard({
     setManualChecking(true);
     try {
       const res = await requestPluginVersionCheck(rpc, { forceRefresh: true });
-      if (!res) {
-        toast.error(t("pluginUpdate.checkOfflineToast"));
-        return;
-      }
-      if (res.error && !res.updateAvailable) {
+      if (!res || res.error) {
         toast.error(t("pluginUpdate.checkOfflineToast"));
         return;
       }
       if (res.updateAvailable && res.latestStableVersion) {
-        toast.show(t("pluginUpdate.updateFoundToast", { latest: res.latestStableVersion }));
+        if (!res.shouldNotify) {
+          toast.show(
+            t("pluginUpdate.updateFoundMutedToast", { latest: res.latestStableVersion }),
+          );
+        } else {
+          toast.show(t("pluginUpdate.updateFoundToast", { latest: res.latestStableVersion }));
+        }
       } else {
         toast.show(t("pluginUpdate.upToDateToast", { current: res.currentVersion }));
       }
@@ -559,8 +640,6 @@ export function PluginVersionAboutCard({
       });
   }
 
-  const busy = manualChecking || (checking && manualChecking);
-
   return (
     <HairlineList title={t("pluginUpdate.aboutSectionTitle")} colors={colors}>
       <View style={{ paddingHorizontal: rowPadH, paddingVertical: 12, gap: 10 }}>
@@ -585,7 +664,7 @@ export function PluginVersionAboutCard({
             </Text>
           </View>
           <ActionButton
-            label={busy ? t("pluginUpdate.checkingUpdates") : t("pluginUpdate.checkUpdates")}
+            label={manualChecking ? t("pluginUpdate.checkingUpdates") : t("pluginUpdate.checkUpdates")}
             testActionLabel={t("pluginUpdate.checkUpdatesA11y")}
             variant="secondary"
             size="sm"
@@ -631,7 +710,9 @@ export function PluginVersionAboutCard({
               <ReleaseNotesLinkButton
                 href={resolveSafeReleaseUrl(snapshot.releaseUrl, snapshot.latestStableVersion)}
                 label={t("pluginUpdate.releaseNotes")}
-                accessibilityLabel={t("pluginUpdate.releaseNotesA11y")}
+                accessibilityLabel={t("pluginUpdate.releaseNotesA11y", {
+                  version: snapshot.latestStableVersion,
+                })}
                 colors={colors}
               />
             </View>

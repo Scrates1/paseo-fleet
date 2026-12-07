@@ -45,9 +45,10 @@ jobs:
       - name: Run Python tests
         run: python3 -B -m unittest discover -s tests -p "test_*.py"
 
-      - name: Install test dependencies and run TypeScript plugin tests
+      - name: Install plugin dependencies, run tsc --noEmit & TypeScript tests
         run: |
-          npm --prefix plugin install --no-save --no-audit --no-fund zod@^4.0.0 esbuild
+          npm --prefix plugin install --no-save --no-package-lock --no-audit --no-fund
+          npm --prefix plugin run typecheck
           node --experimental-strip-types --test plugin/tests/*.test.ts
 
   verify-windows:

@@ -46,8 +46,11 @@ jobs:
       - name: Run Python target-host adapter tests
         run: python3 -B -m unittest discover -s tests -p "test_*.py" -v
 
-      - name: Install test dependencies (Zod & esbuild)
-        run: npm --prefix plugin install --no-save --no-audit --no-fund zod@^4.0.0 esbuild
+      - name: Install plugin dependencies (TypeScript, Zod & esbuild)
+        run: npm --prefix plugin install --no-save --no-package-lock --no-audit --no-fund
+
+      - name: Run strict TypeScript static typecheck (tsc --noEmit)
+        run: npm --prefix plugin run typecheck
 
       - name: Run TypeScript plugin tests
         run: node --experimental-strip-types --test plugin/tests/*.test.ts

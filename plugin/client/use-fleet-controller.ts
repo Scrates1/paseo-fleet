@@ -78,7 +78,7 @@ export interface UseFleetControllerOptions {
 }
 
 interface FleetRuntimeAux {
-  inFlightPushes: Record<string, Promise<HostPushResult>>;
+  inFlightPushes: Record<string, Promise<HostPushResult> | undefined>;
   canShowInteractiveAnchor: ((serverId: string) => boolean) | null;
 }
 
@@ -744,7 +744,8 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     inspectSeq[serverId] = (inspectSeq[serverId] ?? 0) + 1;
     clearHostNote(serverId);
 
-    const runPromise = (async (): Promise<HostPushResult> => {
+    let runPromise: Promise<HostPushResult> | undefined;
+    runPromise = (async (): Promise<HostPushResult> => {
       try {
         const currentRpc = activeRpcRef.current;
         const reqRpcId = resolveObserverRpcIdentity(currentRpc);

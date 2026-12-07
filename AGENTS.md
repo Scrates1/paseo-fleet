@@ -28,6 +28,7 @@ python3 scripts/check_privacy.py --repo . --include-untracked
 node scripts/sync-embedded-sync-py.mjs --check
 python3 scripts/release_tool.py verify --repo .
 python3 -B -m unittest discover -s tests -p "test_*.py"
+npm --prefix plugin run typecheck
 node --experimental-strip-types --test plugin/tests/*.test.ts
 git diff --check
 ```

@@ -28,6 +28,7 @@ Thank you for your interest in contributing to **Paseo Fleet**! Please read [AGE
    node scripts/sync-embedded-sync-py.mjs --check
    python3 scripts/release_tool.py verify --repo .
    python3 -B -m unittest discover -s tests -p "test_*.py" -v
+   npm --prefix plugin run typecheck
    node --experimental-strip-types --test plugin/tests/*.test.ts
    git diff --check
    ```

@@ -129,7 +129,8 @@ async function requestPluginVersionCheck(
   };
   notifyListeners();
 
-  const task = (async () => {
+  let task: Promise<c.HubPluginVersionOutput | null> | null = null;
+  task = (async () => {
     try {
       const res = await rpc(
         c.hubPluginVersionRpc,

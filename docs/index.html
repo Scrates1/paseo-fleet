@@ -900,6 +900,12 @@
 
   <!-- HERO -->
   <main id="top" class="container">
+    <noscript>
+      <div style="margin-top:20px; padding:12px 16px; border-radius:10px; background:rgba(224,122,60,0.12); border:1px solid rgba(224,122,60,0.4); font-size:13.5px; color:var(--fg); display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+        <span>当前为静态文件沙箱预览（脚本已禁用，「中文」切换与交互演练需在浏览器标签页运行）。</span>
+        <a class="btn sm primary" href="https://scrates1.github.io/paseo-fleet/?lang=zh" target="_blank" rel="noopener">在浏览器打开中文交互版 ↗</a>
+      </div>
+    </noscript>
     <section class="hero">
       <div class="kicker"><span class="dot green"></span> <span data-i18n="hero_kicker">PURE HUB-FIRST · ZERO-GIT TARGETS · APACHE-2.0</span></div>
       <h1>
@@ -1047,7 +1053,30 @@
               <div id="simHeaderRight" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"></div>
             </div>
 
-            <div class="studio-content" id="simCanvas"></div>
+            <div class="studio-content" id="simCanvas">
+              <div class=" studio-grid-2">
+                <div>
+                  <div style="font-size:12.5px; font-weight:600; margin-bottom:7px;">默认配置 / Default Configuration</div>
+                  <div class="panel-card">
+                    <div class="form-row"><span class="form-label">AI Provider</span><strong style="font-size:13px;">Codex</strong></div>
+                    <div class="form-row"><span class="form-label">Model</span><strong style="font-size:13px;">gpt-5.3-codex</strong></div>
+                    <div class="form-row"><span class="form-label">Permission Mode</span><strong style="font-size:13px;">Auto-review</strong></div>
+                    <div class="form-row"><span class="form-label">Thinking Effort</span><strong style="font-size:13px;">High</strong></div>
+                  </div>
+                </div>
+                <div>
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:7px;">
+                    <span style="font-size:12.5px; font-weight:600;">运行在 / Running On</span>
+                    <span style="font-size:12px; color:var(--fg-muted);">3 online devices</span>
+                  </div>
+                  <div class="panel-card">
+                    <div class="host-row"><div class="host-top"><span class="host-name"><span class="dot green"></span><span>hub-workstation</span></span><span style="font-size:12px; color:var(--fg-muted);">Follows default</span></div><div class="host-meta">Codex · gpt-5.3-codex</div></div>
+                    <div class="host-row"><div class="host-top"><span class="host-name"><span class="dot green"></span><span>dev-win11</span></span><span style="font-size:12px; color:var(--fg-muted);">Follows default</span></div><div class="host-meta">Codex · gpt-5.3-codex</div></div>
+                    <div class="host-row"><div class="host-top"><span class="host-name"><span class="dot amber"></span><span>intranet-ubuntu</span></span><span style="font-size:12px; color:var(--amber); font-weight:600;">Custom config</span></div><div class="host-meta">Custom · Codex / gpt-5.2</div></div>
+                  </div>
+                </div>
+              </div>
+            </div>
 
             <div class="studio-footer">
               <div id="simDirtyHint" style="font-size:12.5px; color:var(--fg-muted);"></div>
@@ -1480,7 +1509,22 @@
       },
     };
 
-    let lang = (localStorage.getItem("pf_lang") || (navigator.language.startsWith("zh") ? "zh" : "en"));
+    function safeGetStorage(key) {
+      try { return window.localStorage ? window.localStorage.getItem(key) : null; } catch { return null; }
+    }
+    function safeSetStorage(key, val) {
+      try { if (window.localStorage) window.localStorage.setItem(key, val); } catch {}
+    }
+    function readUrlLang() {
+      try {
+        const q = new URLSearchParams(window.location.search).get("lang");
+        if (!q) return null;
+        return q.toLowerCase().startsWith("zh") ? "zh" : q === "en" ? "en" : null;
+      } catch { return null; }
+    }
+
+    const navLang = (typeof navigator !== "undefined" && (navigator.language || (navigator.languages && navigator.languages[0]))) || "en";
+    let lang = readUrlLang() || safeGetStorage("pf_lang") || (String(navLang).toLowerCase().startsWith("zh") ? "zh" : "en");
     if (!I18N[lang]) lang = "en";
 
     function t(key) { return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key; }
@@ -1496,8 +1540,8 @@
       renderSimulator();
     }
 
-    document.getElementById("langEn").addEventListener("click", () => { lang = "en"; localStorage.setItem("pf_lang", "en"); applyLang(); });
-    document.getElementById("langZh").addEventListener("click", () => { lang = "zh"; localStorage.setItem("pf_lang", "zh"); applyLang(); });
+    document.getElementById("langEn").addEventListener("click", () => { lang = "en"; safeSetStorage("pf_lang", "en"); applyLang(); });
+    document.getElementById("langZh").addEventListener("click", () => { lang = "zh"; safeSetStorage("pf_lang", "zh"); applyLang(); });
 
     /* ==================== COPY BUTTONS ==================== */
     document.querySelectorAll("[data-copy]").forEach((btn) => {

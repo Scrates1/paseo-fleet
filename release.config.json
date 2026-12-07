@@ -7,6 +7,13 @@
     { "path": "VERSION", "type": "raw" },
     { "path": "plugin/package.json", "type": "json", "keys": ["version"] },
     {
+      "path": "plugin/shared/version.ts",
+      "type": "regex",
+      "pattern": "export const PLUGIN_VERSION = \"\\d+\\.\\d+\\.\\d+\";",
+      "replacement": "export const PLUGIN_VERSION = \"{version}\";",
+      "count": 1
+    },
+    {
       "path": "docs/index.html",
       "type": "regex",
       "pattern": "<span class=\"brand-ver\">v\\d+\\.\\d+\\.\\d+</span>",

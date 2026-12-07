@@ -43,6 +43,10 @@ const STATEFUL_BOUNDARIES = new Set([
   'ModelConfigForm',
   'FormSelectRow',
   'PublishProgressPanel',
+  'PluginUpdateRailPill',
+  'PluginUpdateCompactDot',
+  'PluginUpdateSettingsCard',
+  'PluginVersionAboutCard',
 ]);
 
 function expandCustomTree(node: any, stopAt?: Set<string>): any {
@@ -190,7 +194,7 @@ registerHooks({
    Modal.displayName='Modal';
    Modal.Content='ModalContent';
    export {Modal};
-   export const ScrollView='ScrollView',Icon='Icon',TextInput='TextInput',Markdown='Markdown',Loading='Loading',SettingsSection='SettingsSection',SettingsCard='SettingsCard',SettingsRow='SettingsRow',SettingsSwitch='SettingsSwitch',SettingsSelect='SettingsSelect',SettingsInput='SettingsInput',SettingsAction='SettingsAction',SidebarRow='SidebarRow';
+   export const ScrollView='ScrollView',Icon='Icon',TextInput='TextInput',Markdown='Markdown',Loading='Loading',SettingsSection='SettingsSection',SettingsCard='SettingsCard',SettingsRow='SettingsRow',SettingsSwitch='SettingsSwitch',SettingsSelect='SettingsSelect',SettingsInput='SettingsInput',SettingsAction='SettingsAction',SidebarRow='SidebarRow',ExternalLink='ExternalLink';
    export const copyText=async(text)=>{globalThis.__uiHook.copied.push(String(text??''));};
    export function useToast(){return {show:msg=>globalThis.__uiHook.toasts.push(['show',msg]),error:msg=>globalThis.__uiHook.toasts.push(['error',msg])};}
   `),
@@ -7004,6 +7008,383 @@ test('Background Sync Non-Blocking Navigation: single-device push and batch sync
   } finally {
     for (const fn of cleanups) fn();
     if (resolvePush1) (resolvePush1 as any)({ observation: { serverId: 'srv_self', status: 'applied' } });
+    rpcHandler = null;
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});
+
+test('plugin stable-release update notifier: zero sidebar noise, rail pill & mobile dot, copy/release-notes/0ms-dismiss, onboarding sink priority, and zero CJK in English', async () => {
+  const { SidebarObserver } = await import('../client/sidebar-observer.tsx');
+  const { SettingsScreen } = await import('../client/settings-screen.tsx');
+  const { SettingsView } = await import('../client/settings-view.tsx');
+  const { WorkspaceNavRail, WorkspaceCompactBar } = await import('../client/workspace-nav-rail.tsx');
+  const {
+    clearPluginUpdateClientCache,
+    PluginUpdateRailPill,
+    PluginUpdateSettingsCard,
+    PluginVersionAboutCard,
+  } = await import('../client/plugin-update-banner.tsx');
+  const { FALLBACK_COLORS } = await import('../client/ui-primitives.tsx');
+
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  const expandUpdateBoundaries = new Set([
+    'RoleEditBody',
+    'SkillEditorBody',
+    'DeviceManageBody',
+    'ModelConfigForm',
+    'FormSelectRow',
+    'PublishProgressPanel',
+    'KitInitCard',
+  ]);
+
+  let mockVersionResponse: any = {
+    currentVersion: '0.1.1',
+    latestStableVersion: '0.1.1',
+    updateAvailable: false,
+    dismissedVersion: null,
+    shouldNotify: false,
+    checkedAt: '2026-12-07T08:00:00.000Z',
+    fromCache: false,
+    pluginId: 'paseo-fleet',
+    installKind: 'managed_git',
+    updateCommand: 'paseo plugin update paseo-fleet --ref v0.1.1',
+    releaseUrl: 'https://github.com/Scrates1/paseo-fleet/releases',
+    error: null,
+  };
+  const dismissCalls: Array<string | null> = [];
+  const cleanups: Array<() => void> = [];
+  const flushEffects = () => {
+    for (const fn of [...effectCallbacks]) {
+      const cleanup = fn();
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+    }
+  };
+
+  try {
+    (globalThis as any).__uiHook.locale = 'zh-CN';
+    clearPluginUpdateClientCache();
+    states = [];
+    expectedHookOrder = null;
+    toasts.length = 0;
+    copiedTexts.length = 0;
+
+    settingsState = {
+      status: 'ready',
+      revision: 'r1',
+      values: {
+        repository: 'https://github.com/acme/shared-kit.git',
+        branch: 'main',
+        hubAutoPush: true,
+        intervalMinutes: 15,
+        excludedServerIds: [],
+        hubPushPausedServerIds: [],
+        locale: 'zh-CN',
+      },
+      save: async () => true,
+      reload: async () => {},
+      reset: async () => true,
+    };
+
+    rpcHandler = (name, data) => {
+      if (name === 'paseoshared.hub.plugin.version') {
+        if (data && 'dismissVersion' in data) {
+          dismissCalls.push(data.dismissVersion);
+          mockVersionResponse = {
+            ...mockVersionResponse,
+            dismissedVersion: data.dismissVersion,
+            shouldNotify:
+              Boolean(mockVersionResponse.updateAvailable) &&
+              mockVersionResponse.latestStableVersion !== data.dismissVersion,
+          };
+        }
+        return mockVersionResponse;
+      }
+      if (name === 'paseoshared.observation.list') return { items: [] };
+      if (name === 'paseoshared.hub.hosts.list') {
+        return {
+          supported: true,
+          hosts: [{ registrationId: null, serverId: 'srv_1', label: 'hub', status: 'online', enabled: true, isSelf: true }],
+          source: { repository: 'https://github.com/acme/shared-kit.git', branch: 'main', sourceRevision: 'a'.repeat(40), fetchedAt: '2026-12-07T08:00:00Z', error: null },
+        };
+      }
+      return {};
+    };
+
+    const rpc = (c: any, input: any) => (globalThis as any).__uiHook.rpc(c, input);
+
+    // 1. Up-to-date (0.1.1 == 0.1.1): rail pill renders nothing!
+    states = [];
+    let pillTree = render(
+      PluginUpdateRailPill,
+      { rpc, colors: FALLBACK_COLORS, onOpenSettings: () => {} },
+      expandUpdateBoundaries,
+    );
+    flushEffects();
+    await new Promise((r) => setTimeout(r, 10));
+    pillTree = render(
+      PluginUpdateRailPill,
+      { rpc, colors: FALLBACK_COLORS, onOpenSettings: () => {} },
+      expandUpdateBoundaries,
+    );
+    assert.equal(pillTree, null, 'rail pill must render null when already on latest stable version');
+
+    // 2. Global Paseo SidebarObserver & native SettingsScreen remain 100% free of plugin update prompts even when v0.1.2 is available!
+    mockVersionResponse = {
+      currentVersion: '0.1.1',
+      latestStableVersion: '0.1.2',
+      updateAvailable: true,
+      dismissedVersion: null,
+      shouldNotify: true,
+      checkedAt: '2026-12-07T08:05:00.000Z',
+      fromCache: false,
+      pluginId: 'paseo-fleet',
+      installKind: 'managed_git',
+      updateCommand: 'paseo plugin update paseo-fleet --ref v0.1.2',
+      releaseUrl: 'https://github.com/Scrates1/paseo-fleet/releases/tag/v0.1.2',
+      error: null,
+    };
+    clearPluginUpdateClientCache();
+
+    states = [];
+    const sidebarTree = render(SidebarObserver, { openScreen: () => {} }, expandUpdateBoundaries);
+    flushEffects();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.doesNotMatch(textOf(sidebarTree), /v0\.1\.2|新版本|plugin update/i);
+
+    states = [];
+    const nativeSettingsTree = render(SettingsScreen, { openScreen: () => {} }, expandUpdateBoundaries);
+    assert.doesNotMatch(textOf(nativeSettingsTree), /v0\.1\.2|新版本|plugin update/i);
+
+    // 3. Desktop WorkspaceNavRail renders quiet accent pill (NOT danger red) and navigates to settings on click
+    const navItems = [
+      { id: 'roles', label: 'Agent 角色', compactLabel: '角色', icon: 'Users', group: 'workspace' },
+      { id: 'settings', label: '同步设置', compactLabel: '设置', icon: 'Settings', group: 'config' },
+    ] as const;
+    let selectedNav: string | null = null;
+
+    clearPluginUpdateClientCache();
+    states = [];
+    let railTree = render(
+      WorkspaceNavRail,
+      {
+        activeNav: 'roles',
+        navItems,
+        fleetHealthSummary: { text: '1/1 已同步', tone: 'success', quiet: true },
+        syncableTargetsCount: 0,
+        batchPushUrgent: false,
+        anyBusy: false,
+        refreshing: false,
+        rpc,
+        colors: FALLBACK_COLORS,
+        onSelectNav: (next: string) => {
+          selectedNav = next;
+        },
+        onRefreshAll: () => {},
+        onBatchPush: () => {},
+      },
+      expandUpdateBoundaries,
+    );
+    flushEffects();
+    await new Promise((r) => setTimeout(r, 10));
+    railTree = render(
+      WorkspaceNavRail,
+      {
+        activeNav: 'roles',
+        navItems,
+        fleetHealthSummary: { text: '1/1 已同步', tone: 'success', quiet: true },
+        syncableTargetsCount: 0,
+        batchPushUrgent: false,
+        anyBusy: false,
+        refreshing: false,
+        rpc,
+        colors: FALLBACK_COLORS,
+        onSelectNav: (next: string) => {
+          selectedNav = next;
+        },
+        onRefreshAll: () => {},
+        onBatchPush: () => {},
+      },
+      expandUpdateBoundaries,
+    );
+    assert.match(textOf(railTree), /有新版本 v0\.1\.2/);
+    const railPillBtn = collect(
+      railTree,
+      (el) => el.type === 'Pressable' && /有新版本 v0\.1\.2/.test(textOf(el)),
+    )[0];
+    assert.ok(railPillBtn, 'expected desktop rail update pill button');
+    const pillDots = collect(
+      railPillBtn,
+      (el) => el.type === 'View' && el.props?.style?.width === 6 && el.props?.style?.height === 6,
+    );
+    assert.equal(pillDots.length, 1);
+    assert.equal(pillDots[0].props.style.backgroundColor, FALLBACK_COLORS.accent);
+    assert.notEqual(pillDots[0].props.style.backgroundColor, FALLBACK_COLORS.statusDanger);
+    railPillBtn.props.onPress();
+    assert.equal(selectedNav, 'settings');
+
+    // 4. Mobile WorkspaceCompactBar renders ONLY a 6px accent dot on the Settings tab (zero extra words)
+    states = [];
+    const compactTree = render(
+      WorkspaceCompactBar,
+      {
+        activeNav: 'roles',
+        navItems,
+        fleetHealthSummary: { text: '1/1 已同步', tone: 'success', quiet: true },
+        anyBusy: false,
+        refreshing: false,
+        rpc,
+        colors: FALLBACK_COLORS,
+        onSelectNav: () => {},
+        onRefreshAll: () => {},
+      },
+      expandUpdateBoundaries,
+    );
+    const settingsCompactTab = collect(
+      compactTree,
+      (el) => el.type === 'Pressable' && el.props?.accessibilityLabel === '同步设置',
+    )[0];
+    assert.ok(settingsCompactTab);
+    assert.equal(textOf(settingsCompactTab).trim(), '设置');
+    const compactDots = collect(
+      settingsCompactTab,
+      (el) => el.type === 'View' && el.props?.accessibilityLabel === '有可用的插件更新',
+    );
+    assert.equal(compactDots.length, 1);
+    assert.equal(compactDots[0].props.style.backgroundColor, FALLBACK_COLORS.accent);
+
+    // 5. Onboarding sink rule: when needsInit === true, KitInitCard renders BEFORE PluginUpdateSettingsCard!
+    const baseSettingsProps = {
+      kit: null,
+      loading: false,
+      loadError: null,
+      writable: true,
+      isCheckingWritable: false,
+      revalidating: false,
+      needsInit: true,
+      initKind: 'empty_repo' as const,
+      hostModels: [],
+      sourceEpoch: 1,
+      rpc,
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onMcpDirtyChange: () => {},
+      onPolicyDirtyChange: () => {},
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true }),
+      onTestAndRefreshGit: () => {},
+      onInitRepo: async () => true,
+      onReloadKit: async () => true,
+      onPolicySaved: () => {},
+      toast: {
+        show: (m: string) => toasts.push(['show', m]),
+        error: (m: string) => toasts.push(['error', m]),
+      },
+    };
+    states = [];
+    const onboardingSettingsTree = render(SettingsView, baseSettingsProps, expandUpdateBoundaries);
+    const orderedNodes = collect(
+      onboardingSettingsTree,
+      (el) =>
+        el.type?.name === 'KitInitCard' ||
+        (el.type === 'Text' && typeof el.props?.children === 'string' && /Paseo Fleet v0\.1\.2 已发布/.test(el.props.children)),
+    );
+    assert.equal(orderedNodes.length, 2);
+    assert.equal(
+      orderedNodes[0].type?.name,
+      'KitInitCard',
+      'Onboarding KitInitCard must appear above PluginUpdateSettingsCard during newcomer setup',
+    );
+
+    // 6. Actionable Settings card: Copy Command + ExternalLink + 0ms optimistic Dismiss + preserved in bottom About row
+    states = [];
+    copiedTexts.length = 0;
+    toasts.length = 0;
+    let cardTree = render(
+      PluginUpdateSettingsCard,
+      { rpc, compact: false, colors: FALLBACK_COLORS, toast: baseSettingsProps.toast },
+      expandUpdateBoundaries,
+    );
+    assert.match(textOf(cardTree), /Paseo Fleet v0\.1\.2 已发布/);
+    assert.match(textOf(cardTree), /当前 v0\.1\.1/);
+    assert.match(textOf(cardTree), /paseo plugin update paseo-fleet --ref v0\.1\.2/);
+
+    const extLink = collect(cardTree, (el) => el.type === 'ExternalLink')[0];
+    assert.ok(extLink, 'expected ExternalLink for Release Notes');
+    assert.equal(extLink.props.href, 'https://github.com/Scrates1/paseo-fleet/releases/tag/v0.1.2');
+
+    const copyBtn = collect(
+      cardTree,
+      (el) => el.type === 'Pressable' && el.props?.accessibilityLabel === '复制插件更新命令',
+    )[0];
+    assert.ok(copyBtn, 'expected Copy Command button');
+    copyBtn.props.onPress();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(copiedTexts, ['paseo plugin update paseo-fleet --ref v0.1.2']);
+    cardTree = render(
+      PluginUpdateSettingsCard,
+      { rpc, compact: false, colors: FALLBACK_COLORS, toast: baseSettingsProps.toast },
+      expandUpdateBoundaries,
+    );
+    assert.match(textOf(cardTree), /已复制 ✓/);
+
+    const dismissBtn = collect(
+      cardTree,
+      (el) => el.type === 'Pressable' && el.props?.accessibilityLabel === '忽略 v0.1.2 更新提醒',
+    )[0];
+    assert.ok(dismissBtn, 'expected Skip This Version button');
+    dismissBtn.props.onPress();
+
+    // 0ms optimistic hide before awaiting RPC!
+    cardTree = render(
+      PluginUpdateSettingsCard,
+      { rpc, compact: false, colors: FALLBACK_COLORS, toast: baseSettingsProps.toast },
+      expandUpdateBoundaries,
+    );
+    assert.equal(cardTree, null, 'PluginUpdateSettingsCard must vanish in 0ms upon dismissal');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(dismissCalls, ['0.1.2']);
+
+    // Bottom About card STILL keeps the upgrade command & Release Notes reachable after dismissal!
+    states = [];
+    const aboutAfterDismiss = render(
+      PluginVersionAboutCard,
+      { rpc, compact: false, colors: FALLBACK_COLORS, toast: baseSettingsProps.toast },
+      expandUpdateBoundaries,
+    );
+    assert.match(textOf(aboutAfterDismiss), /最新正式版为 v0\.1\.2/);
+    assert.match(textOf(aboutAfterDismiss), /paseo plugin update paseo-fleet --ref v0\.1\.2/);
+
+    // 7. Releasing v0.1.3 automatically re-notifies even though v0.1.2 was dismissed, and English locale has ZERO CJK!
+    (globalThis as any).__uiHook.locale = 'en';
+    mockVersionResponse = {
+      ...mockVersionResponse,
+      latestStableVersion: '0.1.3',
+      dismissedVersion: '0.1.2',
+      shouldNotify: true,
+      updateCommand: 'paseo plugin update paseo-fleet --ref v0.1.3',
+      releaseUrl: 'https://github.com/Scrates1/paseo-fleet/releases/tag/v0.1.3',
+    };
+    clearPluginUpdateClientCache();
+    states = [];
+    let enCardTree = render(
+      PluginUpdateSettingsCard,
+      { rpc, compact: false, colors: FALLBACK_COLORS, toast: baseSettingsProps.toast },
+      expandUpdateBoundaries,
+    );
+    flushEffects();
+    await new Promise((r) => setTimeout(r, 10));
+    enCardTree = render(
+      PluginUpdateSettingsCard,
+      { rpc, compact: false, colors: FALLBACK_COLORS, toast: baseSettingsProps.toast },
+      expandUpdateBoundaries,
+    );
+    const enText = textOf(enCardTree);
+    assert.match(enText, /Paseo Fleet v0\.1\.3 Available/);
+    assert.doesNotMatch(enText, /[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/);
+  } finally {
+    for (const fn of cleanups) fn();
+    clearPluginUpdateClientCache();
     rpcHandler = null;
     (globalThis as any).__uiHook.locale = prevLocale;
   }

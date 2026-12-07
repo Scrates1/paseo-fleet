@@ -790,12 +790,13 @@ test('plugin/index.server.ts wires all 13 pure-Hub RPC handlers, lifecycle hooks
     },
   };
   const cleanup = contribute(mockServer);
-  assert.equal(handlers.size, 13);
+  assert.equal(handlers.size, 14);
   assert.ok(hooks.has('workspace.create.after'));
   assert.ok(hooks.has('agent.create.after'));
   assert.ok(handlers.has('paseoshared.hub.kit.get'));
   assert.ok(handlers.has('paseoshared.hub.kit.publish'));
   assert.ok(handlers.has('paseoshared.hub.kit.init'));
+  assert.ok(handlers.has('paseoshared.hub.plugin.version'));
   cleanup();
   assert.equal(hookCleaned, 2);
 });

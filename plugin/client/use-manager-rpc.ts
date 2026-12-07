@@ -14,6 +14,7 @@ export function useManagerRpc(): Rpc {
   const hubKitGet = useRpc(c.hubKitGetRpc);
   const hubKitPublish = useRpc(c.hubKitPublishRpc);
   const hubKitInit = useRpc(c.hubKitInitRpc);
+  const hubPluginVersion = useRpc(c.hubPluginVersionRpc);
   return useMemo(() => {
     const handlers: Record<string, (input: any) => Promise<any>> = {
       [c.observationListRpc.name]: list,
@@ -25,6 +26,7 @@ export function useManagerRpc(): Rpc {
       [c.hubKitGetRpc.name]: hubKitGet,
       [c.hubKitPublishRpc.name]: hubKitPublish,
       [c.hubKitInitRpc.name]: hubKitInit,
+      [c.hubPluginVersionRpc.name]: hubPluginVersion,
     };
     return (contract, input) => {
       const fn = handlers[contract.name];
@@ -41,5 +43,6 @@ export function useManagerRpc(): Rpc {
     hubKitGet,
     hubKitPublish,
     hubKitInit,
+    hubPluginVersion,
   ]);
 }

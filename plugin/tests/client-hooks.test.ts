@@ -27,7 +27,7 @@ registerHooks({
 const { useManagerRpc } = await import("../client/use-manager-rpc.ts");
 const c = await import("../shared/contracts.ts");
 
-test("UI dispatcher binds all nine client-facing pure-Hub SDK RPC contracts and rejects server-internal ones", async () => {
+test("UI dispatcher binds all ten client-facing pure-Hub SDK RPC contracts and rejects server-internal ones", async () => {
   const rpc = useManagerRpc();
   for (const contract of [
     c.observationListRpc,
@@ -39,6 +39,7 @@ test("UI dispatcher binds all nine client-facing pure-Hub SDK RPC contracts and 
     c.hubKitGetRpc,
     c.hubKitPublishRpc,
     c.hubKitInitRpc,
+    c.hubPluginVersionRpc,
   ]) {
     assert.deepEqual(await rpc(contract, { serverId: "s" }), {
       method: contract.name,

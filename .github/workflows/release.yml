@@ -102,6 +102,7 @@ jobs:
               f"{prefix}/README.md",
               f"{prefix}/sync.py",
               f"{prefix}/plugin/paseo-plugin.json",
+              f"{prefix}/plugin/shared/version.ts",
               f"{prefix}/plugin/index.server.ts",
               f"{prefix}/plugin/index.client.tsx",
               f"{prefix}/plugin/server/embedded-sync-py.ts",

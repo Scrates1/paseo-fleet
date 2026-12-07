@@ -928,3 +928,51 @@ export const hubKitInitRpc = defineRpc({
   input: HubKitInitInputSchema,
   output: HubKitInitOutputSchema,
 });
+
+const STABLE_SEMVER_CONTRACT_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+export const PluginInstallKindSchema = z.enum([
+  "managed_git",
+  "managed_registry",
+  "managed_npm",
+  "local_dir",
+  "unknown",
+]);
+export type PluginInstallKind = z.infer<typeof PluginInstallKindSchema>;
+
+export const HubPluginVersionInputSchema = z
+  .object({
+    forceRefresh: z.boolean().optional(),
+    dismissVersion: z
+      .string()
+      .trim()
+      .regex(STABLE_SEMVER_CONTRACT_RE, "Invalid stable SemVer")
+      .nullable()
+      .optional(),
+  })
+  .strict();
+export type HubPluginVersionInput = z.infer<typeof HubPluginVersionInputSchema>;
+
+export const HubPluginVersionOutputSchema = z
+  .object({
+    currentVersion: z.string().regex(STABLE_SEMVER_CONTRACT_RE),
+    latestStableVersion: z.string().regex(STABLE_SEMVER_CONTRACT_RE).nullable(),
+    updateAvailable: z.boolean(),
+    dismissedVersion: z.string().regex(STABLE_SEMVER_CONTRACT_RE).nullable(),
+    shouldNotify: z.boolean(),
+    checkedAt: z.string().nullable(),
+    fromCache: z.boolean(),
+    pluginId: z.string().min(1).max(128),
+    installKind: PluginInstallKindSchema,
+    updateCommand: z.string().min(1).max(512),
+    releaseUrl: z.string().url().max(512),
+    error: z.string().max(240).nullable(),
+  })
+  .passthrough();
+export type HubPluginVersionOutput = z.infer<typeof HubPluginVersionOutputSchema>;
+
+export const hubPluginVersionRpc = defineRpc({
+  name: "paseoshared.hub.plugin.version",
+  input: HubPluginVersionInputSchema,
+  output: HubPluginVersionOutputSchema,
+});

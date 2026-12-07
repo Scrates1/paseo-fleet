@@ -43,6 +43,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(c.hubKitGetRpc, (q, ctx) => hub.getKit(ctx.paseo, q));
   server.handle(c.hubKitPublishRpc, (q, ctx) => hub.publishKit(ctx.paseo, q));
   server.handle(c.hubKitInitRpc, (q, ctx) => hub.initKit(ctx.paseo, q));
+  server.handle(c.hubPluginVersionRpc, (q, ctx) => hub.checkPluginVersion(ctx.paseo, q));
 
   return () => {
     for (const off of cleanups) {

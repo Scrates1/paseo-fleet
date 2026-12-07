@@ -2,7 +2,9 @@ import React from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
+import type { Rpc } from "../shared/remote-ops.ts";
 import { useFleetTranslation } from "./i18n.ts";
+import { PluginUpdateCompactDot, PluginUpdateRailPill } from "./plugin-update-banner.tsx";
 import { ActionButton, StatusIndicator, type BadgeTone } from "./ui-primitives.tsx";
 
 export type WorkspaceNav = "roles" | "skills" | "devices" | "settings";
@@ -33,6 +35,7 @@ export interface WorkspaceNavChromeProps {
   backgroundSyncing?: boolean;
   anyBusy: boolean;
   refreshing: boolean;
+  rpc?: Rpc;
   colors: PluginTheme["colors"];
   onSelectNav: (next: WorkspaceNav) => void;
   onRefreshAll: () => void;
@@ -51,6 +54,7 @@ export function WorkspaceNavRail({
   backgroundSyncing = false,
   anyBusy,
   refreshing,
+  rpc,
   colors,
   onSelectNav,
   onRefreshAll,
@@ -272,22 +276,33 @@ export function WorkspaceNavRail({
         </View>
       </View>
 
-      {/* Bottom contextual sync button (shown when devices need sync or are actively syncing in background) */}
-      {(backgroundSyncing || (syncableTargetsCount > 0 && batchPushUrgent)) && (
-        <View style={{ paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
-          <ActionButton
-            label={
-              backgroundSyncing
-                ? t("nav.syncingInBackground")
-                : t("nav.syncAllButton", { count: syncableTargetsCount })
-            }
-            testActionLabel={t("nav.railSyncAllA11y")}
-            variant={backgroundSyncing ? "secondary" : "primary"}
-            size="sm"
-            disabled={anyBusy || backgroundSyncing}
-            onPress={onBatchPush}
-            colors={colors}
-          />
+      {/* Bottom footer: quiet plugin update pill + contextual sync button */}
+      {(rpc || backgroundSyncing || (syncableTargetsCount > 0 && batchPushUrgent)) && (
+        <View style={{ gap: 8 }}>
+          {rpc && (
+            <PluginUpdateRailPill
+              rpc={rpc}
+              colors={colors}
+              onOpenSettings={() => onSelectNav("settings")}
+            />
+          )}
+          {(backgroundSyncing || (syncableTargetsCount > 0 && batchPushUrgent)) && (
+            <View style={{ paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
+              <ActionButton
+                label={
+                  backgroundSyncing
+                    ? t("nav.syncingInBackground")
+                    : t("nav.syncAllButton", { count: syncableTargetsCount })
+                }
+                testActionLabel={t("nav.railSyncAllA11y")}
+                variant={backgroundSyncing ? "secondary" : "primary"}
+                size="sm"
+                disabled={anyBusy || backgroundSyncing}
+                onPress={onBatchPush}
+                colors={colors}
+              />
+            </View>
+          )}
         </View>
       )}
     </View>
@@ -303,6 +318,7 @@ export function WorkspaceCompactBar({
   fleetHealthSummary,
   anyBusy,
   refreshing,
+  rpc,
   colors,
   onSelectNav,
   onRefreshAll,
@@ -412,6 +428,9 @@ export function WorkspaceCompactBar({
                     backgroundColor: colors.statusDanger,
                   }}
                 />
+              )}
+              {rpc && item.id === "settings" && (
+                <PluginUpdateCompactDot rpc={rpc} colors={colors} />
               )}
             </Pressable>
           );

@@ -116,11 +116,11 @@ test('sanitizeObservationRecord enforces strict field types, ignores undefined, 
   assert.equal(Object.hasOwn(sanitized, 'lastError'), false);
 });
 
-test('all thirteen pure-Hub named RPCs have strongly typed input and output schemas', () => {
+test('all fourteen pure-Hub named RPCs have strongly typed input and output schemas', () => {
   const rpcList = Object.values(rpcs).filter(
     (v: any) => v && typeof v === 'object' && 'name' in v && 'input' in v && 'output' in v,
   );
-  assert.equal(rpcList.length, 13);
+  assert.equal(rpcList.length, 14);
   assert.ok(OperationSchema.safeParse('hub_push').success);
   assert.ok(ObservationRecordSchema.safeParse({ serverId: 'srv_1', status: 'applied' }).success);
 
@@ -174,6 +174,33 @@ test('all thirteen pure-Hub named RPCs have strongly typed input and output sche
       targetServerId: 'srv_1',
       clientInstanceId: 'c1',
       profileOverrides: { role_a: null },
+    }).success,
+    true,
+  );
+  assert.equal(rpcs.hubPluginVersionRpc.input.safeParse({}).success, true);
+  assert.equal(
+    rpcs.hubPluginVersionRpc.input.safeParse({ forceRefresh: true, dismissVersion: '0.1.2' })
+      .success,
+    true,
+  );
+  assert.equal(
+    rpcs.hubPluginVersionRpc.input.safeParse({ dismissVersion: '0.1.2-rc.1' }).success,
+    false,
+  );
+  assert.equal(
+    rpcs.hubPluginVersionRpc.output.safeParse({
+      currentVersion: '0.1.1',
+      latestStableVersion: '0.1.2',
+      updateAvailable: true,
+      dismissedVersion: null,
+      shouldNotify: true,
+      checkedAt: '2026-12-07T08:00:00.000Z',
+      fromCache: false,
+      pluginId: 'paseo-fleet',
+      installKind: 'managed_git',
+      updateCommand: 'paseo plugin update paseo-fleet --ref v0.1.2',
+      releaseUrl: 'https://github.com/Scrates1/paseo-fleet/releases/tag/v0.1.2',
+      error: null,
     }).success,
     true,
   );

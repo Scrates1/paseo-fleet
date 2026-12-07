@@ -44,6 +44,7 @@ import {
   type PublishHubKitResult,
   type StarterProfileSeed,
 } from "./hub-sync.ts";
+import { PluginVersionChecker } from "./version-check.ts";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
@@ -98,6 +99,7 @@ export interface HubManagerDeps {
   autoPushPollMs?: number;
   pendingAutoAlignPollMs?: number;
   allowLocalExtendsForTesting?: boolean;
+  versionChecker?: PluginVersionChecker;
 }
 
 function sanitizeErrorMessage(error: unknown, fallback: string): string {
@@ -224,6 +226,7 @@ export class HubManager {
   private readonly hasLocalMirrorFn: (repository: string, branch: string) => boolean;
   private readonly prewarmWriteProbeEnabled: boolean;
   private readonly allowLocalExtendsForTesting: boolean;
+  private readonly versionChecker: PluginVersionChecker;
   private readonly unsubscribeSettings: (() => void) | null = null;
   private lastPolicyKey: string | null = null;
   private lastSource: HubSourceSummary | null = null;
@@ -272,6 +275,7 @@ export class HubManager {
     this.autoPushPollMs = deps.autoPushPollMs ?? 60_000;
     this.prewarmWriteProbeEnabled = deps.prewarmWriteProbe ?? this.autoPushPollMs > 0;
     this.allowLocalExtendsForTesting = Boolean(deps.allowLocalExtendsForTesting);
+    this.versionChecker = deps.versionChecker ?? new PluginVersionChecker();
     this.pendingAutoAlignPollMs =
       deps.pendingAutoAlignPollMs ?? (this.autoPushPollMs > 0 ? Math.min(3_000, this.autoPushPollMs) : 0);
     if (typeof this.settings.subscribe === "function") {
@@ -1940,5 +1944,13 @@ export class HubManager {
     } finally {
       this.autoPushRunning = false;
     }
+  }
+
+  async checkPluginVersion(
+    paseo: PaseoApi,
+    input?: c.HubPluginVersionInput,
+  ): Promise<c.HubPluginVersionOutput> {
+    this.bindRuntime(paseo);
+    return this.versionChecker.check(paseo, input);
   }
 }

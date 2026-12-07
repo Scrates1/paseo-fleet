@@ -37,6 +37,7 @@ import type {
 } from "./kit-publish-runner.ts";
 import type { InitKitRepoOptions } from "./kit-store.ts";
 import { PublishProgressPanel } from "./publish-progress-panel.tsx";
+import { PluginUpdateSettingsCard, PluginVersionAboutCard } from "./plugin-update-banner.tsx";
 import { useKitPublishController } from "./use-kit-publish.ts";
 import { usePolicyDraft } from "./use-policy-draft.ts";
 import {
@@ -1685,6 +1686,10 @@ export function SettingsView({
         />
       )}
 
+      {!prioritizeRepoSection && (
+        <PluginUpdateSettingsCard rpc={rpc} compact={compact} colors={colors} toast={toast} />
+      )}
+
       {!prioritizeRepoSection && mcpCard}
 
       {/* Policy loading / error / invalid fallbacks */}
@@ -1747,6 +1752,7 @@ export function SettingsView({
             {upstreamCard}
             {autoSyncCard}
             {mcpCard}
+            <PluginUpdateSettingsCard rpc={rpc} compact={compact} colors={colors} toast={toast} />
           </>
         ) : (
           <>
@@ -1757,6 +1763,8 @@ export function SettingsView({
           </>
         )
       ) : null}
+
+      <PluginVersionAboutCard rpc={rpc} compact={compact} colors={colors} toast={toast} />
     </View>
   );
 }

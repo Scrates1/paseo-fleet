@@ -1308,6 +1308,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
             fleetHealthSummary={fleetHealthSummary}
             anyBusy={anyBusy}
             refreshing={fleet.refreshing}
+            rpc={rpc}
             colors={colors}
             onSelectNav={requestNavSwitch}
             onRefreshAll={triggerRefreshAll}
@@ -1339,6 +1340,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
             backgroundSyncing={backgroundSyncing}
             anyBusy={anyBusy}
             refreshing={fleet.refreshing}
+            rpc={rpc}
             colors={colors}
             onSelectNav={requestNavSwitch}
             onRefreshAll={triggerRefreshAll}

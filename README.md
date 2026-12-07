@@ -84,47 +84,69 @@ Deep-dive technical documentation: [Architecture](docs/architecture.md) · [Conf
 
 ---
 
-## Quick Start
+## Quick Start (Inherit Upstream + Add Your Own Customizations)
 
-### 1. Choose how to start (empty repo or 1-click read-only trial!)
+### Step 1: Install Paseo Fleet on one Hub host
 
-- **Recommended — Empty private repo + Inherit `paseo-engineering`**: Create an **empty private** Git repo on GitHub (`github.com/new`), GitLab, Gitee, or your corporate Git server. After installing Paseo Fleet in Step 2 and pasting the URL into **Sync Settings**, click **Initialize Repository** — it defaults to **Inherit Paseo Engineering** (auto-matched to your Paseo language `en` or `zh-CN`), writing a clean thin `profiles.json` with `"extends"` so upstream updates flow automatically while your custom edits save cleanly as Copy-on-Write **Private Overrides**. Offline/intranet hosts can select **Minimal Standalone** or an internal mirror URL in one click.
-- **Instant 5-second test drive (zero repo needed)**: Click **Try Paseo Engineering (Read-Only)** right on the welcome screen to sync all 8 roles and 3 engineering skills to your fleet immediately (including per-device local model overrides in `host.json`), then bind your own private repo whenever you're ready to customize.
-- **Manual starter template**: Or copy [`examples/starter-config/`](examples/starter-config/) into your private repo and push to `main` (see [`examples/starter-config/README.md`](examples/starter-config/README.md)).
+Pick the single Paseo machine that has Git access to your private repositories and run:
 
-```text
-my-paseo-config/
-├── profiles.json
-└── skills/
-    └── auto-dev/
-        └── SKILL.md
+```sh
+paseo plugin install git:https://github.com/Scrates1/paseo-fleet.git:plugin
+paseo plugin ls
 ```
 
-> You do **not** need to copy `sync.py` into your config repository — `paseo-fleet` bundles the sync engine inside the plugin (legacy repositories that vendor their own `sync.py` remain supported).
+Open Paseo (desktop or mobile) and click **Shared Config (`共享配置`)** at the bottom of the left sidebar (or search **`Paseo Fleet`** in Command Center). *(Upgrade anytime via `paseo plugin update paseo-fleet --yes`.)*
 
-**Minimal `profiles.json`** *(check available model IDs on your host via `paseo provider models <provider>`)*:
+### Step 2: Bootstrap in one click (zero hand-edited JSON)
+
+Choose either zero-friction path on the welcome screen:
+
+- **Recommended — Empty private Git repo + Inherit [`paseo-engineering`](https://github.com/Scrates1/paseo-engineering)**:
+  1. Create an **empty private** Git repository on GitHub (`github.com/new`), GitLab, Gitee, or your internal Git server (no files needed).
+  2. Paste the repository URL (`git@...` or `https://...`) into **Sync Settings**, save, and click **Initialize Config Repository**.
+  3. Leave **Inherit from Paseo Engineering (Recommended)** selected (auto-matched to `en` or `zh-CN`). In one click you get all 8 multi-agent roles and 3 engineering skills (including `scripts/flow.py`). *(Air-gapped/intranet fleets can choose **Minimal Standalone** or an internal mirror URL instead.)*
+- **5-second zero-repo test drive**: Not ready to create a Git repo yet? Click **Try Paseo Engineering (Read-Only)** on the welcome card to use all 8 roles and 3 skills immediately (with per-device model selection), then connect a private repo whenever you want to customize.
+
+### Step 3: How inherited items & your own custom roles/skills work together
+
+Inheriting an upstream kit never locks you into read-only templates — your private repository acts as a clean customization layer on top of `paseo-engineering`:
+
+| What you want to do | How to do it in the UI | Where it lives & what happens when upstream updates |
+| :--- | :--- | :--- |
+| **Use inherited roles / skills as-is** | Do nothing (badged **`Inherited`**) | Zero copies in your private repo — **auto-updates across your fleet whenever `paseo-engineering` updates** |
+| **Add your own custom roles / skills** | Click **`+ Add Role`** or **`+ Add Skill`** (badged **`Private`**) | Stored in your private Git repo alongside inherited items — **never overwritten by upstream updates** |
+| **Customize one inherited role / skill** | Open it, edit its prompt/model or `SKILL.md`, and save (badged **`Private Override`**) | Only **that 1 modified item** is saved into your private repo (companion `scripts/` & `references/` preserved automatically); **all other untouched items continue auto-updating with upstream**, and you can click **`Reset to Upstream`** anytime |
+| **Hide an upstream item you don't need** | Open the item and click **`Hide Upstream Item`** in the footer | Recorded in your private repo so it stops syncing to your devices; restore anytime from the bottom of the list |
+| **Use a different model on one machine** | Pick a local model under **`Running On Devices`** or **`Synced Devices`** | Saved strictly in that machine's local `~/.paseo-shared/host.json` — **never modifies Git and never detaches from upstream updates** |
+
+### Step 4: Pair & sync your other machines
+
+1. On each target machine (Linux / Windows / macOS / intranet box — **no plugin and no Git required**), run:
+   ```sh
+   paseo pair --relay
+   ```
+2. On your Hub, open **Synced Devices → `+ Add Device`** and paste the pairing link. Once online, the Hub probes available models and syncs automatically (background checks run every **15 minutes** by default, configurable `1–1440` min).
+   - *Brand-new empty machine?* For workspace safety, Paseo Fleet never silently opens `~`; click **Initialize Folder** once when prompted to confirm.
+
+<details>
+<summary>Advanced reference: What does <code>profiles.json</code> look like under the hood? (No manual editing needed)</summary>
+
+When you initialize an empty repo with **Inherit from Paseo Engineering**, Paseo Fleet commits a tiny `profiles.json` pointer (no `sync.py` needed in your repo — the sync engine is bundled inside the plugin):
 
 ```json
 {
   "version": 1,
+  "extends": {
+    "repository": "https://github.com/Scrates1/paseo-engineering.git",
+    "branch": "main",
+    "locale": "en"
+  },
   "enable_paseo_tools": true,
-  "profiles": [
-    {
-      "id": "coder",
-      "name": "Coder",
-      "provider": "codex",
-      "model": "gpt-5.4",
-      "modeId": "auto-review",
-      "thinkingOptionId": "high",
-      "fallbackModels": ["gpt-5.3-codex", "gpt-5.2"],
-      "notes": "Implement changes cleanly and report verification evidence."
-    }
-  ]
+  "profiles": []
 }
 ```
 
-<details>
-<summary>Full-featured <code>profiles.json</code> (with <code>append_system_prompt</code> templates &amp; multi-runtime <code>skill_targets</code>)</summary>
+Only custom roles/skills you add or upstream items you explicitly override are written into `profiles` and `skills/<name>/SKILL.md`. You can also run completely standalone without `extends` (or start from [`examples/starter-config/`](examples/starter-config/)):
 
 ```json
 {
@@ -147,34 +169,10 @@ my-paseo-config/
 }
 ```
 
-- `append_system_prompt` expands `{{SKILL_PATH:<name>}}`, `{{SKILL_PATH}}`, and `{{SKILLS_DIR}}`, appends any remaining unmentioned skills automatically, and is **preserved intact** when you edit roles or skills in the UI.
+- `append_system_prompt` expands `{{SKILL_PATH:<name>}}`, `{{SKILL_PATH}}`, and `{{SKILLS_DIR}}`, and is **preserved intact** when you edit roles or skills in the UI.
 - `skill_targets` mirrors managed skills into `$PASEO_HOME/skills`, `~/.gemini/config/skills`, `~/.codex/skills`, and `~/.agents/skills` (POSIX symlinks; managed copies on Windows) while leaving user-created local skills untouched.
 
 </details>
-
-### 2. Install `paseo-fleet` on your Hub host
-
-```sh
-paseo plugin install git:https://github.com/Scrates1/paseo-fleet.git:plugin
-paseo plugin ls
-```
-
-To upgrade later:
-
-```sh
-paseo plugin update paseo-fleet --yes
-```
-
-### 3. Connect your config repo & pair devices
-
-1. Open Paseo (desktop or mobile) and click **Shared Config (`共享配置`)** in the sidebar footer, or open Command Center and search **`Paseo Fleet`**.
-2. Go to **Settings (`同步设置`)**, paste your private Git repository URL (`https://...` or `git@...`) and branch (`main`), and save. Background auto-sync defaults to every **15 minutes** (configurable from `1` to `1440` minutes).
-3. On each target machine, run:
-   ```sh
-   paseo pair --relay
-   ```
-4. Open **Devices (`同步设备`) → + Add Device (`+ 添加设备`)** and paste the pairing link. Once online, the Hub probes available models and pushes immediately.
-   - *Brand-new empty machine?* For workspace safety, Paseo Fleet never silently opens `~`. The UI will prompt you to click **Initialize Directory (`初始化目录`)** to confirm opening `~` once before pushing.
 
 ---
 

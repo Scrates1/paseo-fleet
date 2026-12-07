@@ -1179,13 +1179,48 @@
 
         <div class="step-card">
           <div class="step-num">STEP 03</div>
-          <div class="step-title" data-i18n="s3_t">Customize Copy-on-Write &amp; Push</div>
-          <div class="step-desc" data-i18n="s3_d">Unmodified items stay synced with upstream updates; edit or freeze any role/skill as a <strong>Private Override</strong> and hit <strong>Save &amp; Sync</strong> to push over E2EE.</div>
+          <div class="step-title" data-i18n="s3_t">Add Your Own &amp; Sync Everywhere</div>
+          <div class="step-desc" data-i18n="s3_d">Click <strong>+ Add Role / Skill</strong> for your own private items, or edit any inherited item to save a <strong>Private Override</strong> — untouched items still auto-update with upstream!</div>
           <div class="code-snippet">
-            <span>CAS Git Commit → Parallel E2EE Push (3/3 ✓)</span>
+            <span>paseo pair --relay → Sync All (3/3 ✓)</span>
             <span class="tag green" style="font-size:11px;">Zero Target Git</span>
           </div>
         </div>
+      </div>
+
+      <!-- Newcomer Mental-Model Table: Inherited + Custom Coexistence -->
+      <div class="table-wrap" style="margin-top:24px;">
+        <table class="cmp">
+          <thead>
+            <tr>
+              <th data-i18n="mix_h1">What You Want to Do</th>
+              <th data-i18n="mix_h2">How to Do It in UI</th>
+              <th class="hl" data-i18n="mix_h3">Where It Lives &amp; When Upstream Updates</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong data-i18n="mix_1a">Use inherited roles / skills as-is</strong></td>
+              <td><span class="tag muted" data-i18n="mix_1b_tag">Inherited</span> <span data-i18n="mix_1b">No action needed</span></td>
+              <td class="hl" data-i18n="mix_1c">Zero copies in your repo · Auto-upgrades whenever paseo-engineering updates</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="mix_2a">Add your own custom roles / skills</strong></td>
+              <td><span class="tag outlined" data-i18n="mix_2b_tag">Private</span> <span data-i18n="mix_2b">Click + Add Role / + Add Skill</span></td>
+              <td class="hl" data-i18n="mix_2c">Stored in your private Git repo · Coexists cleanly, never overwritten</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="mix_3a">Tweak one inherited role / skill</strong></td>
+              <td><span class="tag accent" data-i18n="mix_3b_tag">Private Override</span> <span data-i18n="mix_3b">Edit &amp; save directly</span></td>
+              <td class="hl" data-i18n="mix_3c">Only that 1 item is saved to your repo · All other items still auto-update (Reset anytime)</td>
+            </tr>
+            <tr>
+              <td><strong data-i18n="mix_4a">Different model on one machine / Hide unused item</strong></td>
+              <td data-i18n="mix_4b">Pick under Running On · or click Hide Upstream Item</td>
+              <td class="hl" data-i18n="mix_4c">Per-device model stays in local host.json without detaching from upstream</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
 
       <!-- Companion Spotlight -->
@@ -1305,8 +1340,26 @@
         s1_d: "Run one command on the single Paseo host that has Git access to your private config repo.",
         s2_t: "Connect & 1-Click Inherit",
         s2_d: "Paste any empty private Git URL and click <strong>Initialize Repository</strong> — defaults to inheriting <strong>paseo-engineering</strong> (auto-matched to your Paseo language), or try Read-Only in 1 click without a repo.",
-        s3_t: "Customize Copy-on-Write & Push",
-        s3_d: "Unmodified items stay synced with upstream updates; edit or freeze any role/skill as a <strong>Private Override</strong> and hit <strong>Save &amp; Sync</strong> to push over E2EE.",
+        s3_t: "Add Your Own & Sync Everywhere",
+        s3_d: "Click <strong>+ Add Role / Skill</strong> for your own private items, or edit any inherited item to save a <strong>Private Override</strong> — untouched items still auto-update with upstream!",
+        mix_h1: "What You Want to Do",
+        mix_h2: "How to Do It in Paseo Fleet UI",
+        mix_h3: "Where It Lives & When Upstream Updates",
+        mix_1a: "Use inherited roles / skills as-is",
+        mix_1b_tag: "Inherited",
+        mix_1b: "No action needed",
+        mix_1c: "Zero copies in your repo · Auto-upgrades whenever paseo-engineering updates",
+        mix_2a: "Add your own custom roles / skills",
+        mix_2b_tag: "Private",
+        mix_2b: "Click + Add Role / + Add Skill",
+        mix_2c: "Stored in your private Git repo · Coexists cleanly, never overwritten",
+        mix_3a: "Tweak one inherited role / skill",
+        mix_3b_tag: "Private Override",
+        mix_3b: "Edit & save directly",
+        mix_3c: "Only that 1 item is saved to your repo · Other items still auto-update (Reset anytime)",
+        mix_4a: "Different model on 1 PC / Hide unused item",
+        mix_4b: "Pick under Running On · or click Hide Upstream Item",
+        mix_4c: "Per-device model stays in local host.json without detaching from upstream",
         comp_kicker: "BUILT-IN DEFAULT UPSTREAM TEMPLATE",
         comp_title: "Inherits paseo-engineering Out of the Box",
         comp_desc: "<strong>Scrates1/paseo-engineering</strong> ships standard EN &amp; 中文 manifests and acts as Paseo Fleet's default upstream base (<code>extends</code>). Receive battle-tested multi-agent workflows, repo hardening, and release skills automatically across every machine — and override or hide any item privately anytime.",
@@ -1399,8 +1452,26 @@
         s1_d: "仅需在唯一能访问私有配置仓库的 Hub 主机上执行一行安装命令。",
         s2_t: "空仓一键继承初始化",
         s2_d: "粘贴任意空私有仓库 URL 并点击<strong>一键初始化配置仓库</strong>——默认继承 <strong>paseo-engineering</strong>（自动匹配中/英文），也可无需建仓直接一键只读体验。",
-        s3_t: "按需转私有并一键直推",
-        s3_d: "未修改项随上游自动同步更新；编辑或冻结任意角色/技能即存为<strong>私有覆写</strong>，点<strong>保存并同步</strong>秒推全网在线设备。",
+        s3_t: "自由加私有项 + 多机同步",
+        s3_d: "点 <strong>+ 添加角色 / 技能</strong> 新建你独有的私有项，或直接修改任意上游项自动存为<strong>已覆写</strong>——其余未改项照常跟上游自动升级！",
+        mix_h1: "你想做的事",
+        mix_h2: "在界面怎么操作",
+        mix_h3: "存在哪里 & 上游更新时会怎样",
+        mix_1a: "直接用继承来的角色 / 技能",
+        mix_1b_tag: "上游",
+        mix_1b: "无需任何操作",
+        mix_1c: "不占你的私有仓 · 上游 paseo-engineering 更新时自动跟着升级",
+        mix_2a: "新增你自己独有的角色 / 技能",
+        mix_2b_tag: "私有",
+        mix_2b: "点击「+ 添加角色 / + 添加技能」",
+        mix_2c: "存在你自己的私有 Git 仓 · 与上游并存，永不被覆盖",
+        mix_3a: "微调某一个继承来的角色 / 技能",
+        mix_3b_tag: "已覆写",
+        mix_3b: "点进去直接修改并保存",
+        mix_3c: "只把这 1 项存入你的私有仓 · 其余未改项照常跟上游更新（随时可恢复）",
+        mix_4a: "单台电脑换模型 / 屏蔽用不到的项",
+        mix_4b: "在右侧「运行在」选本机模型 · 或点「隐藏此上游项」",
+        mix_4c: "单机模型仅存本地 host.json，不改 Git 仓、也不脱离上游更新",
         comp_kicker: "内置默认上游继承模板",
         comp_title: "开箱默认继承 paseo-engineering",
         comp_desc: "<strong>Scrates1/paseo-engineering</strong> 根目录原生提供标准中英文 <code>profiles.json</code>，作为 Paseo Fleet 默认上游基础仓（<code>extends</code>）。多 Agent 协作流、仓库商业化加固与供应链发版技能随上游自动更新到每一台机器，也可随时按条目转为私有覆写或隐藏。",

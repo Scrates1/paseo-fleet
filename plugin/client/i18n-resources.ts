@@ -142,7 +142,7 @@ export const en = {
       "Manage shared Agent Roles and Skills in one Git repository and keep every paired Paseo device in sync from your Hub.",
     setupPrivateRepoTitle: "Connect Your Private Config Repository",
     setupPrivateRepoHint:
-      "Recommended: point Paseo Fleet to an empty or existing Git repository. Empty repos can be initialized in one click with Paseo Engineering upstream inheritance.",
+      "An empty private Git repo is all you need: inherit Paseo Engineering roles and skills in one click, then add your own private items or edit overrides anytime.",
     setupPrivateRepoAction: "Configure Repository",
     trialTitle: "Try Read-Only with Paseo Engineering",
     trialSubtitle:
@@ -160,7 +160,7 @@ export const en = {
       "Branch \"{{branch}}\" does not contain a Shared Config yet. Initialize it to start managing roles and skills:",
     initExtendsTitle: "Inherit from Paseo Engineering (Recommended)",
     initExtendsHint:
-      "Stay up to date with official Paseo Engineering roles and skills automatically. Only your customizations are stored in your private repo.",
+      "Unmodified items auto-update with upstream; click \"+ Add\" anytime for your own private roles/skills, or edit any upstream item to save an override.",
     initExtendsAction: "Initialize with Upstream Inheritance",
     initMinimalTitle: "Start Minimal Standalone Repo",
     initMinimalHint:
@@ -193,7 +193,7 @@ export const en = {
     firstRunGuideStep1:
       "1. Create a private empty Git repository on GitHub (github.com/new), GitLab, or Gitee, and ensure your Hub has SSH keys or Git credentials configured.",
     firstRunGuideStep2:
-      "2. Paste the repository URL below and click Save Settings. For empty repos, initialize in one click to start adding roles and skills.",
+      "2. Paste the URL and click Save Settings → click Initialize to inherit Paseo Engineering by default and freely add or override your own roles and skills.",
     emptyRepoReadyTitle: "Empty Repository Connected — Ready to Initialize",
     missingKitReadyTitle: "Repository Connected — Shared Config Not Initialized",
     initCardSubtitle: "Choose how to bootstrap your Shared Config repository:",
@@ -224,7 +224,8 @@ export const en = {
     trialLocaleSwitchA11y: "Switch Read-Only Trial language to {{locale}}",
     trialLocaleSwitched: "Switched Read-Only Trial language to {{locale}}",
     postInitTitle: "Config Repository Initialized",
-    postInitBody: "Your shared roles and skills are ready. Review your roles or push to synced devices.",
+    postInitBody:
+      "Ready: \"Inherited\" items auto-update with upstream; click \"+ Add\" for your own private items, or edit any upstream item to save an override.",
     postTrialTitle: "Read-Only Trial Active",
     postTrialBody: "You are previewing Paseo Engineering roles and skills. Browse roles or inspect your devices.",
     viewRoles: "View Roles →",
@@ -1488,7 +1489,7 @@ export const zhCN = {
       "在一个 Git 仓库中统一管理共享 Agent 角色与共享技能，并由主控中枢自动同步到每台已配对的 Paseo 设备。",
     setupPrivateRepoTitle: "连接你的私有配置仓库",
     setupPrivateRepoHint:
-      "推荐做法：配置一个空仓库或已有 Git 仓库。空仓库支持一键初始化并自动启用 Paseo Engineering 上游继承。",
+      "新建一个空私有 Git 仓库即可：一键继承 Paseo Engineering 现成角色与技能，同时随时在你的仓库里新增私有项或修改覆写。",
     setupPrivateRepoAction: "配置仓库",
     trialTitle: "使用 Paseo Engineering 只读体验",
     trialSubtitle:
@@ -1504,7 +1505,7 @@ export const zhCN = {
     missingKitHint: "分支「{{branch}}」中未找到共享配置，初始化后即可管理角色与技能：",
     initExtendsTitle: "继承 Paseo Engineering（推荐）",
     initExtendsHint:
-      "自动跟随官方 Paseo Engineering 角色与技能更新，私有仓库中仅保存你的差异化修改。",
+      "未改项随上游自动更新；你可随时「+ 添加」自己的私有角色/技能，或直接修改任意上游项存为覆写。",
     initExtendsAction: "启用上游继承并初始化",
     initMinimalTitle: "初始化精简独立仓库",
     initMinimalHint: "创建一个不关联上游的独立配置仓库，从基础配置开始自主维护。",
@@ -1535,7 +1536,7 @@ export const zhCN = {
     firstRunGuideStep1:
       "1. 在 GitHub（github.com/new）、GitLab 或 Gitee 新建一个私有空仓库（不放任何文件也可以），确认本机已配好 SSH Key 或 Git 凭据。",
     firstRunGuideStep2:
-      "2. 将仓库地址粘贴到下方并点击「保存设置」；若仓库为空，保存后直接点「一键初始化」，即可在界面自由添加角色和技能。",
+      "2. 粘贴仓库地址点「保存设置」→ 点「一键初始化」即可默认继承 Paseo Engineering，并自由新增或改写你自己的角色与技能。",
     emptyRepoReadyTitle: "空仓库已连通，等待初始化",
     missingKitReadyTitle: "仓库已连通，尚缺少共享配置文件",
     initCardSubtitle: "请选择初始化共享配置仓库的方式：",
@@ -1562,7 +1563,8 @@ export const zhCN = {
     trialLocaleSwitchA11y: "切换只读体验语言为 {{locale}}",
     trialLocaleSwitched: "已将只读体验语言切换为 {{locale}}",
     postInitTitle: "配置仓库已初始化完成",
-    postInitBody: "共享角色与技能已就绪，现在可以前往查看角色或同步到设备。",
+    postInitBody:
+      "已就绪：标「上游」的项会自动跟随更新；点「+ 添加」可建你的私有项，直接编辑任意上游项会自动存为覆写。",
     postTrialTitle: "已开启只读体验模式",
     postTrialBody: "当前正在预览 Paseo Engineering 角色与技能，可立即浏览角色或查看同步设备。",
     viewRoles: "查看角色 →",

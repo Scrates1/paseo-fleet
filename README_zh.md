@@ -84,47 +84,69 @@ flowchart LR
 
 ---
 
-## 快速上手
+## 快速上手（从零开始：继承现成套件 + 自由自定义）
 
-### 1. 选择起步方式（空私有仓库即可，或 5 秒零仓库只读体验！）
+### 第 1 步：在一台主控机（Hub）安装插件
 
-- **推荐方式 — 空私有仓库 + 默认继承 `paseo-engineering`**：在 GitHub（`github.com/new`）、GitLab、Gitee 或公司内网 Git 新建一个**空的私有仓库**。完成第 2 步安装插件后，在 **「同步设置」** 粘贴仓库地址并点击 **「一键初始化配置仓库」**——默认选中 **「继承 Paseo Engineering（推荐）」**（自动匹配当前 Paseo 中文/英文语言包），只向你的私有仓写入极简 `profiles.json`（含 `extends`），上游更新自动跟随，任何自定义修改均以 Copy-on-Write 私有覆写保存；纯内网/离线环境也可一键切为 **「极简独立起步」** 或填写内网镜像地址。
-- **零仓库即时体验**：还没建私有仓？直接在欢迎页点 **「一键体验 Paseo Engineering（只读）」**，立刻将全套 8 角色与 3 项工程技能同步到你的设备（并支持每台设备独立配置本机模型），随时再绑定自己的私有仓库开启编辑。
-- **手动模板方式**：也可以复制 [`examples/starter-config/`](examples/starter-config/) 到私有仓并推送至 `main`（详见 [`examples/starter-config/README.md`](examples/starter-config/README.md)）。
+选一台能访问你 Git 仓库的常用电脑作为 Hub，执行：
 
-```text
-my-paseo-config/
-├── profiles.json
-└── skills/
-    └── auto-dev/
-        └── SKILL.md
+```sh
+paseo plugin install git:https://github.com/Scrates1/paseo-fleet.git:plugin
+paseo plugin ls
 ```
 
-> 无需在配置仓库里维护 `sync.py` —— `paseo-fleet` 插件已内置同步引擎（若你的旧仓库自带 `sync.py` 也会自动兼容）。
+安装后打开 Paseo 客户端（桌面或手机端），点击左下角侧边栏 **「共享配置」**（或命令面板搜索 **`Paseo Fleet`**）。*(后续升级插件只需执行 `paseo plugin update paseo-fleet --yes`。)*
 
-**最简 `profiles.json`** *（可通过 `paseo provider models <provider>` 查看本机可用模型 ID）*：
+### 第 2 步：一键继承起步（无需手写任何 JSON）
+
+你有两种零门槛起步方式：
+
+- **推荐方式 — 空私有仓库 + 默认继承 [`paseo-engineering`](https://github.com/Scrates1/paseo-engineering)**：
+  1. 在 GitHub（`github.com/new`）、GitLab、Gitee 或内网 Git 新建一个**空的私有仓库**（里面什么文件都不用放）。
+  2. 在插件 **「同步设置」** 填入该私有仓库地址（`git@...` 或 `https://...`）并保存，然后点击 **「一键初始化配置仓库」**。
+  3. 默认已勾选 **「继承 Paseo Engineering（推荐）」**（自动按你的 Paseo 语言匹配中文或英文版），一键即可获得完整的 8 个多 Agent 协作角色与 3 项工程技能（含 `scripts/flow.py` 守门员脚本）。*(纯内网/离线环境也可改选「极简独立起步」或填入内网镜像地址。)*
+- **5 秒零仓库试玩**：暂时不想建 Git 仓库？直接在欢迎页点击 **「一键体验 Paseo Engineering（只读）」**，全套角色与技能立刻可用（同样支持按电脑单独调整本机模型），等你想改配置或加新角色时再绑定私有仓即可。
+
+### 第 3 步：继承上游的同时，怎么加你自己的自定义配置？
+
+继承上游**绝不等于只能只读用别人的配置**——你的私有仓库就像一层叠加在 `paseo-engineering` 之上的专属定制层：
+
+| 你想做的事 | 在界面怎么操作 | 存在哪里 & 上游更新时会怎样 |
+| :--- | :--- | :--- |
+| **原样使用继承来的角色 / 技能** | 不用动（标题旁标为 **`上游`**） | 不占你的私有仓；**上游 `paseo-engineering` 更新时你的所有设备自动跟着升级** |
+| **新增你自己独有的角色 / 技能** | 直接点 **`+ 添加角色`** 或 **`+ 添加技能`**（标为 **`私有`**） | 存入你自己的私有 Git 仓，与上游角色/技能并存，**上游怎么更新都不会覆盖它** |
+| **微调某一个继承来的角色 / 技能** | 点进去直接改提示词、模型或 `SKILL.md` 并保存（自动标为 **`已覆写`**） | 仅把**你改过的这 1 项**存入你的私有仓（技能自动完整保留附属脚本与参考文档）；**其余未改项照常跟上游自动更新**，随时可一键 **`恢复跟随上游`** |
+| **屏蔽用不到的某个上游项** | 点进该角色/技能，底部点 **`隐藏此上游项`** | 在私有仓记录隐藏名单，所有设备不再同步该项；列表底部随时可点 **`恢复显示`** |
+| **某台电脑没开通默认模型** | 在角色右侧 **「运行在」** 或 **「同步设备」** 为该机单独选模型 | 仅保存在该电脑本地 `~/.paseo-shared/host.json`，**不改 Git 仓库，也不脱离上游更新** |
+
+### 第 4 步：添加并同步其他电脑
+
+1. 在你的其他电脑（Linux / Windows / macOS / 公司内网机，**无需装插件、无需配 Git**）执行：
+   ```sh
+   paseo pair --relay
+   ```
+2. 回到主控机的 **「同步设备」→「+ 添加设备」** 粘贴配对链接。设备握手上线后会自动探测可用模型并完成首次同步（后台默认每 **15 分钟**自动巡检一次，可在 `1–1440` 分钟间调整）。
+   - *全新空机器首次推送？* 出于工作区安全保护，插件绝不静默打开 `~` 目录；界面会提示点一次 **「初始化目录」** 确认后再完成推送。
+
+<details>
+<summary>进阶参考：私有仓库底层的 <code>profiles.json</code> 长什么样？（无需手写，仅供对照）</summary>
+
+当你选择「继承 Paseo Engineering」一键初始化后，你的私有仓库里只有一个极简的 `profiles.json`（无需在仓库里放 `sync.py`，插件已内置同步引擎）：
 
 ```json
 {
   "version": 1,
+  "extends": {
+    "repository": "https://github.com/Scrates1/paseo-engineering.git",
+    "branch": "main",
+    "locale": "zh-CN"
+  },
   "enable_paseo_tools": true,
-  "profiles": [
-    {
-      "id": "coder",
-      "name": "编码助手",
-      "provider": "codex",
-      "model": "gpt-5.4",
-      "modeId": "auto-review",
-      "thinkingOptionId": "high",
-      "fallbackModels": ["gpt-5.3-codex", "gpt-5.2"],
-      "notes": "完成明确委派的实现与测试任务，并返回验证证据。"
-    }
-  ]
+  "profiles": []
 }
 ```
 
-<details>
-<summary>完整特性 <code>profiles.json</code>（含 <code>append_system_prompt</code> 模板与多运行时 <code>skill_targets</code>）</summary>
+如果后续你在界面新增了私有角色/技能，或覆写了某个上游项，只有这些差异项会写入 `profiles` 数组与 `skills/<name>/SKILL.md`。你也可以完全不使用 `extends`，独立维护完整特性的 `profiles.json`（或参考 [`examples/starter-config/`](examples/starter-config/)）：
 
 ```json
 {
@@ -147,34 +169,10 @@ my-paseo-config/
 }
 ```
 
-- `append_system_prompt` 支持 `{{SKILL_PATH:<技能名>}}`、`{{SKILL_PATH}}` 与 `{{SKILLS_DIR}}` 占位符，未提及的其他技能会自动补在下一行；在 UI 中编辑角色或技能时会**原样无损保留**。
-- `skill_targets` 会将受管技能同步挂载到 `$PASEO_HOME/skills`、`~/.gemini/config/skills`、`~/.codex/skills`、`~/.agents/skills`（POSIX 软链，Windows 受管复制），完整保留用户本地自建技能。
+- `append_system_prompt` 支持 `{{SKILL_PATH:<技能名>}}`、`{{SKILL_PATH}}` 与 `{{SKILLS_DIR}}` 占位符，在 UI 中编辑角色或技能时会**原样无损保留**。
+- `skill_targets` 会将受管技能同时挂载到 `$PASEO_HOME/skills`、`~/.gemini/config/skills`、`~/.codex/skills`、`~/.agents/skills`（POSIX 软链，Windows 受管复制），完整保留用户本地自建技能。
 
 </details>
-
-### 2. 在一台主控中枢机安装插件
-
-```sh
-paseo plugin install git:https://github.com/Scrates1/paseo-fleet.git:plugin
-paseo plugin ls
-```
-
-后续升级插件：
-
-```sh
-paseo plugin update paseo-fleet --yes
-```
-
-### 3. 绑定配置仓库并添加设备
-
-1. 在 Paseo 桌面端或手机端点击侧边栏底部 **「共享配置」**（或命令面板搜索 **`Paseo Fleet`**）。
-2. 进入 **「同步设置」**，填入你的私有配置仓库地址（`https://...` 或 `git@...`）和分支（`main`）并保存。后台自动巡检默认每 **15 分钟**一次（可调 `1–1440` 分钟）。
-3. 在每台目标机器执行：
-   ```sh
-   paseo pair --relay
-   ```
-4. 打开 **「同步设备」→「+ 添加设备」** 粘贴配对链接。设备握手上线后，中枢自动探测模型并完成首次同步。
-   - *全新空机器首次推送？* 出于工作区安全保护，中枢绝不会静默打开 `~` 目录；界面会提示点击 **「初始化目录」**，经你确认一次后再推送。
 
 ---
 

@@ -217,7 +217,7 @@ export function SkillEditorBody({
   }, [confirmDiscardBack, activeDirty]);
 
   const requestClose = () => {
-    if (publish.isRunning) {
+    if (publish.isGitSaving) {
       toast.error(t("skillEdit.busyWaitError"));
       return;
     }
@@ -233,7 +233,7 @@ export function SkillEditorBody({
     return () => {
       closeHandlerRef.current = null;
     };
-  }, [publish.isRunning, activeDirty, onClose, toast]);
+  }, [publish.isGitSaving, activeDirty, onClose, toast]);
 
   const syncableHosts = useMemo(
     () =>

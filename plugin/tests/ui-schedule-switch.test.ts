@@ -6811,3 +6811,200 @@ test('UX Information Density: HostRow hides composite SHA, keeps healthy rows qu
   assert.match(offlineTxt, /上次同步未完成/);
   assert.doesNotMatch(offlineTxt, /旧角色A|Provider 登录状态|da5a043/);
 });
+
+test('Background Sync Non-Blocking Navigation: single-device push and batch sync run in background while switching tabs or closing DeviceManageBody', async () => {
+  const prevLocale = (globalThis as any).__uiHook.locale;
+  (globalThis as any).__uiHook.locale = 'zh-CN';
+  const revNew = '9'.repeat(40);
+  const revOld = '1'.repeat(40);
+  let resolvePush1: ((v: any) => void) | null = null;
+  const cleanups: Array<() => void> = [];
+
+  try {
+    states = [];
+    expectedHookOrder = null;
+    toasts.length = 0;
+    settingsState = {
+      status: 'ready',
+      values: PolicySchema.parse({ repository: TEST_REPO }),
+      revision: 'rev_bg_nav',
+      saving: false,
+      save: async () => true,
+      reload: async () => {},
+    };
+    rpcHandler = (name: string) => {
+      if (name === 'paseoshared.hub.hosts.list') {
+        return {
+          supported: true,
+          self: { serverId: 'srv_self', label: 'hub-host' },
+          hosts: [
+            { registrationId: 'r1', serverId: 'srv_self', label: 'hub-host', status: 'online', isSelf: true },
+          ],
+          hubSource: {
+            repository: TEST_REPO,
+            branch: 'main',
+            sourceRevision: revNew,
+            profiles: [{ id: 'role_a', name: 'Role A', provider: 'codex', model: 'gpt-5.4' }],
+            skills: ['paseo-engineering'],
+            enablePaseoTools: true,
+          },
+        };
+      }
+      if (name === 'paseoshared.observation.list') {
+        return [
+          {
+            serverId: 'srv_self',
+            installedDigest: 'd_old',
+            sourceRevision: revOld,
+            targetRevision: revNew,
+            syncMode: 'hub_push',
+            status: 'applied',
+            lastSyncAt: '2026-12-06T12:00:00Z',
+          },
+        ];
+      }
+      if (name === 'paseoshared.hub.inspect') {
+        return {
+          inspectedAt: '2026-12-07T04:00:00Z',
+          installedDigest: 'd_old',
+          skillMounted: true,
+          mcpEnabled: true,
+          roleStatuses: [
+            {
+              id: 'role_a',
+              name: 'Role A',
+              expectedProvider: 'codex',
+              expectedModel: 'gpt-5.4',
+              installed: true,
+              actualProvider: 'codex',
+              actualModel: 'gpt-5.4',
+              state: 'synced',
+              defaultAvailable: true,
+              autoMatch: null,
+            },
+          ],
+          detectedOverrides: {},
+          blockers: [],
+          catalog: { codex: ['gpt-5.4'] },
+        };
+      }
+      if (name === 'paseoshared.hub.kit.get') {
+        return {
+          ok: true,
+          repository: TEST_REPO,
+          branch: 'main',
+          baseRevision: revNew,
+          effectiveRevision: revNew,
+          writable: true,
+          writableStatus: 'writable',
+          enablePaseoTools: true,
+          profiles: [{ id: 'role_a', name: 'Role A', provider: 'codex', model: 'gpt-5.4' }],
+          skills: [{ name: 'paseo-engineering', skillMd: '# Eng\n', companionFiles: [] }],
+        };
+      }
+      if (name === 'paseoshared.hub.push') {
+        return new Promise((resolve) => {
+          resolvePush1 = resolve;
+        });
+      }
+      return {};
+    };
+
+    // Mount Dashboard on devices tab and let initial effects load hosts + observations
+    let tree = render(Dashboard, { params: { tab: 'devices' } });
+    for (const eff of [...effectCallbacks]) {
+      const fn = eff();
+      if (typeof fn === 'function') cleanups.push(fn);
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    tree = render(Dashboard, { params: { tab: 'devices' } });
+
+    // Open DeviceManageBody for hub-host
+    const openManageBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && /管理|hub-host/.test(textOf(el)),
+    )[0];
+    assert.ok(openManageBtn, 'expected device row pressable');
+    openManageBtn.props.onPress();
+    tree = render(Dashboard, { params: { tab: 'devices' } });
+
+    const detailEl = collect(tree, (el) => el.type?.name === 'DeviceManageBody')[0];
+    assert.ok(detailEl, 'expected DeviceManageBody open');
+
+    // Trigger single-device push (stays in-flight in background until resolvePush1 is called!)
+    detailEl.props.onPush();
+    await new Promise((r) => setTimeout(r, 5));
+    tree = render(Dashboard, { params: { tab: 'devices' } });
+    assert.ok(resolvePush1, 'hubPushRpc should be in-flight');
+
+    // Left rail must immediately show live background sync status ("后台同步中")
+    assert.match(textOf(tree), /后台同步中/);
+
+    // DeviceManageBody requestClose must NOT reject with busyCloseError while push runs in background!
+    let closedCalled = false;
+    const dmCheckStates = states;
+    states = [];
+    const dmTree = render(
+      DeviceManageBody,
+      {
+        ...detailEl.props,
+        busyThis: { operation: 'hub_push', label: '同步中' },
+        onClose: () => {
+          closedCalled = true;
+        },
+      },
+      new Set(['DetailPageLayout', 'ModelConfigForm']),
+    );
+    const detailLayout = collect(dmTree, (el) => el.type?.name === 'DetailPageLayout')[0];
+    detailLayout.props.onBack();
+    assert.equal(closedCalled, true, 'DeviceManageBody back button must close immediately while push continues in background');
+    states = dmCheckStates;
+
+    // Switching left-rail tab to "同步设置" while push is still in-flight MUST SUCCEED with zero busySwitchError!
+    toasts.length = 0;
+    const settingsTabBtn = collect(
+      tree,
+      (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '同步设置',
+    )[0];
+    assert.ok(settingsTabBtn, 'expected 同步设置 tab in rail');
+    settingsTabBtn.props.onPress();
+    tree = render(Dashboard, { params: { tab: 'devices' } });
+
+    assert.equal(
+      toasts.filter(([kind]) => kind === 'error').length,
+      0,
+      `switching tabs during background sync must emit zero error toasts, got: ${JSON.stringify(toasts)}`,
+    );
+    assert.equal(
+      collect(tree, (el) => el.type?.name === 'SettingsView').length,
+      1,
+      'Dashboard must switch to SettingsView immediately while device sync runs in background',
+    );
+    assert.match(textOf(tree), /后台同步中/, 'SettingsView rail must continue showing background sync indicator');
+
+    // Finish background push -> emits completion toast cleanly even after user switched to SettingsView!
+    const resolveFn = resolvePush1 as any;
+    resolvePush1 = null;
+    resolveFn({
+      observation: {
+        serverId: 'srv_self',
+        installedDigest: 'd_new',
+        sourceRevision: revNew,
+        targetRevision: revNew,
+        syncMode: 'hub_push',
+        status: 'applied',
+        lastSyncAt: '2026-12-07T04:01:00Z',
+      },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(
+      toasts.some(([kind, msg]) => kind === 'show' && /hub-host/.test(msg)),
+      `expected background completion toast for hub-host, got: ${JSON.stringify(toasts)}`,
+    );
+  } finally {
+    for (const fn of cleanups) fn();
+    if (resolvePush1) (resolvePush1 as any)({ observation: { serverId: 'srv_self', status: 'applied' } });
+    rpcHandler = null;
+    (globalThis as any).__uiHook.locale = prevLocale;
+  }
+});

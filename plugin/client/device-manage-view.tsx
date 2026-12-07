@@ -217,11 +217,7 @@ export function DeviceManageBody(props: DeviceManageViewProps) {
   }, [confirmDiscardClose, hasUnsaved]);
 
   const requestClose = () => {
-    if (hostLocked) {
-      toast.error(t("deviceDetail.busyCloseError"));
-      return;
-    }
-    if (hasUnsaved) {
+    if (hasUnsaved && busyThis?.operation !== "hub_push") {
       setConfirmDiscardClose(true);
       return;
     }
@@ -233,7 +229,7 @@ export function DeviceManageBody(props: DeviceManageViewProps) {
     return () => {
       closeHandlerRef.current = null;
     };
-  }, [hostLocked, hasUnsaved, onClose, toast]);
+  }, [busyThis, hasUnsaved, onClose]);
 
   const { statusText, statusTone, quietStatusText } = deriveHostStatusPresentation(
     model,

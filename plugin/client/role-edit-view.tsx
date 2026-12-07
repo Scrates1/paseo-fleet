@@ -366,7 +366,7 @@ export function RoleEditBody({
   };
 
   const requestLeave = (action: PendingLeaveAction) => {
-    if (publish.isRunning) {
+    if (publish.isGitSaving) {
       toast.error(t("roleEdit.busyWaitError"));
       return;
     }
@@ -384,7 +384,7 @@ export function RoleEditBody({
     return () => {
       closeHandlerRef.current = null;
     };
-  }, [publish.isRunning, activeDirty, onClose, toast]);
+  }, [publish.isGitSaving, activeDirty, onClose, toast]);
 
   useEffect(() => {
     onDirtyChange?.(activeDirty);

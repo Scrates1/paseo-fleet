@@ -242,6 +242,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
 
   const managedHostDirty = Boolean(
     fleet.managedHost &&
+      fleet.busyMap[fleet.managedHost.serverId]?.operation !== "hub_push" &&
       Object.keys(fleet.overrides[fleet.managedHost.serverId] ?? {}).length > 0,
   );
 
@@ -399,6 +400,10 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
   }
 
   const values = policy.values;
+  const pushingDevicesCount =
+    Object.values(fleet.busyMap).filter((state) => state?.operation === "hub_push").length +
+    (hasAutoAligningHost ? 1 : 0);
+  const backgroundSyncing = fleet.batchBusy || pushingDevicesCount > 0;
   const anyBusy = fleet.batchBusy || publishBusy || Object.keys(fleet.busyMap).length > 0;
   const stats = computeFleetStats(hostModels);
   const {
@@ -557,12 +562,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
       }
       return;
     }
-    if (
-      fleet.publishInFlightRef.current ||
-      fleet.batchBusyRef.current ||
-      policy.saving ||
-      (fleet.managedHost && Boolean(fleet.busyMap[fleet.managedHost.serverId]))
-    ) {
+    if (fleet.publishInFlightRef.current || policy.saving) {
       toast.error(t("nav.busySwitchError"));
       return;
     }
@@ -647,6 +647,17 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
     }
     if (managedTotalCount === 0) {
       return { text: t("surface.sidebarNoDevices"), tone: "neutral", quiet: true };
+    }
+    if (backgroundSyncing) {
+      return {
+        text:
+          fleet.batchBusy && fleet.batchProgress
+            ? fleet.batchProgress
+            : t("surface.fleetSyncingBackground", { count: Math.max(1, pushingDevicesCount) }),
+        tone: "accent",
+        quiet: false,
+        spinning: true,
+      };
     }
     if (attentionCount > 0) {
       return {
@@ -763,14 +774,9 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
             testActionLabel={t("nav.dirtySwitchConfirmA11y")}
             variant="primary"
             size="sm"
-            disabled={anyBusy || policy.saving}
+            disabled={publishBusy || policy.saving}
             onPress={() => {
-              if (
-                fleet.publishInFlightRef.current ||
-                fleet.batchBusyRef.current ||
-                policy.saving ||
-                (fleet.managedHost && Boolean(fleet.busyMap[fleet.managedHost.serverId]))
-              ) {
+              if (fleet.publishInFlightRef.current || policy.saving) {
                 toast.error(t("nav.busySwitchError"));
                 return;
               }
@@ -1330,6 +1336,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
             fleetHealthSummary={fleetHealthSummary}
             syncableTargetsCount={syncableTargets.length}
             batchPushUrgent={batchPushUrgent}
+            backgroundSyncing={backgroundSyncing}
             anyBusy={anyBusy}
             refreshing={fleet.refreshing}
             colors={colors}

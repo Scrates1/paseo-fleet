@@ -36,6 +36,7 @@ export interface KitPublishInvocation {
 export interface KitPublishController {
   state: PublishRunState;
   isRunning: boolean;
+  isGitSaving: boolean;
   isActive: boolean;
   run: (invocation: KitPublishInvocation) => Promise<PublishRunState | null>;
   retryFailed: (targetServerId?: string, allowHomeAnchor?: boolean) => Promise<PublishRunState | null>;
@@ -45,8 +46,8 @@ export interface KitPublishController {
 
 /**
  * Shared publish/sync/retry controller used by RoleEditBody, SkillEditorBody, SettingsView, and Role Reorder.
- * Uses synchronous stateRef + monotonic runGenRef + mountedRef to prevent stale retry closures
- * and ignore late callbacks after reset() or unmount.
+ * Uses synchronous stateRef + monotonic runGenRef + mountedRef to prevent stale retry closures,
+ * while allowing Stage-2 host pushes to finish cleanly in the background if the user switches tabs.
  */
 export function useKitPublishController({
   rpc,
@@ -70,14 +71,14 @@ export function useKitPublishController({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      runGenRef.current++;
     };
   }, []);
 
-  const isCurrentRun = (gen: number) => mountedRef.current && runGenRef.current === gen;
+  const isActiveRun = (gen: number) => runGenRef.current === gen;
+  const isMountedCurrentRun = (gen: number) => mountedRef.current && runGenRef.current === gen;
 
   const commitStateForRun = (gen: number) => (next: PublishRunState) => {
-    if (!isCurrentRun(gen)) return;
+    if (!isMountedCurrentRun(gen)) return;
     stateRef.current = next;
     setState(next);
   };
@@ -88,8 +89,9 @@ export function useKitPublishController({
     invocation: KitPublishInvocation | null,
     overrideToast?: string,
   ) => {
-    if (!isCurrentRun(gen)) return;
+    if (!isActiveRun(gen)) return;
     const failedCount = finalState.hostResults.filter((h) => h.status === "failed").length;
+    const okCount = finalState.hostResults.filter((h) => h.status === "ok").length;
     if (finalState.phase === "done" && failedCount === 0) {
       const msg =
         overrideToast ??
@@ -97,7 +99,16 @@ export function useKitPublishController({
           ? invocation.successToast(finalState)
           : invocation?.successToast);
       if (msg) toast.show(msg);
-      invocation?.onAllSucceeded?.(finalState);
+      if (mountedRef.current) {
+        invocation?.onAllSucceeded?.(finalState);
+      }
+    } else if (!mountedRef.current && finalState.phase === "done" && failedCount > 0) {
+      toast.error(
+        tr("devices.batchPartialFailed", {
+          succeeded: okCount,
+          failed: failedCount,
+        }),
+      );
     }
   };
 
@@ -106,7 +117,16 @@ export function useKitPublishController({
     const gen = ++runGenRef.current;
     lastInvocationRef.current = invocation;
     busyRef.current = true;
-    onPublishBusyChange(true);
+    let gitBusyHeld = Boolean(invocation.publishInput);
+    if (gitBusyHeld) {
+      onPublishBusyChange(true);
+    }
+    const releaseGitBusy = () => {
+      if (gitBusyHeld) {
+        gitBusyHeld = false;
+        onPublishBusyChange(false);
+      }
+    };
     try {
       const finalState = await runKitPublishFlow({
         rpc,
@@ -115,18 +135,20 @@ export function useKitPublishController({
         onPushHost,
         onStateChange: commitStateForRun(gen),
         onGitPublished: (kit, hubSource) => {
-          if (isCurrentRun(gen)) onGitPublished(kit, hubSource);
+          releaseGitBusy();
+          if (isActiveRun(gen)) onGitPublished(kit, hubSource);
         },
         onHostSucceeded: (sid) => {
-          if (isCurrentRun(gen)) invocation.onHostSucceeded?.(sid);
+          if (isActiveRun(gen)) invocation.onHostSucceeded?.(sid);
         },
         t: tr,
       });
+      releaseGitBusy();
       handleSuccessIfClean(gen, finalState, invocation);
       return finalState;
     } finally {
+      releaseGitBusy();
       busyRef.current = false;
-      onPublishBusyChange(false);
     }
   }
 
@@ -138,7 +160,6 @@ export function useKitPublishController({
     const gen = ++runGenRef.current;
     const inv = lastInvocationRef.current;
     busyRef.current = true;
-    onPublishBusyChange(true);
     try {
       const finalState = await retryFailedHostPushes({
         currentState: stateRef.current,
@@ -147,7 +168,7 @@ export function useKitPublishController({
         onPushHost,
         onStateChange: commitStateForRun(gen),
         onHostSucceeded: (sid) => {
-          if (isCurrentRun(gen)) inv?.onHostSucceeded?.(sid);
+          if (isActiveRun(gen)) inv?.onHostSucceeded?.(sid);
         },
         t: tr,
       });
@@ -160,7 +181,6 @@ export function useKitPublishController({
       return finalState;
     } finally {
       busyRef.current = false;
-      onPublishBusyChange(false);
     }
   }
 
@@ -169,7 +189,16 @@ export function useKitPublishController({
     if (!inv || busyRef.current) return null;
     const gen = ++runGenRef.current;
     busyRef.current = true;
-    onPublishBusyChange(true);
+    let gitBusyHeld = Boolean(inv.publishInput);
+    if (gitBusyHeld) {
+      onPublishBusyChange(true);
+    }
+    const releaseGitBusy = () => {
+      if (gitBusyHeld) {
+        gitBusyHeld = false;
+        onPublishBusyChange(false);
+      }
+    };
     try {
       const finalState = await runKitPublishFlow({
         rpc,
@@ -178,13 +207,15 @@ export function useKitPublishController({
         onPushHost,
         onStateChange: commitStateForRun(gen),
         onGitPublished: (kit, hubSource) => {
-          if (isCurrentRun(gen)) onGitPublished(kit, hubSource);
+          releaseGitBusy();
+          if (isActiveRun(gen)) onGitPublished(kit, hubSource);
         },
         onHostSucceeded: (sid) => {
-          if (isCurrentRun(gen)) inv.onHostSucceeded?.(sid);
+          if (isActiveRun(gen)) inv.onHostSucceeded?.(sid);
         },
         t: tr,
       });
+      releaseGitBusy();
       handleSuccessIfClean(
         gen,
         finalState,
@@ -193,8 +224,8 @@ export function useKitPublishController({
       );
       return finalState;
     } finally {
+      releaseGitBusy();
       busyRef.current = false;
-      onPublishBusyChange(false);
     }
   }
 
@@ -208,6 +239,7 @@ export function useKitPublishController({
   return {
     state,
     isRunning: state.phase === "running",
+    isGitSaving: state.phase === "running" && state.withGit && state.gitStatus === "running",
     isActive: state.phase !== "idle",
     run,
     retryFailed,

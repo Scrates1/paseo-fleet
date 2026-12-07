@@ -21,6 +21,7 @@ export interface FleetHealthSummary {
   text: string;
   tone: BadgeTone;
   quiet: boolean;
+  spinning?: boolean;
 }
 
 export interface WorkspaceNavChromeProps {
@@ -29,6 +30,7 @@ export interface WorkspaceNavChromeProps {
   fleetHealthSummary: FleetHealthSummary;
   syncableTargetsCount: number;
   batchPushUrgent: boolean;
+  backgroundSyncing?: boolean;
   anyBusy: boolean;
   refreshing: boolean;
   colors: PluginTheme["colors"];
@@ -46,6 +48,7 @@ export function WorkspaceNavRail({
   fleetHealthSummary,
   syncableTargetsCount,
   batchPushUrgent,
+  backgroundSyncing = false,
   anyBusy,
   refreshing,
   colors,
@@ -104,12 +107,24 @@ export function WorkspaceNavRail({
               )}
             </Pressable>
           </View>
-          <StatusIndicator
-            text={fleetHealthSummary.text}
-            tone={fleetHealthSummary.tone}
-            quietText={fleetHealthSummary.quiet}
-            colors={colors}
-          />
+          {fleetHealthSummary.spinning ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <ActivityIndicator size="small" color={colors.accent} />
+              <Text
+                numberOfLines={1}
+                style={{ fontSize: 12, fontWeight: "600", color: colors.accent }}
+              >
+                {fleetHealthSummary.text}
+              </Text>
+            </View>
+          ) : (
+            <StatusIndicator
+              text={fleetHealthSummary.text}
+              tone={fleetHealthSummary.tone}
+              quietText={fleetHealthSummary.quiet}
+              colors={colors}
+            />
+          )}
         </View>
 
         {/* Workspace Group */}
@@ -257,15 +272,19 @@ export function WorkspaceNavRail({
         </View>
       </View>
 
-      {/* Bottom contextual sync button (only shown when devices need sync) */}
-      {syncableTargetsCount > 0 && batchPushUrgent && (
+      {/* Bottom contextual sync button (shown when devices need sync or are actively syncing in background) */}
+      {(backgroundSyncing || (syncableTargetsCount > 0 && batchPushUrgent)) && (
         <View style={{ paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
           <ActionButton
-            label={t("nav.syncAllButton", { count: syncableTargetsCount })}
+            label={
+              backgroundSyncing
+                ? t("nav.syncingInBackground")
+                : t("nav.syncAllButton", { count: syncableTargetsCount })
+            }
             testActionLabel={t("nav.railSyncAllA11y")}
-            variant="primary"
+            variant={backgroundSyncing ? "secondary" : "primary"}
             size="sm"
-            disabled={anyBusy}
+            disabled={anyBusy || backgroundSyncing}
             onPress={onBatchPush}
             colors={colors}
           />
@@ -322,12 +341,24 @@ export function WorkspaceCompactBar({
           <Text style={{ fontSize: 16, fontWeight: "700", color: colors.foreground }}>
             {t("surface.workspaceName")}
           </Text>
-          <StatusIndicator
-            text={fleetHealthSummary.text}
-            tone={fleetHealthSummary.tone}
-            quietText={fleetHealthSummary.quiet}
-            colors={colors}
-          />
+          {fleetHealthSummary.spinning ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <ActivityIndicator size="small" color={colors.accent} />
+              <Text
+                numberOfLines={1}
+                style={{ fontSize: 12, fontWeight: "600", color: colors.accent }}
+              >
+                {fleetHealthSummary.text}
+              </Text>
+            </View>
+          ) : (
+            <StatusIndicator
+              text={fleetHealthSummary.text}
+              tone={fleetHealthSummary.tone}
+              quietText={fleetHealthSummary.quiet}
+              colors={colors}
+            />
+          )}
         </View>
         <ActionButton
           label={refreshing ? t("nav.refreshing") : t("nav.refresh")}

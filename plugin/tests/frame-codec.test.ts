@@ -27,13 +27,18 @@ test("Chinese and >4KB payload round trip with terminal noise", () => {
 });
 
 function runPython(...args: string[]) {
+  const options = {
+    encoding: "utf8" as const,
+    env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" },
+  };
+  const flags = ["-X", "utf8", "-B"];
   for (const executable of [process.env.PYTHON, "python", "python3"]) {
     if (!executable) continue;
-    const result = spawnSync(executable, ["-X", "utf8", "-B", ...args], {
-      encoding: "utf8",
-      env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" },
-    });
-    if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue;
+    const probe = spawnSync(executable, [...flags, "-c", "pass"], options);
+    if ((probe.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue;
+    if (probe.error) throw probe.error;
+    if (probe.status !== 0) continue;
+    const result = spawnSync(executable, [...flags, ...args], options);
     if (result.error) throw result.error;
     return result;
   }

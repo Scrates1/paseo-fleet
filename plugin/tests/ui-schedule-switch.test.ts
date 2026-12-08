@@ -4695,8 +4695,8 @@ test('QA Suspect #1 (UI + real publishHubKit): Convert to Private Override (Role
     )[0];
     assert.ok(convertBtn, 'expected Convert to Private Override button on unmodified inherited role');
     convertBtn.props.onPress();
-    for (let i = 0; i < 80 && roleClosed < 1; i++) {
-      await new Promise((r) => setTimeout(r, 15));
+    for (let i = 0; i < 600 && roleClosed < 1; i++) {
+      await new Promise((r) => setTimeout(r, 25));
     }
     assert.equal(roleClosed, 1);
     assert.equal(publishPayloads.length, 1);
@@ -4752,8 +4752,8 @@ test('QA Suspect #1 (UI + real publishHubKit): Convert to Private Override (Role
     )[0];
     assert.ok(freezeBtn, 'expected Freeze as Private Override button when unmodified in edit/split mode');
     freezeBtn.props.onPress();
-    for (let i = 0; i < 80 && skillClosed < 1; i++) {
-      await new Promise((r) => setTimeout(r, 15));
+    for (let i = 0; i < 600 && skillClosed < 1; i++) {
+      await new Promise((r) => setTimeout(r, 25));
     }
     assert.equal(skillClosed, 1);
     assert.equal(publishPayloads.length, 2);

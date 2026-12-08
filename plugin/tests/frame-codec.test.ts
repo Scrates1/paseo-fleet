@@ -143,6 +143,12 @@ test("production Windows push launcher doubles quotes, excludes store aliases, e
   assert.equal(l.platform, "win32");
   const ps = Buffer.from(l.args[3], "base64").toString("utf16le");
   assert.match(ps, /b64decode\(''/);
+  const codeMatch = /^\$code='([\s\S]*?)'; \$candidates=/.exec(ps);
+  assert.ok(codeMatch, "Expected embedded $code wrapper in Windows push launcher");
+  const pyWrapper = codeMatch[1].replace(/''/g, "'").replace(/\nexec\(out\)\s*$/, "\nimport sys;sys.stdout.buffer.write(out)\n");
+  const decompressed = spawnSync("python3", ["-B", "-c", pyWrapper], { encoding: "utf8" });
+  assert.equal(decompressed.status, 0, decompressed.stderr);
+  assert.match(decompressed.stdout, /threading\.Timer\(240,/);
   assert.match(ps, /WindowsApps/);
   assert.match(ps, /-notmatch/);
   assert.equal(/[^\x00-\x7f]/.test(ps), false);

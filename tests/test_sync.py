@@ -9,6 +9,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if sys.path[:1] != [str(REPO_ROOT)]:
+    if str(REPO_ROOT) in sys.path:
+        sys.path.remove(str(REPO_ROOT))
+    sys.path.insert(0, str(REPO_ROOT))
+
 import sync
 
 

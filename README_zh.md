@@ -256,16 +256,18 @@ python3 -B scripts/check_code_health.py verify --repo .
 node scripts/sync-embedded-sync-py.mjs --check
 
 # 3. 校验多文件版本号与 CHANGELOG.md 元数据一致性
-python3 scripts/release_tool.py verify --repo .
+python3 -B scripts/release_tool.py verify --repo .
 
 # 4. 运行 Python 目标机适配器与仓库门禁测试
 python3 -B -m unittest discover -s tests -p "test_*.py" -v
 
-# 5. 运行 TypeScript 严格静态类型检查与插件全量测试（需 Node >= 22.6）
-#    本机已安装 Paseo runtime 时自动复用；无 Paseo 环境请先执行：
-#    npm --prefix plugin install --no-save
-npm --prefix plugin run typecheck
+# 5. 运行插件全量测试与 TypeScript 严格静态类型检查（需 Node >= 22.6）
+#    `node --experimental-strip-types --test` 可零安装直接复用本机已安装的 Paseo runtime；
+#    `npm --prefix plugin run typecheck`（`tsc --noEmit`）需先执行一次：
+#    `npm --prefix plugin install --no-save --no-package-lock`
 node --experimental-strip-types --test plugin/tests/*.test.ts
+npm --prefix plugin install --no-save --no-package-lock
+npm --prefix plugin run typecheck
 
 # 6. 格式检查
 git diff --check

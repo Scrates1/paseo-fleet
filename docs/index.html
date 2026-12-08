@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Paseo Fleet — One Hub. Every Paseo Host. Zero Target Setup.</title>
-  <meta name="description" content="Pure Hub-First, Zero-Git multi-host agent profile and multi-runtime skill manager for Paseo. Install on 1 Hub host and sync across Linux, Windows, and macOS over E2EE." />
-  <meta property="og:title" content="Paseo Fleet — Pure Hub-First Multi-Host Agent Config Studio" />
-  <meta property="og:description" content="Install once on your Hub host. Visually manage Agent Roles & multi-runtime Skills and push over Paseo E2EE to every machine — zero Git, zero deploy keys, zero plugins on target hosts." />
+  <meta name="description" content="Install once on one main Paseo machine to visually manage Agent Roles and multi-tool Skills, and sync automatically across Linux, Windows, and macOS — zero Git or plugins on other PCs." />
+  <meta property="og:title" content="Paseo Fleet — Edit AI Roles &amp; Skills Once. Auto-Sync Every Machine." />
+  <meta property="og:description" content="Install once on your main machine. Visually manage Agent Roles &amp; Skills in Paseo and sync automatically across Linux, Windows, and macOS — zero Git, zero SSH keys, zero plugins on target PCs." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://scrates1.github.io/paseo-fleet/" />
   <meta property="og:image" content="https://scrates1.github.io/paseo-fleet/assets/paseo-fleet-hero.png" />
@@ -945,7 +945,7 @@
       <nav class="nav-links">
         <a href="#demo" data-i18n="nav_demo">Watch Video</a>
         <a href="#studio" data-i18n="nav_studio">Live Studio</a>
-        <a href="#architecture" data-i18n="nav_arch">Architecture</a>
+        <a href="#architecture" data-i18n="nav_arch">Why Paseo Fleet</a>
         <a href="#quickstart" data-i18n="nav_quick">Quick Start</a>
       </nav>
 
@@ -966,8 +966,8 @@
   <main id="top" class="container">
     <noscript>
       <div style="margin-top:20px; padding:12px 16px; border-radius:10px; background:rgba(224,122,60,0.12); border:1px solid rgba(224,122,60,0.4); font-size:13.5px; color:var(--fg); display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
-        <span>当前为静态文件沙箱预览（脚本已禁用，「中文」切换与交互演练需在浏览器标签页运行）。</span>
-        <a class="btn sm primary" href="https://scrates1.github.io/paseo-fleet/?lang=zh" target="_blank" rel="noopener">在浏览器打开中文交互版 ↗</a>
+        <span>Static preview mode (JavaScript is disabled — open in a browser tab for the live interactive Studio and language switcher).</span>
+        <a class="btn sm primary" href="https://scrates1.github.io/paseo-fleet/" target="_blank" rel="noopener">Open Live Studio ↗</a>
       </div>
     </noscript>
     <section class="hero">
@@ -1014,9 +1014,9 @@
     <!-- CINEMA VIDEO SHOWCASE -->
     <section id="demo" class="block">
       <div class="sec-head">
-        <div class="sec-kicker" data-i18n="demo_kicker">16-SECOND PRODUCT FILM · 1080P VP9</div>
-        <h2 class="sec-title" data-i18n="demo_title">See the Entire Hub-to-Fleet Workflow in Motion</h2>
-        <p class="sec-sub" data-i18n="demo_sub">From private Git source of truth to per-host model auto-adaptation, live split Markdown skill authoring, and parallel E2EE push.</p>
+        <div class="sec-kicker" data-i18n="demo_kicker">16-SECOND DEMO</div>
+        <h2 class="sec-title" data-i18n="demo_title">See How It Works in 16 Seconds</h2>
+        <p class="sec-sub" data-i18n="demo_sub">Edit roles and skills in one place, back them up to your private Git repo, and sync every online computer at once.</p>
       </div>
 
       <div class="cinema-frame">
@@ -1029,20 +1029,20 @@
       </div>
 
       <div class="chapter-bar" id="chapterBar">
-        <button class="chapter-btn active" type="button" data-seek="0.2"><span class="chapter-num">01</span> <span data-i18n="ch1">E2EE Topology</span></button>
-        <button class="chapter-btn" type="button" data-seek="3.5"><span class="chapter-num">02</span> <span data-i18n="ch2">Roles &amp; Adaptation</span></button>
-        <button class="chapter-btn" type="button" data-seek="7.1"><span class="chapter-num">03</span> <span data-i18n="ch3">Split Skills Studio</span></button>
-        <button class="chapter-btn" type="button" data-seek="10.9"><span class="chapter-num">04</span> <span data-i18n="ch4">CAS + E2EE Push</span></button>
-        <button class="chapter-btn" type="button" data-seek="14.2"><span class="chapter-num">05</span> <span data-i18n="ch5">1-Command Install</span></button>
+        <button class="chapter-btn active" type="button" data-seek="0.2"><span class="chapter-num">01</span> <span data-i18n="ch1">One-to-All Sync</span></button>
+        <button class="chapter-btn" type="button" data-seek="3.5"><span class="chapter-num">02</span> <span data-i18n="ch2">Roles &amp; Auto Model</span></button>
+        <button class="chapter-btn" type="button" data-seek="7.1"><span class="chapter-num">03</span> <span data-i18n="ch3">Split Skill Editor</span></button>
+        <button class="chapter-btn" type="button" data-seek="10.9"><span class="chapter-num">04</span> <span data-i18n="ch4">1-Click Sync</span></button>
+        <button class="chapter-btn" type="button" data-seek="14.2"><span class="chapter-num">05</span> <span data-i18n="ch5">1-Line Install</span></button>
       </div>
     </section>
 
     <!-- INTERACTIVE STUDIO SIMULATOR -->
     <section id="studio" class="block">
       <div class="sec-head">
-        <div class="sec-kicker" data-i18n="studio_kicker">INTERACTIVE PLAYGROUND · NO INSTALL REQUIRED</div>
-        <h2 class="sec-title" data-i18n="studio_title">Test-Drive Paseo Fleet Studio Right Here</h2>
-        <p class="sec-sub" data-i18n="studio_sub">Switch default models to watch per-host auto-adaptation react live, edit Markdown skills with split preview, inspect declared <code>skill_targets</code> runtimes, and click Save &amp; Sync to run a two-stage atomic push.</p>
+        <div class="sec-kicker" data-i18n="studio_kicker">LIVE PLAYGROUND · REAL PASEO UI</div>
+        <h2 class="sec-title" data-i18n="studio_title">Try the Interface Right in Your Browser</h2>
+        <p class="sec-sub" data-i18n="studio_sub">Switch models, edit a Markdown skill side-by-side, and click Save &amp; Sync to feel the daily workflow.</p>
       </div>
 
       <div class="studio-shell">
@@ -1077,7 +1077,7 @@
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
                   <span data-i18n="tab_roles">Agent Roles</span>
                 </span>
-                <span class="rail-count">3</span>
+                <span class="rail-count" id="simRolesCount">9</span>
               </button>
               <button class="rail-btn" type="button" data-tab="skills">
                 <span class="rail-btn-left">
@@ -1118,24 +1118,24 @@
             </div>
 
             <div class="studio-content" id="simCanvas">
-              <div class=" studio-grid-2">
+              <div class="studio-grid-2">
                 <div>
-                  <div style="font-size:12.5px; font-weight:600; margin-bottom:7px;">默认配置 / Default Configuration</div>
+                  <div style="font-size:12.5px; font-weight:600; margin-bottom:7px;">Default Configuration</div>
                   <div class="panel-card">
                     <div class="form-row"><span class="form-label">AI Provider</span><strong style="font-size:13px;">Codex</strong></div>
-                    <div class="form-row"><span class="form-label">Model</span><strong style="font-size:13px;">gpt-5.3-codex</strong></div>
+                    <div class="form-row"><span class="form-label">Model</span><strong style="font-size:13px;">gpt-5.4</strong></div>
                     <div class="form-row"><span class="form-label">Permission Mode</span><strong style="font-size:13px;">Auto-review</strong></div>
                     <div class="form-row"><span class="form-label">Thinking Effort</span><strong style="font-size:13px;">High</strong></div>
                   </div>
                 </div>
                 <div>
                   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:7px;">
-                    <span style="font-size:12.5px; font-weight:600;">运行在 / Running On</span>
+                    <span style="font-size:12.5px; font-weight:600;">Running On Devices</span>
                     <span style="font-size:12px; color:var(--fg-muted);">3 online devices</span>
                   </div>
                   <div class="panel-card">
-                    <div class="host-row"><div class="host-top"><span class="host-name"><span class="dot green"></span><span>hub-workstation</span><span class="tag muted">中枢</span></span><span style="font-size:12px; color:var(--fg-muted);">Follows default</span></div><div class="host-meta">Codex · gpt-5.3-codex</div></div>
-                    <div class="host-row"><div class="host-top"><span class="host-name"><span class="dot green"></span><span>dev-win11</span></span><span style="font-size:12px; color:var(--fg-muted);">Follows default</span></div><div class="host-meta">Codex · gpt-5.3-codex</div></div>
+                    <div class="host-row"><div class="host-top"><span class="host-name"><span class="dot green"></span><span>hub-workstation</span><span class="tag muted">Hub</span></span><span style="font-size:12px; color:var(--fg-muted);">Follows default</span></div><div class="host-meta">Codex · gpt-5.4</div></div>
+                    <div class="host-row"><div class="host-top"><span class="host-name"><span class="dot green"></span><span>dev-win11</span></span><span style="font-size:12px; color:var(--fg-muted);">Follows default</span></div><div class="host-meta">Codex · gpt-5.4</div></div>
                     <div class="host-row"><div class="host-top"><span class="host-name"><span class="dot amber"></span><span>intranet-ubuntu</span></span><span style="font-size:12px; color:var(--amber); font-weight:600;">Custom config</span></div><div class="host-meta">Custom · Codex / gpt-5.2</div></div>
                   </div>
                 </div>
@@ -1157,41 +1157,41 @@
     <!-- ARCHITECTURE & COMPARISON -->
     <section id="architecture" class="block">
       <div class="sec-head">
-        <div class="sec-kicker" data-i18n="arch_kicker">ENGINEERED FOR REAL MULTI-MACHINE FLEETS</div>
-        <h2 class="sec-title" data-i18n="arch_title">Why Pure Hub-First Beats Dotfile Managers</h2>
-        <p class="sec-sub" data-i18n="arch_sub">Designed specifically for heterogeneous Linux, Windows, and intranet environments where target machines shouldn't hold Git credentials or background cron jobs.</p>
+        <div class="sec-kicker" data-i18n="arch_kicker">WHY NOT MANUAL COPY OR DOTFILES</div>
+        <h2 class="sec-title" data-i18n="arch_title">Skip Repeating Setup on Every Computer</h2>
+        <p class="sec-sub" data-i18n="arch_sub">Home PC, office laptop, or air-gapped intranet box — if Paseo connects, your roles and skills stay in sync.</p>
       </div>
 
       <div class="bento">
         <div class="bento-card">
           <div class="bento-icon">⚡</div>
-          <div class="bento-title" data-i18n="f1_t">Zero Target Dependencies</div>
-          <div class="bento-desc" data-i18n="f1_d">Target hosts need zero plugins, zero Git binaries, zero SSH deploy keys, and zero scheduled tasks. The Hub bundles <code>sync.py</code> and streams compressed snapshots over Paseo's native E2EE channel.</div>
+          <div class="bento-title" data-i18n="f1_t">Nothing to Set Up on Other PCs</div>
+          <div class="bento-desc" data-i18n="f1_d">Other machines need zero plugins, zero Git, and zero SSH keys. Your main host streams compressed updates directly over Paseo's encrypted channel.</div>
         </div>
         <div class="bento-card">
           <div class="bento-icon">🧠</div>
-          <div class="bento-title" data-i18n="f2_t">Per-Host Model Auto-Adaptation</div>
-          <div class="bento-desc" data-i18n="f2_d">Intranet host missing <code>gpt-5.4</code>? Paseo Fleet probes each host's available providers and silently falls back via <code>fallbackModels</code>, writing overrides strictly to local <code>host.json</code> without polluting Git.</div>
+          <div class="bento-title" data-i18n="f2_t">Different Models per PC? Auto-Adapted</div>
+          <div class="bento-desc" data-i18n="f2_d">Intranet box missing <code>gpt-5.4</code>? Paseo Fleet checks available models on each machine and falls back automatically in local <code>host.json</code> without touching Git.</div>
         </div>
         <div class="bento-card">
           <div class="bento-icon">❖</div>
-          <div class="bento-title" data-i18n="f3_t">4-Runtime Skill Mirroring</div>
-          <div class="bento-desc" data-i18n="f3_d">Sync full skill folders (<code>SKILL.md</code>, <code>scripts/</code> with POSIX <code>0700 +x</code>, <code>references/</code>) simultaneously across Paseo, Antigravity, Codex, and <code>~/.agents/skills</code> via <code>skill_targets</code>.</div>
+          <div class="bento-title" data-i18n="f3_t">One Skill Folder, 4 AI Tools</div>
+          <div class="bento-desc" data-i18n="f3_d">Sync full skill folders (<code>SKILL.md</code>, executable <code>scripts/</code>, <code>references/</code>) simultaneously to Paseo, Antigravity, Codex, and <code>~/.agents/skills</code>.</div>
         </div>
         <div class="bento-card">
           <div class="bento-icon">🔒</div>
-          <div class="bento-title" data-i18n="f4_t">Two-Stage Atomic CAS Publish</div>
-          <div class="bento-desc" data-i18n="f4_d">Every edit commits in an isolated Hub workspace using compare-and-swap optimistic locking (never <code>--force</code>), then pushes in parallel to online hosts. Partial failures are reported per host.</div>
+          <div class="bento-title" data-i18n="f4_t">Private Git Backup + Parallel Push</div>
+          <div class="bento-desc" data-i18n="f4_d">Every save commits cleanly to your own private Git repo (with conflict protection, never <code>--force</code>) and pushes to all online devices in parallel.</div>
         </div>
         <div class="bento-card">
           <div class="bento-icon">✨</div>
-          <div class="bento-title" data-i18n="f5_t">Layered Upstream Inheritance (extends)</div>
+          <div class="bento-title" data-i18n="f5_t">Ready-Made Starter Pack + Your Own</div>
           <div class="bento-desc" data-i18n="f5_d">Start with <code>Scrates1/paseo-engineering</code> (8 roles &amp; 4 engineering skills) out of the box. Untouched items auto-upgrade with upstream; add your own private items or tweak any item anytime.</div>
         </div>
         <div class="bento-card">
           <div class="bento-icon">🪟</div>
-          <div class="bento-title" data-i18n="f6_t">Native Bilingual UI &amp; Cross-Platform Transport</div>
-          <div class="bento-desc" data-i18n="f6_d">Follows Paseo's native English &amp; Simplified Chinese locale in real time, and ships hardened Linux, macOS, and Windows ConPTY 28 KB framed stdin streaming with zero target plugins.</div>
+          <div class="bento-title" data-i18n="f6_t">Works Across Linux, Windows &amp; macOS</div>
+          <div class="bento-desc" data-i18n="f6_d">Follows Paseo's English &amp; Chinese UI automatically and syncs reliably across Linux, macOS, and Windows terminals.</div>
         </div>
       </div>
 
@@ -1287,7 +1287,7 @@
           <thead>
             <tr>
               <th data-i18n="mix_h1">What You Want to Do</th>
-              <th data-i18n="mix_h2">How to Do It in UI</th>
+              <th data-i18n="mix_h2">How to Do It in Paseo Fleet UI</th>
               <th class="hl" data-i18n="mix_h3">Where It Lives &amp; When Upstream Updates</th>
             </tr>
           </thead>
@@ -1305,10 +1305,10 @@
             <tr>
               <td><strong data-i18n="mix_3a">Tweak one inherited role / skill</strong></td>
               <td><span class="tag accent" data-i18n="mix_3b_tag">Private Override</span> <span data-i18n="mix_3b">Edit &amp; save directly</span></td>
-              <td class="hl" data-i18n="mix_3c">Only that 1 item is saved to your repo · All other items still auto-update (Reset anytime)</td>
+              <td class="hl" data-i18n="mix_3c">Only that 1 item is saved to your repo · Other items still auto-update (Reset anytime)</td>
             </tr>
             <tr>
-              <td><strong data-i18n="mix_4a">Different model on one machine / Hide unused item</strong></td>
+              <td><strong data-i18n="mix_4a">Different model on 1 PC / Hide unused item</strong></td>
               <td data-i18n="mix_4b">Pick under Running On · or click Hide Upstream Item</td>
               <td class="hl" data-i18n="mix_4c">Per-device model stays in local host.json without detaching from upstream</td>
             </tr>
@@ -1322,7 +1322,7 @@
           <div class="sec-kicker" style="margin-bottom:6px;" data-i18n="comp_kicker">BUILT-IN DEFAULT UPSTREAM TEMPLATE</div>
           <h3 style="font-size:22px; font-weight:800; margin-bottom:8px;" data-i18n="comp_title">Inherits paseo-engineering Out of the Box</h3>
           <p style="font-size:14.5px; color:var(--fg-muted);" data-i18n="comp_desc">
-            <strong>Scrates1/paseo-engineering</strong> ships standard EN &amp; 中文 manifests (8 multi-agent roles &amp; 4 engineering skills: <code>paseo-engineering</code>, <code>repo-hardening</code>, <code>oss-showcase</code>, and <code>release-engineering</code>) as Paseo Fleet's default upstream base (<code>extends</code>). Receive battle-tested multi-agent workflows, repo hardening, open-source showcase docs &amp; demos, and release skills automatically across every machine — and override or hide any item privately anytime.
+            <strong>Scrates1/paseo-engineering</strong> ships standard English &amp; Simplified Chinese manifests (8 multi-agent roles &amp; 4 engineering skills: <code>paseo-engineering</code>, <code>repo-hardening</code>, <code>oss-showcase</code>, and <code>release-engineering</code>) as Paseo Fleet's default upstream base (<code>extends</code>). Receive battle-tested multi-agent workflows, repo hardening, open-source showcase docs &amp; demos, and release skills automatically across every machine — and override or hide any item privately anytime.
           </p>
         </div>
         <a class="btn primary" href="https://github.com/Scrates1/paseo-engineering" target="_blank" rel="noopener" data-i18n="comp_btn">Explore paseo-engineering ↗</a>
@@ -1337,7 +1337,7 @@
       </div>
       <div class="foot-links">
         <a href="https://github.com/Scrates1/paseo-fleet" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/Scrates1/paseo-fleet/blob/main/README_zh.md" target="_blank" rel="noopener">中文文档</a>
+        <a href="https://github.com/Scrates1/paseo-fleet/blob/main/README_zh.md" target="_blank" rel="noopener" data-i18n="foot_zh_doc">Chinese Docs</a>
         <a href="https://github.com/Scrates1/paseo-fleet/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
         <a href="https://github.com/Scrates1/paseo-fleet/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
       </div>
@@ -1459,9 +1459,10 @@
         mix_4c: "Per-device model stays in local host.json without detaching from upstream",
         comp_kicker: "BUILT-IN DEFAULT UPSTREAM TEMPLATE",
         comp_title: "Inherits paseo-engineering Out of the Box",
-        comp_desc: "<strong>Scrates1/paseo-engineering</strong> ships standard EN &amp; 中文 manifests (8 multi-agent roles &amp; 4 engineering skills: <code>paseo-engineering</code>, <code>repo-hardening</code>, <code>oss-showcase</code>, and <code>release-engineering</code>) as Paseo Fleet's default upstream base (<code>extends</code>). Receive battle-tested multi-agent workflows, repo hardening, open-source showcase docs &amp; demos, and release skills automatically across every machine — and override or hide any item privately anytime.",
+        comp_desc: "<strong>Scrates1/paseo-engineering</strong> ships standard English &amp; Simplified Chinese manifests (8 multi-agent roles &amp; 4 engineering skills: <code>paseo-engineering</code>, <code>repo-hardening</code>, <code>oss-showcase</code>, and <code>release-engineering</code>) as Paseo Fleet's default upstream base (<code>extends</code>). Receive battle-tested multi-agent workflows, repo hardening, open-source showcase docs &amp; demos, and release skills automatically across every machine — and override or hide any item privately anytime.",
         comp_btn: "Explore paseo-engineering ↗",
         foot_lic: "Apache-2.0 Open Source · Built by Scrates1",
+        foot_zh_doc: "Chinese Docs",
       },
       zh: {
         nav_demo: "演示视频",
@@ -1578,6 +1579,7 @@
         comp_desc: "<strong>Scrates1/paseo-engineering</strong> 根目录原生提供标准中英文 <code>profiles.json</code>（内置 8 个多 Agent 角色与 4 项工程技能：<code>paseo-engineering</code>、<code>repo-hardening</code>、<code>oss-showcase</code>、<code>release-engineering</code>），作为 Paseo Fleet 默认上游基础仓（<code>extends</code>）。多 Agent 协作流、仓库规范加固、开源文档官网与演示制作及供应链发版技能随上游自动更新到每一台机器，也可随时按条目转为私有覆写或隐藏。",
         comp_btn: "探索 paseo-engineering ↗",
         foot_lic: "Apache-2.0 开源协议 · Scrates1 出品",
+        foot_zh_doc: "中文文档",
       },
     };
 
@@ -1656,6 +1658,36 @@
     }
 
     /* ==================== 1:1 PASEO NATIVE STUDIO SIMULATOR ==================== */
+    const UPSTREAM_PASEO_ENG_EN = `---\nname: paseo-engineering\ndescription: Root-cause triage, isolated worktrees & cross-model review\n---\n\n# Paseo Engineering Workflow\n\n## Companion Files\n- \`scripts/flow.py\` — Deterministic multi-agent gatekeeper state machine\n- \`references/\` — Triage, isolated worktree, red-team & merge protocols\n\n## Guardrails\n- Isolate each worker in a dedicated managed worktree\n- Require cross-family reviewer verification before merge\n- Mirror skills across Paseo, Antigravity, Codex & .agents`;
+    const UPSTREAM_PASEO_ENG_ZH = `---\nname: paseo-engineering\ndescription: 根因诊断分流、独立 Worktree 隔离开发与跨模型审查工作流\n---\n\n# Paseo Engineering 工作流\n\n## 附属文件清单\n- \`scripts/flow.py\` — 确定性多 Agent 守门员状态机\n- \`references/\` — 本质诊断、隔离开发、红队证伪与串行合入规范\n\n## 核心红线\n- 每个执行员在独立受管 Worktree 中隔离开发\n- 合入前强制跨模型家族独立审查\n- 同步挂载至 Paseo、Antigravity、Codex 与 .agents`;
+
+    const UPSTREAM_REPO_HARDENING_EN = `---\nname: repo-hardening\ndescription: Repository standardization, code-health ratchets, CI SHA pinning & branch rulesets\n---\n\n# Repo Hardening Workflow\n\n## Companion Files\n- \`references/stack-checks.md\` — Polyglot linter, typecheck & CI matrix templates\n- \`scripts/check_privacy.py\` — Cross-platform secret, token & private-path leak scan\n- \`scripts/check_code_health.py\` — Layer DAG, complexity budgets & \`code-health.json\` ratchet\n- \`scripts/sync_branch_rules.py\` — Idempotent two-layer GitHub branch protection rulesets`;
+    const UPSTREAM_REPO_HARDENING_ZH = `---\nname: repo-hardening\ndescription: 企业级仓库标准化、代码健康棘轮、CI 供应链加固与双层分支保护规则集\n---\n\n# 仓库规范加固工作流\n\n## 附属文件清单\n- \`references/stack-checks.md\` — 多语言静态检查、类型校验与 CI 门禁矩阵参考\n- \`scripts/check_privacy.py\` — 跨平台本机路径、内网地址与敏感凭据隐私扫描\n- \`scripts/check_code_health.py\` — 架构分层 DAG、复杂度预算与 \`code-health.json\` 棘轮校验\n- \`scripts/sync_branch_rules.py\` — 幂等同步防死锁双层 GitHub 分支保护规则集`;
+
+    const UPSTREAM_OSS_SHOWCASE_EN = `---\nname: oss-showcase\ndescription: Plain-language bilingual READMEs, 1:1 interactive GitHub Pages studio & 1080p launch video\n---\n\n# OSS Showcase Workflow\n\n## Companion Files\n- \`references/web-and-typography.md\` — 1:1 interactive Studio & zh-CN typography\n- \`references/media-pipeline.md\` — 1080p VP9 video & animated WebP pipeline\n- \`scripts/verify_showcase.py\` — I18N key parity, local assets & link checks`;
+    const UPSTREAM_OSS_SHOWCASE_ZH = `---\nname: oss-showcase\ndescription: 平实中英双语 README、1:1 交互式官网工作台与 1080p 高清产品演示视频制作\n---\n\n# 开源主页与演示工作流\n\n## 附属文件清单\n- \`references/web-and-typography.md\` — 1:1 交互式官网与中文排版规范\n- \`references/media-pipeline.md\` — 1080p VP9 演示视频与高清动图管线\n- \`scripts/verify_showcase.py\` — I18N 键值对称、静态资源与死链校验`;
+
+    const UPSTREAM_RELEASE_ENG_EN = `---\nname: release-engineering\ndescription: PR-first SemVer verification, OIDC/SLSA attestations & calm update notifications\n---\n\n# Release Engineering\n\n## Companion Files\n- \`references/release-workflow.md\` — PR-first RC/stable cut, SHA-256 & SLSA provenance gates\n- \`references/update-notifier.md\` — Non-intrusive client version check & cooldown design\n- \`scripts/release_tool.py\` — Multi-file version sync, \`CHANGELOG.md\` & tag parity verifier`;
+    const UPSTREAM_RELEASE_ENG_ZH = `---\nname: release-engineering\ndescription: PR 优先版本校验、SLSA 构建溯源与非打扰客户端更新提醒工作流\n---\n\n# 自动化发版工程\n\n## 附属文件清单\n- \`references/release-workflow.md\` — PR 优先预发版/正式版切分、SHA-256 与 SLSA 溯源门禁\n- \`references/update-notifier.md\` — 非打扰式客户端版本检查与离线冷却设计规范\n- \`scripts/release_tool.py\` — 多文件版本号同步、\`CHANGELOG.md\` 与发版 Tag 一致性校验`;
+
+    const OVERRIDE_RELEASE_ENG_EN = `${UPSTREAM_RELEASE_ENG_EN}\n\n## Team Override Policy\n- Require \`release/vX.Y.Z\` PR approval before pushing any annotated release tag`;
+    const OVERRIDE_RELEASE_ENG_ZH = `${UPSTREAM_RELEASE_ENG_ZH}\n\n## 团队私有覆写规则\n- 推送正式发版 Tag 前必须先通过 \`release/vX.Y.Z\` 分支 PR 审批`;
+
+    let simPublishRunToken = 0;
+    let simPublishTimers = [];
+    let simRepoTestTimer = null;
+
+    function cancelSimTimers() {
+      simPublishRunToken += 1;
+      while (simPublishTimers.length > 0) {
+        clearTimeout(simPublishTimers.pop());
+      }
+      if (simRepoTestTimer !== null) {
+        clearTimeout(simRepoTestTimer);
+        simRepoTestTimer = null;
+      }
+    }
+
     function makeInitialState() {
       return {
         tab: "roles",
@@ -1671,21 +1703,21 @@
         autoSync: true,
         upstreamLocale: "zh-CN",
         repoUrl: "git@github.com:your-org/my-paseo-config.git",
-        emptyRepoBootstrapped: false,
+        repoTestStatus: "idle", // idle | testing | verified
         hosts: [
-          { id: "hub-workstation", isSelf: true, online: true, customCount: 0, lastSyncZh: "今天 23:00", lastSyncEn: "Today 23:00", models: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "claude-sonnet-4-6", "gemini-2.5-pro"] },
-          { id: "dev-win11", isSelf: false, online: true, customCount: 0, lastSyncZh: "今天 23:00", lastSyncEn: "Today 23:00", models: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "claude-sonnet-4-6", "gemini-2.5-pro"] },
+          { id: "hub-workstation", isSelf: true, online: true, customCount: 0, lastSyncZh: "今天 23:00", lastSyncEn: "Today 23:00", models: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "claude-opus-4-6", "claude-sonnet-4-6", "gemini-2.5-pro"] },
+          { id: "dev-win11", isSelf: false, online: true, customCount: 0, lastSyncZh: "今天 23:00", lastSyncEn: "Today 23:00", models: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "claude-opus-4-6", "claude-sonnet-4-6", "gemini-2.5-pro"] },
           { id: "intranet-ubuntu", isSelf: false, online: true, customCount: 1, lastSyncZh: "今天 22:59", lastSyncEn: "Today 22:59", models: ["gpt-5.2", "claude-sonnet-4-6"] },
           { id: "archive-node", isSelf: false, online: false, incomplete: true, lastSyncZh: "12月3日 10:19", lastSyncEn: "Dec 3, 10:19", models: [] },
         ],
         roles: [
           {
-            id: "coordinator",
+            id: "paseo_eng_coordinator",
             nameZh: "总诊·协调官",
-            nameEn: "Orchestrator · Coordinator",
+            nameEn: "Coordinator",
             provider: "Codex",
-            model: "gpt-5.3-codex",
-            defaultModel: "gpt-5.3-codex",
+            model: "gpt-5.4",
+            defaultModel: "gpt-5.4",
             effort: "High",
             defaultEffort: "High",
             mode: "Auto-review",
@@ -1693,12 +1725,12 @@
             fallbacks: ["gpt-5.3-codex", "gpt-5.2"],
           },
           {
-            id: "triage",
+            id: "paseo_eng_triage",
             nameZh: "[Triage] 本质分流官",
-            nameEn: "[Triage] Root-Cause Analyst",
+            nameEn: "[Triage] Diagnostician",
             provider: "Claude",
-            model: "claude-sonnet-4-6",
-            defaultModel: "claude-sonnet-4-6",
+            model: "claude-opus-4-6",
+            defaultModel: "claude-opus-4-6",
             effort: "High",
             defaultEffort: "High",
             mode: "Read-only",
@@ -1706,15 +1738,93 @@
             fallbacks: ["claude-sonnet-4-6", "gpt-5.2"],
           },
           {
-            id: "worker",
-            nameZh: "[Worker] 隔离执行员",
-            nameEn: "[Worker] Isolated Executor",
+            id: "paseo_eng_explorer",
+            nameZh: "[Explorer] 代码勘探员",
+            nameEn: "[Explorer] Codebase Scout",
             provider: "Gemini",
             model: "gemini-2.5-pro",
             defaultModel: "gemini-2.5-pro",
             effort: "Medium",
             defaultEffort: "Medium",
+            mode: "Read-only",
+            origin: "upstream",
+            fallbacks: ["claude-sonnet-4-6", "gpt-5.2"],
+          },
+          {
+            id: "paseo_eng_redteam_claude",
+            nameZh: "[Red-Team] 证伪红队",
+            nameEn: "[Red-Team] Skeptic",
+            provider: "Claude",
+            model: "claude-opus-4-6",
+            defaultModel: "claude-opus-4-6",
+            effort: "Max",
+            defaultEffort: "Max",
+            mode: "Read-only",
+            origin: "upstream",
+            fallbacks: ["claude-sonnet-4-6", "gpt-5.2"],
+          },
+          {
+            id: "paseo_eng_worker_claude",
+            nameZh: "[Worker] Claude 执行员",
+            nameEn: "[Worker] Claude",
+            provider: "Claude",
+            model: "claude-sonnet-4-6",
+            defaultModel: "claude-sonnet-4-6",
+            effort: "High",
+            defaultEffort: "High",
             mode: "Full Access",
+            origin: "upstream",
+            fallbacks: ["claude-sonnet-4-6", "gpt-5.2"],
+          },
+          {
+            id: "paseo_eng_worker_codex",
+            nameZh: "[Worker] Codex 执行员",
+            nameEn: "[Worker] Codex",
+            provider: "Codex",
+            model: "gpt-5.4",
+            defaultModel: "gpt-5.4",
+            effort: "High",
+            defaultEffort: "High",
+            mode: "Full Access",
+            origin: "upstream",
+            fallbacks: ["gpt-5.3-codex", "gpt-5.2"],
+          },
+          {
+            id: "paseo_eng_reviewer_gemini",
+            nameZh: "[Reviewer] Gemini 审查官",
+            nameEn: "[Reviewer] Gemini",
+            provider: "Gemini",
+            model: "gemini-2.5-pro",
+            defaultModel: "gemini-2.5-pro",
+            effort: "High",
+            defaultEffort: "High",
+            mode: "Read-only",
+            origin: "upstream",
+            fallbacks: ["claude-sonnet-4-6", "gpt-5.2"],
+          },
+          {
+            id: "paseo_eng_reviewer_codex",
+            nameZh: "[Reviewer] Codex 审查官",
+            nameEn: "[Reviewer] Codex",
+            provider: "Codex",
+            model: "gpt-5.4",
+            defaultModel: "gpt-5.4",
+            effort: "Max",
+            defaultEffort: "Max",
+            mode: "Auto-review",
+            origin: "upstream",
+            fallbacks: ["gpt-5.3-codex", "gpt-5.2"],
+          },
+          {
+            id: "team_release_auditor",
+            nameZh: "[私有] 发版审计专员",
+            nameEn: "[Custom] Release Auditor",
+            provider: "Codex",
+            model: "gpt-5.3-codex",
+            defaultModel: "gpt-5.3-codex",
+            effort: "Medium",
+            defaultEffort: "Medium",
+            mode: "Read-only",
             origin: "private",
             fallbacks: ["gpt-5.2"],
           },
@@ -1725,36 +1835,44 @@
             origin: "upstream",
             companionCount: 6,
             userEdited: false,
-            contentEn: `---\nname: paseo-engineering\ndescription: Root-cause triage, isolated worktrees & cross-model review\n---\n\n# Paseo Engineering Workflow\n\n## Guardrails\n- Enforce \`scripts/flow.py\` deterministic gates\n- Isolate each worker in a dedicated worktree\n- Require cross-family reviewer before merge\n- Mirror skills across Paseo, Antigravity, Codex & .agents`,
-            contentZh: `---\nname: paseo-engineering\ndescription: 根因诊断分流、独立 Worktree 隔离开发与跨模型审查工作流\n---\n\n# Paseo Engineering 工作流\n\n## 核心红线\n- 执行 \`scripts/flow.py\` 确定性守门员状态机\n- 每个执行员在独立受管 Worktree 中隔离开发\n- 合入前强制跨模型家族独立审查\n- 同步挂载至 Paseo、Antigravity、Codex 与 .agents`,
-            content: `---\nname: paseo-engineering\ndescription: Root-cause triage, isolated worktrees & cross-model review\n---\n\n# Paseo Engineering Workflow\n\n## Guardrails\n- Enforce \`scripts/flow.py\` deterministic gates\n- Isolate each worker in a dedicated worktree\n- Require cross-family reviewer before merge\n- Mirror skills across Paseo, Antigravity, Codex & .agents`,
+            upstreamContentEn: UPSTREAM_PASEO_ENG_EN,
+            upstreamContentZh: UPSTREAM_PASEO_ENG_ZH,
+            contentEn: UPSTREAM_PASEO_ENG_EN,
+            contentZh: UPSTREAM_PASEO_ENG_ZH,
+            content: UPSTREAM_PASEO_ENG_EN,
           },
           {
             id: "repo-hardening",
             origin: "upstream",
-            companionCount: 2,
+            companionCount: 4,
             userEdited: false,
-            contentEn: `---\nname: repo-hardening\ndescription: Commercial-grade OSS hygiene & privacy scan\n---\n\n# Repo Hardening Checklist\n\n## Gates\n- Pin every GitHub Action to a 40-char commit SHA\n- Verify \`git archive\` excludes dev-only assets\n- Scan all tracked files for private paths or tokens`,
-            contentZh: `---\nname: repo-hardening\ndescription: 企业级仓库标准化、CI 供应链固定与隐私扫描门禁\n---\n\n# 仓库规范加固清单\n\n## 门禁项\n- 所有 GitHub Actions 固定为 40 位提交 SHA 并关闭凭据落盘\n- 校验 \`git archive\` 导出包不含开发与测试资产\n- 全仓扫描本机路径、内网 IP 与敏感凭据泄漏`,
-            content: `---\nname: repo-hardening\ndescription: Commercial-grade OSS hygiene & privacy scan\n---\n\n# Repo Hardening Checklist\n\n## Gates\n- Pin every GitHub Action to a 40-char commit SHA\n- Verify \`git archive\` excludes dev-only assets\n- Scan all tracked files for private paths or tokens`,
+            upstreamContentEn: UPSTREAM_REPO_HARDENING_EN,
+            upstreamContentZh: UPSTREAM_REPO_HARDENING_ZH,
+            contentEn: UPSTREAM_REPO_HARDENING_EN,
+            contentZh: UPSTREAM_REPO_HARDENING_ZH,
+            content: UPSTREAM_REPO_HARDENING_EN,
           },
           {
             id: "oss-showcase",
             origin: "upstream",
             companionCount: 3,
             userEdited: false,
-            contentEn: `---\nname: oss-showcase\ndescription: Plain-language bilingual READMEs, 1:1 interactive GitHub Pages studio & 1080p launch video\n---\n\n# OSS Showcase Workflow\n\n## Skill Files\n- \`SKILL.md\` — 3-second positioning & zero-jargon bilingual docs\n- \`references/web-and-typography.md\` — 1:1 interactive Studio & zh-CN typography\n- \`references/media-pipeline.md\` — 1080p VP9 video & animated WebP pipeline\n- \`scripts/verify_showcase.py\` — I18N key parity, local assets & link checks`,
-            contentZh: `---\nname: oss-showcase\ndescription: 平实中英双语 README、1:1 交互式官网工作台与 1080p 高清产品演示视频制作\n---\n\n# 开源主页与演示工作流\n\n## 技能文件清单\n- \`SKILL.md\` — 3 秒看懂产品定位与零黑话双语文档写作\n- \`references/web-and-typography.md\` — 1:1 交互式官网与中文排版规范\n- \`references/media-pipeline.md\` — 1080p VP9 演示视频与高清动图管线\n- \`scripts/verify_showcase.py\` — I18N 键值对称、静态资源与死链校验`,
-            content: `---\nname: oss-showcase\ndescription: Plain-language bilingual READMEs, 1:1 interactive GitHub Pages studio & 1080p launch video\n---\n\n# OSS Showcase Workflow\n\n## Skill Files\n- \`SKILL.md\` — 3-second positioning & zero-jargon bilingual docs\n- \`references/web-and-typography.md\` — 1:1 interactive Studio & zh-CN typography\n- \`references/media-pipeline.md\` — 1080p VP9 video & animated WebP pipeline\n- \`scripts/verify_showcase.py\` — I18N key parity, local assets & link checks`,
+            upstreamContentEn: UPSTREAM_OSS_SHOWCASE_EN,
+            upstreamContentZh: UPSTREAM_OSS_SHOWCASE_ZH,
+            contentEn: UPSTREAM_OSS_SHOWCASE_EN,
+            contentZh: UPSTREAM_OSS_SHOWCASE_ZH,
+            content: UPSTREAM_OSS_SHOWCASE_EN,
           },
           {
             id: "release-engineering",
             origin: "override",
-            companionCount: 1,
+            companionCount: 3,
             userEdited: false,
-            contentEn: `---\nname: release-engineering\ndescription: SemVer verification, SHA-256 manifests & SLSA attestations\n---\n\n# Release Engineering\n\n## Steps\n- Validate \`VERSION\`, \`CHANGELOG.md\`, and tag parity\n- Emit SHA-256 checksums and SLSA build provenance`,
-            contentZh: `---\nname: release-engineering\ndescription: PR 优先版本元数据校验、SHA-256 清单、SLSA 溯源与静默更新提醒\n---\n\n# 自动化发版工程\n\n## 步骤\n- 校验 \`VERSION\`、\`CHANGELOG.md\` 与发版 Tag 一致性\n- 生成 SHA-256 校验摘要与 SLSA 构建溯源证明`,
-            content: `---\nname: release-engineering\ndescription: SemVer verification, SHA-256 manifests & SLSA attestations\n---\n\n# Release Engineering\n\n## Steps\n- Validate \`VERSION\`, \`CHANGELOG.md\`, and tag parity\n- Emit SHA-256 checksums and SLSA build provenance`,
+            upstreamContentEn: UPSTREAM_RELEASE_ENG_EN,
+            upstreamContentZh: UPSTREAM_RELEASE_ENG_ZH,
+            contentEn: OVERRIDE_RELEASE_ENG_EN,
+            contentZh: OVERRIDE_RELEASE_ENG_ZH,
+            content: OVERRIDE_RELEASE_ENG_EN,
           },
         ],
       };
@@ -1834,26 +1952,16 @@
       return out || `<p style="color:var(--fg-dim);">Empty preview</p>`;
     }
 
-    function renderSimulator() {
-      document.querySelectorAll(".rail-btn").forEach((b) => {
-        b.classList.toggle("active", b.getAttribute("data-tab") === state.tab);
-      });
-      const skCountEl = document.getElementById("simSkillsCount");
-      if (skCountEl) skCountEl.textContent = String(state.skills.length);
-
-      const titleEl = document.getElementById("simViewTitle");
-      const badgeEl = document.getElementById("simViewBadge");
-      const headRight = document.getElementById("simHeaderRight");
-      const canvas = document.getElementById("simCanvas");
+    function updateDirtyChrome() {
       const dirtyHint = document.getElementById("simDirtyHint");
       const pubBtn = document.getElementById("simPublishBtn");
-      const onlineHosts = state.hosts.filter((h) => h.online);
-
-      pubBtn.disabled = state.publishing;
-      pubBtn.textContent = state.publishing
-        ? (lang === "zh" ? "同步中…" : "Syncing…")
-        : t("sim_publish");
-
+      if (pubBtn) {
+        pubBtn.disabled = state.publishing;
+        pubBtn.textContent = state.publishing
+          ? (lang === "zh" ? "同步中…" : "Syncing…")
+          : t("sim_publish");
+      }
+      if (!dirtyHint) return;
       if (state.publishing || state.publishStage === 3) {
         dirtyHint.innerHTML = state.publishStage === 3
           ? (lang === "zh" ? `<span style="color:var(--emerald);">● 已保存 ${state.sha} 并同步至 3 台在线设备</span>` : `<span style="color:var(--emerald);">● Saved ${state.sha} &amp; synced to 3 online devices</span>`)
@@ -1865,6 +1973,75 @@
       } else {
         dirtyHint.textContent = "";
       }
+    }
+
+    function renderSkillHeaderControls(skill) {
+      const badgeEl = document.getElementById("simViewBadge");
+      const headRight = document.getElementById("simHeaderRight");
+      const ob = originBadgeInfo(skill.origin);
+      if (badgeEl) {
+        badgeEl.style.display = "inline-flex";
+        badgeEl.className = `tag ${ob.cls}`;
+        badgeEl.textContent = ob.text;
+      }
+      if (!headRight) return;
+      const actionBtnHtml = skill.origin === "upstream"
+        ? `<button class="btn sm" id="simFreezeSkillBtn" type="button">${lang === "zh" ? "转为私有覆写" : "Freeze as Private Override"}</button>`
+        : (skill.origin === "override" && skill.upstreamContentEn)
+          ? `<button class="btn sm" id="simResetSkillBtn" type="button">${lang === "zh" ? "恢复跟随上游" : "Reset to Upstream"}</button>`
+          : "";
+      headRight.innerHTML = `
+        ${actionBtnHtml}
+        <div class="seg-ctrl">
+          <button class="seg-btn ${state.skillMode === 'edit' ? 'active' : ''}" type="button" data-smode="edit">${lang === "zh" ? "编辑" : "Edit"}</button>
+          <button class="seg-btn ${state.skillMode === 'split' ? 'active' : ''}" type="button" data-smode="split">${lang === "zh" ? "分屏" : "Split"}</button>
+          <button class="seg-btn ${state.skillMode === 'preview' ? 'active' : ''}" type="button" data-smode="preview">${lang === "zh" ? "预览" : "Preview"}</button>
+        </div>
+      `;
+      const freezeBtn = document.getElementById("simFreezeSkillBtn");
+      if (freezeBtn) {
+        freezeBtn.addEventListener("click", () => {
+          skill.origin = "override";
+          state.dirty = true;
+          renderSimulator();
+        });
+      }
+      const resetSkillBtn = document.getElementById("simResetSkillBtn");
+      if (resetSkillBtn) {
+        resetSkillBtn.addEventListener("click", () => {
+          skill.userEdited = false;
+          skill.contentEn = skill.upstreamContentEn;
+          skill.contentZh = skill.upstreamContentZh;
+          skill.content = lang === "zh" ? skill.upstreamContentZh : skill.upstreamContentEn;
+          skill.origin = "upstream";
+          state.dirty = true;
+          renderSimulator();
+        });
+      }
+      headRight.querySelectorAll("[data-smode]").forEach((b) => {
+        b.addEventListener("click", () => {
+          state.skillMode = b.getAttribute("data-smode");
+          renderSimulator();
+        });
+      });
+    }
+
+    function renderSimulator() {
+      document.querySelectorAll(".rail-btn").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-tab") === state.tab);
+      });
+      const rlCountEl = document.getElementById("simRolesCount");
+      if (rlCountEl) rlCountEl.textContent = String(state.roles.length);
+      const skCountEl = document.getElementById("simSkillsCount");
+      if (skCountEl) skCountEl.textContent = String(state.skills.length);
+
+      const titleEl = document.getElementById("simViewTitle");
+      const badgeEl = document.getElementById("simViewBadge");
+      const headRight = document.getElementById("simHeaderRight");
+      const canvas = document.getElementById("simCanvas");
+      const onlineHosts = state.hosts.filter((h) => h.online);
+
+      updateDirtyChrome();
 
       // 1:1 PublishProgressPanel (no fake percentage bars)
       if (state.publishing || state.publishStage === 3) {
@@ -1919,7 +2096,12 @@
         `;
         const backBtn = document.getElementById("backFromPub");
         if (backBtn) {
-          backBtn.addEventListener("click", () => { state.publishStage = 0; renderSimulator(); });
+          backBtn.addEventListener("click", () => {
+            cancelSimTimers();
+            state.publishing = false;
+            state.publishStage = 0;
+            renderSimulator();
+          });
         }
         return;
       }
@@ -1958,7 +2140,7 @@
           });
         }
 
-        const models = ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "claude-sonnet-4-6", "gemini-2.5-pro"];
+        const models = ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "claude-opus-4-6", "claude-sonnet-4-6", "gemini-2.5-pro"];
         const efforts = ["Low", "Medium", "High", "Max"];
 
         canvas.innerHTML = `
@@ -2069,28 +2251,11 @@
         });
       } else if (state.tab === "skills") {
         const skill = state.skills[state.selectedSkill];
-        const ob = originBadgeInfo(skill.origin);
         titleEl.textContent = skill.id;
-        badgeEl.style.display = "inline-flex";
-        badgeEl.className = `tag ${ob.cls}`;
-        badgeEl.textContent = ob.text;
+        renderSkillHeaderControls(skill);
 
         const lineCount = skill.content.split(/\r?\n/).length;
         const kb = (new Blob([skill.content]).size / 1024).toFixed(1);
-
-        headRight.innerHTML = `
-          <div class="seg-ctrl">
-            <button class="seg-btn ${state.skillMode === 'edit' ? 'active' : ''}" type="button" data-smode="edit">${lang === "zh" ? "编辑" : "Edit"}</button>
-            <button class="seg-btn ${state.skillMode === 'split' ? 'active' : ''}" type="button" data-smode="split">${lang === "zh" ? "分屏" : "Split"}</button>
-            <button class="seg-btn ${state.skillMode === 'preview' ? 'active' : ''}" type="button" data-smode="preview">${lang === "zh" ? "预览" : "Preview"}</button>
-          </div>
-        `;
-        headRight.querySelectorAll("[data-smode]").forEach((b) => {
-          b.addEventListener("click", () => {
-            state.skillMode = b.getAttribute("data-smode");
-            renderSimulator();
-          });
-        });
 
         canvas.innerHTML = `
           <div class="role-selector">
@@ -2130,17 +2295,18 @@
           ta.addEventListener("input", () => {
             skill.userEdited = true;
             skill.content = ta.value;
-            if (skill.origin === "upstream") skill.origin = "override";
+            if (skill.origin === "upstream") {
+              skill.origin = "override";
+              renderSkillHeaderControls(skill);
+            }
             state.dirty = true;
+            updateDirtyChrome();
             const prev = document.getElementById("simSkillPreview");
             if (prev) prev.innerHTML = renderSimpleMarkdown(skill.content);
             const lc = skill.content.split(/\r?\n/).length;
             const sz = (new Blob([skill.content]).size / 1024).toFixed(1);
             const stEl = document.getElementById("simSkillStats");
             if (stEl) stEl.textContent = lang === "zh" ? `${lc} 行 · ${sz} KB / 256 KB` : `${lc} lines · ${sz} KB / 256 KB`;
-            dirtyHint.innerHTML = lang === "zh"
-              ? `<span style="color:var(--accent);">● 未保存修改</span>`
-              : `<span style="color:var(--accent);">● Unsaved changes</span>`;
           });
         }
       } else if (state.tab === "devices") {
@@ -2193,6 +2359,24 @@
         badgeEl.style.display = "none";
         headRight.innerHTML = "";
 
+        const allCatalogItems = [...state.roles, ...state.skills];
+        const inheritedCount = allCatalogItems.filter((item) => item.origin === "upstream").length;
+        const overrideCount = allCatalogItems.filter((item) => item.origin === "override").length;
+
+        const isTestingRepo = state.repoTestStatus === "testing";
+        const isVerifiedRepo = state.repoTestStatus === "verified";
+        const repoStatusDot = isTestingRepo ? "accent" : "green";
+        const repoStatusText = isTestingRepo
+          ? (lang === "zh" ? "正在校验连接…" : "Testing connection…")
+          : isVerifiedRepo
+            ? (lang === "zh" ? `验证通过 · ${state.sha}` : `Verified · ${state.sha}`)
+            : (lang === "zh" ? `已连接 · ${state.sha}` : `Connected · ${state.sha}`);
+        const repoBtnLabel = isTestingRepo
+          ? (lang === "zh" ? "测试中…" : "Testing…")
+          : isVerifiedRepo
+            ? (lang === "zh" ? "✓ 已刷新" : "✓ Refreshed")
+            : (lang === "zh" ? "测试并刷新" : "Test & Refresh");
+
         canvas.innerHTML = `
           <div style="display:flex; flex-direction:column; gap:14px; max-width:760px;">
             <div class="panel-card">
@@ -2209,13 +2393,20 @@
             <div class="panel-card">
               <div class="panel-head">
                 <span>${lang === "zh" ? "配置仓库（Git）" : "Config Repository (Git)"}</span>
-                <span style="display:inline-flex; align-items:center; gap:6px; color:var(--fg-muted);">
-                  <span class="dot green"></span>${lang === "zh" ? `已连接 · ${state.sha}` : `Connected · ${state.sha}`}
+                <span id="simRepoStatusBadge" style="display:inline-flex; align-items:center; gap:6px; color:${isVerifiedRepo ? 'var(--emerald)' : 'var(--fg-muted)'};">
+                  <span class="dot ${repoStatusDot}"></span>${repoStatusText}
                 </span>
               </div>
-              <div style="padding:12px 14px; display:flex; gap:8px; flex-wrap:wrap;">
-                <input id="simRepoInput" class="form-input" style="flex:1; min-width:240px;" value="${escapeHtml(state.repoUrl)}" />
-                <button class="btn sm" id="simInitRepoBtn" type="button">${lang === "zh" ? "测试并刷新" : "Test & Refresh"}</button>
+              <div style="padding:12px 14px; display:flex; flex-direction:column; gap:8px;">
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <input id="simRepoInput" class="form-input" style="flex:1; min-width:240px;" value="${escapeHtml(state.repoUrl)}" />
+                  <button class="btn sm" id="simInitRepoBtn" type="button" ${isTestingRepo ? "disabled" : ""}>${repoBtnLabel}</button>
+                </div>
+                <div id="simRepoTestNotice" style="font-size:12px; color:var(--emerald); ${isVerifiedRepo ? '' : 'display:none;'}">
+                  ${lang === "zh"
+                    ? `✓ Git 读写连接正常 · 已刷新仓库 ${state.sha} 与上游 ${state.upstreamSha}`
+                    : `✓ Git read/write access verified · Refreshed ${state.sha} &amp; upstream ${state.upstreamSha}`}
+                </div>
               </div>
             </div>
 
@@ -2229,9 +2420,9 @@
               <div class="form-row">
                 <div>
                   <strong style="font-size:13px; display:block;">github.com/Scrates1/paseo-engineering · main · ${state.upstreamSha}</strong>
-                  <div style="display:flex; gap:6px; margin-top:5px;">
-                    <span class="tag muted">${lang === "zh" ? "11 项跟随上游" : "11 Inherited"}</span>
-                    <span class="tag accent">${lang === "zh" ? "1 项已覆写" : "1 Overridden"}</span>
+                  <div style="display:flex; gap:6px; margin-top:5px; flex-wrap:wrap;">
+                    <span class="tag muted">${lang === "zh" ? `${inheritedCount} 项跟随上游` : `${inheritedCount} Inherited`}</span>
+                    ${overrideCount > 0 ? `<span class="tag accent">${lang === "zh" ? `${overrideCount} 项已覆写` : `${overrideCount} Overridden`}</span>` : ""}
                   </div>
                 </div>
                 <div class="seg-ctrl">
@@ -2245,11 +2436,30 @@
 
         document.getElementById("simRepoInput").addEventListener("input", (e) => {
           state.repoUrl = e.target.value;
+          state.repoTestStatus = "idle";
           state.dirty = true;
+          updateDirtyChrome();
+          const noticeEl = document.getElementById("simRepoTestNotice");
+          if (noticeEl) noticeEl.style.display = "none";
+          const statusBadgeEl = document.getElementById("simRepoStatusBadge");
+          if (statusBadgeEl) {
+            statusBadgeEl.style.color = "var(--fg-muted)";
+            statusBadgeEl.innerHTML = `<span class="dot green"></span>${lang === "zh" ? `已连接 · ${state.sha}` : `Connected · ${state.sha}`}`;
+          }
+          const btnEl = document.getElementById("simInitRepoBtn");
+          if (btnEl) btnEl.textContent = lang === "zh" ? "测试并刷新" : "Test & Refresh";
         });
         document.getElementById("simInitRepoBtn").addEventListener("click", () => {
-          state.emptyRepoBootstrapped = true;
+          if (simRepoTestTimer !== null) clearTimeout(simRepoTestTimer);
+          state.repoTestStatus = "testing";
           renderSimulator();
+          const token = simPublishRunToken;
+          simRepoTestTimer = setTimeout(() => {
+            simRepoTestTimer = null;
+            if (token !== simPublishRunToken) return;
+            state.repoTestStatus = "verified";
+            if (state.tab === "settings") renderSimulator();
+          }, 260);
         });
         document.getElementById("simAutoToggle").addEventListener("click", () => {
           state.autoSync = !state.autoSync;
@@ -2268,35 +2478,42 @@
 
     function runPublishSimulation() {
       if (state.publishing) return;
+      cancelSimTimers();
+      const token = simPublishRunToken;
       state.publishing = true;
       state.publishStage = 1;
       state.hostStates = [0, 0, 0];
       renderSimulator();
 
-      setTimeout(() => {
+      simPublishTimers.push(setTimeout(() => {
+        if (token !== simPublishRunToken) return;
         const hex = Math.floor(Math.random() * 0xfffffff).toString(16).padStart(7, "0");
         state.sha = `#${hex}`;
         state.publishStage = 2;
         state.hostStates = [1, 1, 0];
         renderSimulator();
-      }, 500);
+      }, 500));
 
-      setTimeout(() => {
+      simPublishTimers.push(setTimeout(() => {
+        if (token !== simPublishRunToken) return;
         state.hostStates = [2, 1, 1];
         renderSimulator();
-      }, 950);
+      }, 950));
 
-      setTimeout(() => {
+      simPublishTimers.push(setTimeout(() => {
+        if (token !== simPublishRunToken) return;
         state.hostStates = [2, 2, 2];
         state.publishing = false;
         state.publishStage = 3;
         state.dirty = false;
         renderSimulator();
-      }, 1450);
+      }, 1450));
     }
 
     document.querySelectorAll(".rail-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
+        cancelSimTimers();
+        state.publishing = false;
         state.publishStage = 0;
         state.tab = btn.getAttribute("data-tab");
         renderSimulator();
@@ -2306,6 +2523,7 @@
     document.getElementById("simRailSyncAllBtn").addEventListener("click", runPublishSimulation);
     document.getElementById("simPublishBtn").addEventListener("click", runPublishSimulation);
     document.getElementById("simResetBtn").addEventListener("click", () => {
+      cancelSimTimers();
       state = makeInitialState();
       applyLang();
     });

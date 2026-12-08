@@ -48,10 +48,12 @@ From the repository root:
 
 ```sh
 node scripts/sync-embedded-sync-py.mjs --check
-python3 -B -m unittest discover -s tests
+python3 -B -m unittest discover -s tests -p "test_*.py"
 node --experimental-strip-types --test plugin/tests/*.test.ts
+npm --prefix plugin install --no-save --no-package-lock
+npm --prefix plugin run typecheck
 git diff --check
 ```
 
-- When Paseo runtime is installed locally, `plugin/tests/setup.ts` resolves `zod` and `@getpaseo/plugin` from the runtime and `plugin/tests/plugin-compiler.test.ts` runs Paseo's real `compileDirectoryPlugin()` esbuild check.
-- In clean CI environments without Paseo installed, run `npm --prefix plugin install --no-save zod` first; `setup.ts` falls back to local `zod` + a lightweight SDK shim and skips only the local runtime compiler test.
+- When Paseo runtime is installed locally, `node --experimental-strip-types --test plugin/tests/*.test.ts` runs zero-install (`plugin/tests/setup.ts` resolves `zod` and `@getpaseo/plugin` from the local runtime, and `plugin/tests/plugin-compiler.test.ts` runs Paseo's real `compileDirectoryPlugin()` esbuild check).
+- Static typechecking via `npm --prefix plugin run typecheck` (`tsc --noEmit`), or running tests in clean CI environments without Paseo installed, requires running `npm --prefix plugin install --no-save --no-package-lock` once (`setup.ts` falls back to local `zod` + a lightweight SDK shim and skips only the local runtime compiler test when Paseo is absent).

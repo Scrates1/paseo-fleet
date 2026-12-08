@@ -256,16 +256,18 @@ python3 -B scripts/check_code_health.py verify --repo .
 node scripts/sync-embedded-sync-py.mjs --check
 
 # 3. Verify multi-file release metadata & CHANGELOG.md consistency
-python3 scripts/release_tool.py verify --repo .
+python3 -B scripts/release_tool.py verify --repo .
 
 # 4. Run Python target-host adapter & repository hygiene tests
 python3 -B -m unittest discover -s tests -p "test_*.py" -v
 
-# 5. Run strict TypeScript static typecheck & plugin tests (Node >= 22.6)
-#    Uses local Paseo runtime automatically when installed;
-#    otherwise run `npm --prefix plugin install --no-save` first.
-npm --prefix plugin run typecheck
+# 5. Run plugin tests & strict TypeScript static typecheck (Node >= 22.6)
+#    `node --experimental-strip-types --test` reuses a local Paseo runtime zero-install;
+#    `npm --prefix plugin run typecheck` (`tsc --noEmit`) requires running
+#    `npm --prefix plugin install --no-save --no-package-lock` once.
 node --experimental-strip-types --test plugin/tests/*.test.ts
+npm --prefix plugin install --no-save --no-package-lock
+npm --prefix plugin run typecheck
 
 # 6. Hygiene check
 git diff --check

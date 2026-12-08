@@ -42,27 +42,37 @@
     {
       "name": "client-no-server-or-node",
       "from": [
-        "plugin/client/**"
+        "plugin/client/**",
+        "plugin/index.client.tsx"
       ],
       "forbid": [
         "plugin/server/**",
+        "plugin/index.server.ts",
+        "@getpaseo/plugin/server",
         "node:*",
         "fs",
         "fs/promises",
         "child_process",
         "os",
+        "path",
+        "crypto",
+        "zlib",
         "net",
-        "tls"
+        "tls",
+        "util",
+        "url"
       ],
       "remediation": "Keep UI modules in 'plugin/client/' pure: move shared schemas to 'plugin/shared/' and invoke host/daemon operations via typed RPC contracts implemented in 'plugin/server/'."
     },
     {
       "name": "server-no-client-or-react-ui",
       "from": [
-        "plugin/server/**"
+        "plugin/server/**",
+        "plugin/index.server.ts"
       ],
       "forbid": [
         "plugin/client/**",
+        "plugin/index.client.tsx",
         "@getpaseo/plugin/client",
         "react",
         "react-native"
@@ -77,9 +87,24 @@
       "forbid": [
         "plugin/client/**",
         "plugin/server/**",
+        "plugin/index.client.tsx",
+        "plugin/index.server.ts",
         "@getpaseo/plugin/client",
+        "@getpaseo/plugin/server",
         "react",
-        "react-native"
+        "react-native",
+        "node:*",
+        "fs",
+        "fs/promises",
+        "child_process",
+        "os",
+        "path",
+        "crypto",
+        "zlib",
+        "net",
+        "tls",
+        "util",
+        "url"
       ],
       "remediation": "Keep 'plugin/shared/' as the lowest foundation layer: depend only on '@getpaseo/plugin', 'zod', and runtime-agnostic primitives, never 'plugin/client/', 'plugin/server/', or React."
     }
@@ -164,7 +189,7 @@
     "functions": {
       "plugin/client/dashboard.tsx::Dashboard": {
         "lines": 1354,
-        "branches": 204
+        "branches": 203
       },
       "plugin/client/device-manage-view.tsx::DeviceManageBody": {
         "lines": 1275,
@@ -238,7 +263,7 @@
       },
       "plugin/client/sidebar-observer.tsx::SidebarObserver": {
         "lines": 315,
-        "branches": 76
+        "branches": 75
       },
       "plugin/client/skill-editor-view.tsx::SkillEditorBody": {
         "lines": 1251,
@@ -282,7 +307,7 @@
       },
       "plugin/server/hub-manager.ts::HubManager.pushHost": {
         "lines": 165,
-        "branches": 43
+        "branches": 42
       },
       "plugin/server/hub-sync.ts::cloneFreshMirrorAtomic": {
         "params": 8
@@ -297,7 +322,7 @@
       },
       "plugin/server/hub-sync.ts::fetchHubSnapshot": {
         "lines": 170,
-        "branches": 36
+        "branches": 35
       },
       "plugin/server/hub-sync.ts::initHubKit": {
         "lines": 313,
@@ -319,10 +344,10 @@
       "plugin/shared/remote-ops.ts::discoverProvidersAndCatalog": {
         "lines": 222,
         "depth": 6,
-        "branches": 56
+        "branches": 53
       },
       "plugin/shared/remote-ops.ts::executeHubSnapshotPush": {
-        "branches": 36
+        "branches": 33
       },
       "plugin/shared/remote-ops.ts::inspectHostViaRpc": {
         "lines": 163,

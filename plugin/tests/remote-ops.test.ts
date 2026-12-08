@@ -481,13 +481,22 @@ test("withLeasedAnchorTerminal preserves primary body() error when ack, kill(), 
   }
 });
 
-test("Windows anchor path sends CRLF frames + ACK\\r\\n on executeHubSnapshotPush", async () => {
+test("Windows anchor path sends CRLF frames (180-char chunks, 4 frames/write) + ACK\\r\\n on executeHubSnapshotPush", async () => {
   const f = pushFixture({ workspaceDirectory: "C:/Work/paseo-proj" });
   try {
-    const pushed = await executeHubSnapshotPush(f.api, f.rpc, pushInput);
+    const bigPayload = new Uint8Array(600).fill(0x5a);
+    const pushed = await executeHubSnapshotPush(f.api, f.rpc, { ...pushInput, compressedPayload: bigPayload });
     assert.equal(pushed.status, "applied");
     assert.ok(f.calls.written.some((s) => s.includes("@@PASEO_PUSH_BEGIN:") && s.includes("\r\n")));
     assert.equal(f.calls.written.at(-1), "ACK\r\n");
+    const pushWrites = f.calls.written.slice(0, -1);
+    // 600 bytes -> 800 base64 chars -> ceil(800/180)=5 chunks + BEGIN + END = 7 frames -> ceil(7/4)=2 writes
+    assert.equal(pushWrites.length, 2);
+    const firstBatchLines = pushWrites[0].trim().split("\r\n");
+    assert.equal(firstBatchLines.length, 4);
+    const chunk0Match = /^@@PASEO_PUSH_CHUNK:0:([A-Za-z0-9+/=]+)@@$/.exec(firstBatchLines[1]);
+    assert.ok(chunk0Match);
+    assert.equal(chunk0Match[1].length, 180);
   } finally {
     f.coordinator.clear();
   }

@@ -30,11 +30,12 @@ Thank you for your interest in contributing to **Paseo Fleet**! Please read [AGE
    node scripts/sync-embedded-sync-py.mjs --check
    python3 -B scripts/release_tool.py verify --repo .
    python3 -B -m unittest discover -s tests -p "test_*.py" -v
-   npm --prefix plugin run typecheck
    node --experimental-strip-types --test plugin/tests/*.test.ts
+   npm --prefix plugin install --no-save --no-package-lock
+   npm --prefix plugin run typecheck
    git diff --check
    ```
-   > If you do not have Paseo installed locally, install `zod` in `plugin/` first (`npm --prefix plugin install --no-save zod@^4.0.0`). The real Paseo directory-compiler test skips automatically when Paseo runtime is absent and runs automatically when present.
+   > `node --experimental-strip-types --test plugin/tests/*.test.ts` reuses a local Paseo runtime zero-install (including Paseo's real `compileDirectoryPlugin()` esbuild check). Running `npm --prefix plugin run typecheck` (`tsc --noEmit`), or running tests in clean environments without Paseo installed, requires running `npm --prefix plugin install --no-save --no-package-lock` once.
 
 3. **Keep client/server boundaries clean**:
    - `plugin/shared/` must only depend on `@getpaseo/plugin`, `zod`, and pure TypeScript/Node-safe logic.

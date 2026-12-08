@@ -306,7 +306,7 @@ def tty_on(s):
 const pushSource = String.raw`
 def read_push_payload(req_id):
  st=tty_off()
- timer=threading.Timer(120,lambda:os._exit(2));timer.daemon=True;timer.start()
+ timer=threading.Timer(240,lambda:os._exit(2));timer.daemon=True;timer.start()
  try:
   print(f'@@PASEO_PUSH_READY:{req_id}@@',flush=True)
   bp=f'@@PASEO_PUSH_BEGIN:{req_id}:';el=f'@@PASEO_PUSH_END:{req_id}@@'

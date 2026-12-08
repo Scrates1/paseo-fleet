@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - **Manifest Pre-Release Stamping & Hardened Release/Privacy Tooling**: Switched `release.config.json` to `"prereleaseMode": "manifest"` so `-rc.N` pre-releases stamp all version manifests and automatically notify RC testers when stable `vX.Y.Z` ships, and upgraded `scripts/release_tool.py` and `scripts/check_privacy.py`.
 - **Expanded `paseo-engineering` Skill Pack Documentation & Studio Preview**: Updated inherited `paseo-engineering` documentation and the interactive browser Studio preview to cover all 4 upstream engineering skills (`paseo-engineering`, `repo-hardening`, `oss-showcase`, and `release-engineering`).
+- **Faster Windows High-RTT Snapshot Push Batching**: Increased Windows ConPTY snapshot push framing (`180`-character chunks batched `4` frames per `terminal.write`) and raised the receiver watchdog timeout to `240s` so expanded upstream skill packs sync reliably over high-latency relays.
 
 ### Fixed
 - **Cold-Mount Shared Config Flash & Frame-0 Observation Race**: Eliminated cold-mount UI flashes (`Sync All` button, settings loading skeleton, and false attention banners) when opening Shared Config while initial host observations settle, and closed the Frame-0 unsettled observation race across `Roles` and `Devices`.

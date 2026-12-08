@@ -1239,8 +1239,8 @@ export async function executeHubSnapshotPush(api: RemoteApi, rpc: Rpc, input: Pu
       if (!payload) {
         if (!ready) throw Error("Remote push handshake timeout");
         const isWin = platform === "win32";
-        const frames = encodePushFrames(requestId, input.compressedPayload, isWin ? 120 : 200);
-        const step = isWin ? 2 : 4;
+        const frames = encodePushFrames(requestId, input.compressedPayload, isWin ? 180 : 200);
+        const step = 4;
         const eol = isWin ? "\r\n" : "\n";
         for (let i = 0; i < frames.length; i += step) {
           assertLeaseActive();

@@ -25,7 +25,7 @@ import {
   deriveHostViewModel,
   mergeObservationRecord,
   type HubDirectoryState,
-  type LiveHostInspection,
+  readHostInspection,
 } from "./fleet-model.ts";
 import { useManagerRpc } from "./use-manager-rpc.ts";
 import { useFleetTranslation } from "./i18n.ts";
@@ -187,19 +187,7 @@ export function SidebarObserver(props: PluginSidebarItemProps) {
               const startedAt = new Date().toISOString();
               const res = await rpc(hubInspectRpc, { targetServerId: host.serverId, label: host.label });
               if (!cancelled && res) {
-                const enriched: LiveHostInspection = {
-                  inspectedAt: res.inspectedAt ?? startedAt,
-                  paseoHome: res.paseoHome,
-                  installedDigest: res.installedDigest,
-                  skillMounted: Boolean(res.skillMounted ?? res.installedDigest),
-                  mcpEnabled: Boolean(res.mcpEnabled),
-                  roleStatuses: res.roleStatuses ?? [],
-                  detectedOverrides: res.detectedOverrides ?? {},
-                  autoMatchedOverrides: res.autoMatchedOverrides ?? {},
-                  blockers: res.blockers ?? [],
-                  catalog: res.catalog ?? {},
-                  ...(Array.isArray(res.providers) ? { providers: res.providers } : {}),
-                };
+                const enriched = readHostInspection(res, startedAt);
                 publishSharedInspection(
                   host.serverId,
                   enriched,

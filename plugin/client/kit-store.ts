@@ -1,3 +1,4 @@
+import { caughtMessage } from "./kit-error.ts";
 import { useEffect, useRef, useState } from "react";
 import {
   hubKitGetRpc,
@@ -287,10 +288,10 @@ export function useKitStore(options: UseKitStoreOptions): KitStoreState {
         );
       }
       return data;
-    } catch (e: any) {
+    } catch (e) {
       if (!mountedRef.current || fetchSeqRef.current !== seq) return null;
       const translate = tr();
-      const errMsg = localizeServerMessage(e?.message, "errors.kit.refreshGenericFailed", translate);
+      const errMsg = localizeServerMessage(caughtMessage(e), "errors.kit.refreshGenericFailed", translate);
       if (kitRef.current) {
         if (kitRef.current.writableStatus === "checking") {
           const merged: HubKitGetOutput = {
@@ -342,9 +343,9 @@ export function useKitStore(options: UseKitStoreOptions): KitStoreState {
       if (!mountedRef.current || fetchSeqRef.current !== seq) return;
       phase1 = data;
       commitCleanSnapshot(data, false);
-    } catch (e: any) {
+    } catch (e) {
       if (!mountedRef.current || fetchSeqRef.current !== seq) return;
-      setLoadError(localizeServerMessage(e?.message, "errors.kit.loadFailed", tr()));
+      setLoadError(localizeServerMessage(caughtMessage(e), "errors.kit.loadFailed", tr()));
     } finally {
       if (mountedRef.current && fetchSeqRef.current === seq) {
         setLoading(false);
@@ -481,9 +482,9 @@ export function useKitStore(options: UseKitStoreOptions): KitStoreState {
       setInitError(msg);
       uiRef.current.toast?.error(msg);
       return false;
-    } catch (err: any) {
+    } catch (err) {
       if (!mountedRef.current) return false;
-      const msg = localizeServerMessage(err?.message, "onboarding.initFailed", tr());
+      const msg = localizeServerMessage(caughtMessage(err), "onboarding.initFailed", tr());
       setInitErrorCode(null);
       setInitError(msg);
       uiRef.current.toast?.error(msg);

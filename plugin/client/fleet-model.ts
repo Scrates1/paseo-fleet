@@ -1,8 +1,12 @@
+import type { ObservationRecord } from "../shared/contracts.ts";
+import type { KitProfile, KitProfileOverride } from "../shared/kit-profile.ts";
 import { DEFAULT_SHARED_PROFILES } from "../shared/manifest.ts";
 import type { ExtendsConfig, Operation, UpstreamLayerInfo } from "../shared/contracts.ts";
 import { isRepositoryConfigured, type EnrollmentPolicy } from "../shared/settings.ts";
 import type {
   AutoModelMatch,
+  SuggestedModelMatch,
+  ModelCandidate,
   ProviderCatalogEntry,
   RoleInspection,
 } from "../shared/remote-ops.ts";
@@ -18,6 +22,16 @@ export type FilterKind =
   | "unconfirmed"
   | "offline_excluded";
 
+interface InspectionBlocker {
+  code: string;
+  profileId: string;
+  profileName: string;
+  provider: string;
+  candidates: ModelCandidate[];
+  autoMatch: AutoModelMatch | null;
+  suggestedMatch?: SuggestedModelMatch | null;
+}
+
 export interface LiveHostInspection {
   inspectedAt: string;
   paseoHome?: string;
@@ -27,9 +41,94 @@ export interface LiveHostInspection {
   roleStatuses: RoleInspection[];
   detectedOverrides: Record<string, AutoModelMatch>;
   autoMatchedOverrides?: Record<string, AutoModelMatch>;
-  blockers: any[];
-  catalog: Record<string, any[]>;
+  blockers: InspectionBlocker[];
+  catalog: Record<string, ModelCandidate[]>;
   providers?: ProviderCatalogEntry[];
+}
+
+type InspectionPayload = Omit<LiveHostInspection, "blockers" | "catalog"> & {
+  blockers: unknown[];
+  catalog: Record<string, unknown[]>;
+};
+
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+function optionalString(value: unknown) {
+  return typeof value === "string" ? value : undefined;
+}
+
+function readModels(values: readonly unknown[]): ModelCandidate[] {
+  return values.flatMap((value) => {
+    const model = record(value);
+    const id = typeof value === "string" ? value : optionalString(model.id);
+    if (!id) return [];
+    const options: unknown[] = Array.isArray(model.thinkingOptions) ? model.thinkingOptions : [];
+    return [
+      {
+        ...model,
+        id,
+        label: optionalString(model.label),
+        description: optionalString(model.description),
+        isDefault: model.isDefault === true,
+        defaultThinkingOptionId: optionalString(model.defaultThinkingOptionId),
+        thinkingOptions: options.flatMap((value) => {
+          const option = record(value);
+          const optionId = typeof value === "string" ? value : optionalString(option.id);
+          return optionId
+            ? [{ ...option, id: optionId, label: optionalString(option.label) || optionId }]
+            : [];
+        }),
+      },
+    ];
+  });
+}
+
+function readMatch(value: unknown): AutoModelMatch | null {
+  const match = record(value);
+  if (typeof match.provider !== "string" || typeof match.model !== "string") return null;
+  return {
+    ...match,
+    provider: match.provider,
+    model: match.model,
+    thinkingOptionId: optionalString(match.thinkingOptionId) ?? null,
+    modeId: match.modeId === null ? null : optionalString(match.modeId),
+  };
+}
+
+function readBlocker(value: unknown): InspectionBlocker | null {
+  const blocker = record(value);
+  if (typeof blocker.code !== "string") return null;
+  const suggested = readMatch(blocker.suggestedMatch);
+  return {
+    ...blocker,
+    code: blocker.code,
+    profileId: optionalString(blocker.profileId) ?? "",
+    profileName: optionalString(blocker.profileName) ?? "",
+    provider: optionalString(blocker.provider) ?? "",
+    candidates: readModels(Array.isArray(blocker.candidates) ? blocker.candidates : []),
+    autoMatch: readMatch(blocker.autoMatch),
+    suggestedMatch: suggested && { ...suggested, modeId: suggested.modeId ?? undefined },
+  };
+}
+
+export function readHostInspection(raw: InspectionPayload, startedAt: string): LiveHostInspection {
+  return {
+    inspectedAt: raw?.inspectedAt ?? startedAt,
+    paseoHome: raw?.paseoHome,
+    installedDigest: raw?.installedDigest,
+    skillMounted: Boolean(raw?.skillMounted ?? raw?.installedDigest),
+    mcpEnabled: Boolean(raw?.mcpEnabled),
+    roleStatuses: raw?.roleStatuses ?? [],
+    detectedOverrides: raw?.detectedOverrides ?? {},
+    autoMatchedOverrides: raw?.autoMatchedOverrides ?? {},
+    blockers: (raw?.blockers ?? []).map(readBlocker).filter((item) => item !== null),
+    catalog: Object.fromEntries(
+      Object.entries(raw?.catalog ?? {}).map(([provider, list]) => [provider, readModels(list)]),
+    ),
+    ...(Array.isArray(raw?.providers) ? { providers: raw.providers } : {}),
+  };
 }
 
 export interface HubHost {
@@ -51,7 +150,7 @@ export interface HubSourceInfo {
   privateRevision?: string | null;
   fetchedAt: string | null;
   error: string | null;
-  profiles?: any[];
+  profiles?: KitProfile[];
   skills?: string[];
   enablePaseoTools?: boolean;
   extends?: ExtendsConfig | null;
@@ -103,13 +202,13 @@ export interface BatchOutcome {
 export interface AnchorPromptState {
   serverId: string;
   hostLabel: string;
-  overridePatch?: Record<string, any>;
+  overridePatch?: Record<string, KitProfileOverride | null>;
   forceRefreshSnapshot?: boolean;
 }
 
 export interface HostViewModel {
   host: HubHost;
-  r: any;
+  r: ObservationRecord | undefined;
   live: LiveHostInspection | undefined;
   inspectState: InspectState | undefined;
   online: boolean;
@@ -117,7 +216,7 @@ export interface HostViewModel {
   hubPushPaused: boolean;
   hubPushIncluded: boolean;
   hubAutoPushOn: boolean;
-  effectiveDigest: string | undefined;
+  effectiveDigest: string | null | undefined;
   hasDeployment: boolean;
   targetRev: string | null;
   sourceRev: string | null;
@@ -126,8 +225,8 @@ export interface HostViewModel {
   hasFailure: boolean;
   needsAnchorConfirmation: boolean;
   allBlockers: string[];
-  unresolvedModelBlockers: any[];
-  autoAdaptableBlockers: any[];
+  unresolvedModelBlockers: InspectionBlocker[];
+  autoAdaptableBlockers: InspectionBlocker[];
   hostHasAnyModels: boolean;
   hasPendingOverrideEdits: boolean;
   expectedRolesCount: number;
@@ -164,14 +263,13 @@ export function shortSha(sha?: string | null): string | null {
 }
 
 export function shortRepo(url: string): string {
-  return url.replace(/^https?:\/\//, "").replace(/^git@([^:]+):/, "$1/").replace(/\.git$/, "");
+  return url
+    .replace(/^https?:\/\//, "")
+    .replace(/^git@([^:]+):/, "$1/")
+    .replace(/\.git$/, "");
 }
 
-export function formatLocalTime(
-  iso?: string | null,
-  t?: TranslateFn,
-  locale?: string,
-): string {
+export function formatLocalTime(iso?: string | null, t?: TranslateFn, locale?: string): string {
   const tr = t ?? defaultZhTranslator;
   if (!iso) return tr("time.noRecord");
   const date = new Date(iso);
@@ -249,14 +347,18 @@ export function buildHostStatusText(
   if (options?.busy?.label) return options.busy.label;
   if (vm.excluded) return tr("devices.statusExcluded");
   if (vm.host.status === "error") return tr("devices.statusError");
-  if (vm.host.status === "connecting" || !vm.host.hasRealServerId) return tr("devices.statusConnecting");
+  if (vm.host.status === "connecting" || !vm.host.hasRealServerId)
+    return tr("devices.statusConnecting");
   if (vm.host.status === "disabled") return tr("devices.statusDisabled");
   if (!vm.online) return tr("devices.statusOffline");
   if (options?.repoConfigured === false) return tr("devices.statusUnconfigured");
   if (vm.host.autoAligning) return tr("devices.statusAutoAligning");
   if (vm.isPausedBehind) return tr("devices.statusPausedBehind");
   if (vm.needsAttention) {
-    return vm.versionBehind && !vm.hasFailure && vm.allBlockers.length === 0 && vm.driftedRoles.length === 0
+    return vm.versionBehind &&
+      !vm.hasFailure &&
+      vm.allBlockers.length === 0 &&
+      vm.driftedRoles.length === 0
       ? tr("devices.statusBehind")
       : tr("devices.statusAttention");
   }
@@ -286,7 +388,18 @@ export function compareIsoTime(a?: string | null, b?: string | null): number {
 /**
  * Monotonic merge: ignores stale observations whose lastObservedAt is older than the existing record.
  */
-export function mergeObservationRecord(existing: any, incoming: any): any {
+export function mergeObservationRecord(
+  existing: ObservationRecord | undefined,
+  incoming: ObservationRecord,
+): ObservationRecord;
+export function mergeObservationRecord(
+  existing: ObservationRecord,
+  incoming: ObservationRecord | undefined,
+): ObservationRecord;
+export function mergeObservationRecord(
+  existing: ObservationRecord | undefined,
+  incoming: ObservationRecord | undefined,
+) {
   if (!incoming) return existing;
   if (!existing) return incoming;
   if (
@@ -302,23 +415,23 @@ export function mergeObservationRecord(existing: any, incoming: any): any {
 }
 
 export function computeFleetTargetRevision(
-  cache: Record<string, any>,
+  cache: Record<string, ObservationRecord>,
   hubSource: HubSourceInfo | null,
 ): { revision: string | null; observedAt: string } {
-  const obsTargetTimestamp = (r: any): string =>
+  const obsTargetTimestamp = (r: ObservationRecord): string =>
     typeof r?.lastSyncAt === "string" && r.lastSyncAt.length > 0
       ? r.lastSyncAt
       : typeof r?.lastObservedAt === "string"
         ? r.lastObservedAt
         : "";
-  const sortedTargetObs: any[] = Object.values(cache)
-    .filter((r: any) => typeof r?.targetRevision === "string" && r.targetRevision.length >= 7)
-    .sort((a: any, b: any) => compareIsoTime(obsTargetTimestamp(b), obsTargetTimestamp(a)));
+  const sortedTargetObs = Object.values(cache)
+    .filter((r) => typeof r?.targetRevision === "string" && r.targetRevision.length >= 7)
+    .sort((a, b) => compareIsoTime(obsTargetTimestamp(b), obsTargetTimestamp(a)));
 
   if (hubSource?.sourceRevision) {
     // Pure Hub-First: hubSource is authoritative unless an observation records a strictly newer push (lastSyncAt).
     const newestSyncedObs = sortedTargetObs.find(
-      (r: any) => typeof r?.lastSyncAt === "string" && r.lastSyncAt.length > 0,
+      (r) => typeof r?.lastSyncAt === "string" && r.lastSyncAt.length > 0,
     );
     if (
       newestSyncedObs &&
@@ -326,8 +439,8 @@ export function computeFleetTargetRevision(
       compareIsoTime(newestSyncedObs.lastSyncAt, hubSource.fetchedAt) > 0
     ) {
       return {
-        revision: newestSyncedObs.targetRevision,
-        observedAt: newestSyncedObs.lastSyncAt,
+        revision: newestSyncedObs.targetRevision ?? null,
+        observedAt: obsTargetTimestamp(newestSyncedObs),
       };
     }
     return { revision: hubSource.sourceRevision, observedAt: hubSource.fetchedAt ?? "" };
@@ -368,9 +481,9 @@ export function buildHubHosts(hubDirectory: HubDirectoryState): HubHost[] {
   return out;
 }
 
-export function deriveHostViewModel(params: {
+interface HostViewInput {
   host: HubHost;
-  observation: any;
+  observation: ObservationRecord | undefined;
   live: LiveHostInspection | undefined;
   inspectState: InspectState | undefined;
   policy: EnrollmentPolicy;
@@ -378,28 +491,19 @@ export function deriveHostViewModel(params: {
   expectedMcpEnabled?: boolean;
   fleetTargetRevision: string | null;
   fleetTargetObservedAt: string;
-  pendingOverrides: Record<string, any> | undefined;
-}): HostViewModel {
-  const {
-    host: h,
-    observation: r,
-    live,
-    inspectState,
-    policy: values,
-    hubProfilesCount,
-    expectedMcpEnabled = true,
-    fleetTargetRevision,
-    fleetTargetObservedAt,
-    pendingOverrides,
-  } = params;
+  pendingOverrides: Record<string, KitProfileOverride | null> | undefined;
+}
 
-  const online = h.status === "online" && h.hasRealServerId;
-  const excluded = (values.excludedServerIds ?? []).includes(h.serverId);
-
+function deploymentState({
+  observation: r,
+  live,
+  fleetTargetRevision,
+  fleetTargetObservedAt,
+}: HostViewInput) {
   const cacheNewer =
     Boolean(r?.installedDigest) &&
     (!live?.installedDigest || compareIsoTime(r?.lastObservedAt, live?.inspectedAt) >= 0);
-  const effectiveDigest: string | undefined = cacheNewer
+  const effectiveDigest: string | null | undefined = cacheNewer
     ? r?.installedDigest
     : (live?.installedDigest ?? r?.installedDigest);
 
@@ -421,12 +525,23 @@ export function deriveHostViewModel(params: {
     r?.lastError && /ANCHOR_CONFIRMATION_REQUIRED|初始化工作区/.test(String(r.lastError)),
   );
   const hasFailure = Boolean(r?.lastError) || r?.status === "failed";
+  return {
+    effectiveDigest,
+    hasDeployment,
+    targetRev,
+    sourceRev,
+    versionBehind,
+    needsAnchorConfirmation,
+    hasFailure,
+  };
+}
 
-  const hardLiveBlockers = (live?.blockers ?? []).filter((b: any) => !b.autoMatch);
+function blockerState({ observation: r, live, pendingOverrides }: HostViewInput) {
+  const hardLiveBlockers = (live?.blockers ?? []).filter((b) => !b.autoMatch);
   const allBlockers: string[] = [
-    ...new Set([...(r?.blockers ?? []), ...hardLiveBlockers.map((b: any) => b.code)]),
+    ...new Set([...(r?.blockers ?? []), ...hardLiveBlockers.map((b) => b.code)]),
   ];
-  const unresolvedModelBlockers = (live?.blockers ?? []).filter((b: any) => {
+  const unresolvedModelBlockers = (live?.blockers ?? []).filter((b) => {
     const staged = pendingOverrides?.[b.profileId];
     if (staged && typeof staged === "object" && staged.model && (staged.provider ?? b.provider)) {
       return false;
@@ -434,14 +549,25 @@ export function deriveHostViewModel(params: {
     return !b.autoMatch?.model;
   });
   const autoAdaptableBlockers = (live?.blockers ?? []).filter(
-    (b: any) => !pendingOverrides?.[b.profileId]?.model && Boolean(b.autoMatch?.model),
+    (b) => !pendingOverrides?.[b.profileId]?.model && Boolean(b.autoMatch?.model),
   );
   const hostHasAnyModels = Boolean(
     Object.values(live?.catalog ?? {}).some((arr) => Array.isArray(arr) && arr.length > 0) ||
       (live?.providers ?? []).some((p) => p.available && p.modelCount > 0),
   );
-  const hasPendingOverrideEdits = Boolean(pendingOverrides && Object.keys(pendingOverrides).length > 0);
+  const hasPendingOverrideEdits = Boolean(
+    pendingOverrides && Object.keys(pendingOverrides).length > 0,
+  );
+  return {
+    allBlockers,
+    unresolvedModelBlockers,
+    autoAdaptableBlockers,
+    hostHasAnyModels,
+    hasPendingOverrideEdits,
+  };
+}
 
+function roleHealth({ live, hubProfilesCount, expectedMcpEnabled = true }: HostViewInput) {
   const expectedRolesCount =
     live && live.roleStatuses.length > 0
       ? live.roleStatuses.length
@@ -458,27 +584,44 @@ export function deriveHostViewModel(params: {
     (!expectedMcpEnabled || live!.mcpEnabled);
   const adaptedRoles = live?.roleStatuses?.filter((role) => role.state === "adapted") ?? [];
   const driftedRoles = live?.roleStatuses?.filter((role) => role.state === "drifted") ?? [];
+  return { expectedRolesCount, rolesReadyCount, allRolesHealthy, adaptedRoles, driftedRoles };
+}
+
+function deploymentHasIssues(
+  deployment: ReturnType<typeof deploymentState>,
+  blockers: ReturnType<typeof blockerState>,
+  roles: ReturnType<typeof roleHealth>,
+) {
+  return !deployment.hasDeployment || deployment.hasFailure || blockers.allBlockers.length > 0 ||
+    blockers.autoAdaptableBlockers.length > 0 || roles.driftedRoles.length > 0;
+}
+
+export function deriveHostViewModel(params: HostViewInput): HostViewModel {
+  const { host: h, observation: r, live, inspectState, policy: values } = params;
+  const deployment = deploymentState(params);
+  const { targetRev, sourceRev, versionBehind } = deployment;
+  const blockers = blockerState(params);
+  const roles = roleHealth(params);
+  const hasIssues = deploymentHasIssues(deployment, blockers, roles);
+  const { allRolesHealthy } = roles;
+  const online = h.status === "online" && h.hasRealServerId;
+  const excluded = (values.excludedServerIds ?? []).includes(h.serverId);
 
   const repoConfigured = isRepositoryConfigured(values.repository);
   const hubPushPaused = (values.hubAutoPushPausedServerIds ?? []).includes(h.serverId);
   const hubPushIncluded = Boolean(h.hasRealServerId && !excluded && !hubPushPaused);
   const hubAutoPushOn = Boolean(hubPushIncluded && values.hubAutoPush);
 
-  const isPausedBehind = Boolean(repoConfigured && !excluded && hubPushPaused && versionBehind);
+  const managed = repoConfigured && !excluded;
+  const isPausedBehind = managed && hubPushPaused && versionBehind;
   const liveUnhealthy = Boolean(repoConfigured && live && !allRolesHealthy && !isPausedBehind);
 
   const isConfirmedSynced = Boolean(
-    repoConfigured &&
-      !excluded &&
+    managed &&
       h.status !== "error" &&
-      hasDeployment &&
-      !hasFailure &&
-      allBlockers.length === 0 &&
-      driftedRoles.length === 0 &&
-      autoAdaptableBlockers.length === 0 &&
+      !hasIssues &&
       !versionBehind &&
       sourceRev &&
-      targetRev &&
       sourceRev === targetRev &&
       (!live || allRolesHealthy),
   );
@@ -489,17 +632,16 @@ export function deriveHostViewModel(params: {
         (repoConfigured &&
           online &&
           !h.autoAligning &&
-          (!hasDeployment ||
-            hasFailure ||
-            allBlockers.length > 0 ||
-            autoAdaptableBlockers.length > 0 ||
-            (versionBehind && !hubPushPaused) ||
-            driftedRoles.length > 0 ||
-            liveUnhealthy))),
+          (hasIssues || (versionBehind && !hubPushPaused) || liveUnhealthy))),
   );
 
   const isUnconfirmed = Boolean(
-    repoConfigured && !excluded && !needsAttention && !isConfirmedSynced && !isPausedBehind && online && !h.autoAligning,
+    managed &&
+      !needsAttention &&
+      !isConfirmedSynced &&
+      !isPausedBehind &&
+      online &&
+      !h.autoAligning,
   );
 
   return {
@@ -512,24 +654,10 @@ export function deriveHostViewModel(params: {
     hubPushPaused,
     hubPushIncluded,
     hubAutoPushOn,
-    effectiveDigest,
-    hasDeployment,
-    targetRev,
-    sourceRev,
-    versionBehind,
+    ...deployment,
+    ...blockers,
+    ...roles,
     isPausedBehind,
-    hasFailure,
-    needsAnchorConfirmation,
-    allBlockers,
-    unresolvedModelBlockers,
-    autoAdaptableBlockers,
-    hostHasAnyModels,
-    hasPendingOverrideEdits,
-    expectedRolesCount,
-    rolesReadyCount,
-    allRolesHealthy,
-    adaptedRoles,
-    driftedRoles,
     isConfirmedSynced,
     needsAttention,
     isUnconfirmed,
@@ -576,9 +704,8 @@ export function computeFleetStats(models: readonly HostViewModel[]): FleetStats 
     attentionCount: models.filter((m) => m.needsAttention).length,
     syncedCount: models.filter((m) => m.isConfirmedSynced).length,
     unconfirmedCount: models.filter((m) => m.isUnconfirmed).length,
-    pausedHubCount: models.filter(
-      (m) => m.host.hasRealServerId && !m.excluded && m.hubPushPaused,
-    ).length,
+    pausedHubCount: models.filter((m) => m.host.hasRealServerId && !m.excluded && m.hubPushPaused)
+      .length,
     offlineOrExcludedCount: models.filter((m) => !m.online || m.excluded).length,
     onlineActiveCount: models.filter((m) => m.online && !m.excluded).length,
     managedTotalCount: models.filter((m) => !m.excluded).length,

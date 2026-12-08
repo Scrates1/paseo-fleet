@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React from "react";
 import { Pressable, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -232,13 +232,10 @@ export function RoleHostsSection({
   onOpenDeviceManage,
 }: RoleHostsSectionProps) {
   const { t } = useFleetTranslation();
-  const hostCatalogsById = useMemo(() => {
-    const map = new Map<string, ReturnType<typeof buildHostProviderCatalog>>();
-    for (const m of managedHosts) {
-      map.set(m.host.serverId, buildHostProviderCatalog(m.live, t));
-    }
-    return map;
-  }, [managedHosts, t]);
+  const hostCatalogsById = new Map<string, ReturnType<typeof buildHostProviderCatalog>>();
+  for (const m of managedHosts) {
+    hostCatalogsById.set(m.host.serverId, buildHostProviderCatalog(m.live, t));
+  }
   const defaultCfgForCheck = {
     provider: modelValue.provider.trim(),
     model: modelValue.model.trim(),

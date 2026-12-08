@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -83,17 +83,14 @@ export function SkillsView({
     { id: "en", label: t("onboarding.trialLocaleEn") },
     { id: "zh-CN", label: t("onboarding.trialLocaleZh") },
   ];
-  const skillMetaByName = useMemo(() => {
-    const map = new Map<string, { description?: string; lines: number }>();
-    for (const skill of skills) {
-      const parsed = parseSkillFrontmatter(skill.skillMd);
-      map.set(skill.name, {
-        description: parsed.description,
-        lines: countLines(skill.skillMd),
-      });
-    }
-    return map;
-  }, [skills]);
+  const skillMetaByName = new Map<string, { description?: string; lines: number }>();
+  for (const skill of skills) {
+    const parsed = parseSkillFrontmatter(skill.skillMd);
+    skillMetaByName.set(skill.name, {
+      description: parsed.description,
+      lines: countLines(skill.skillMd),
+    });
+  }
   const managedOnlineHosts = hostModels.filter(
     (m) => !m.excluded && m.online && m.host.hasRealServerId,
   );

@@ -135,24 +135,17 @@
     "fileLines": {
       "plugin/client/dashboard.tsx": 1443,
       "plugin/client/device-manage-view.tsx": 1396,
-      "plugin/client/kit-model.ts": 1191,
       "plugin/client/role-edit-view.tsx": 1749,
       "plugin/client/settings-view.tsx": 1773,
-      "plugin/client/skill-editor-view.tsx": 1333,
-      "plugin/client/use-fleet-controller.ts": 1385
+      "plugin/client/skill-editor-view.tsx": 1333
     },
     "explicitAnyByFile": {
       "plugin/client/dashboard.tsx": 2,
       "plugin/client/device-manage-view.tsx": 6,
       "plugin/client/devices-view.tsx": 1,
-      "plugin/client/fleet-model.ts": 23,
       "plugin/client/form-select-row.tsx": 4,
       "plugin/client/host-row.tsx": 3,
-      "plugin/client/kit-model.ts": 12,
-      "plugin/client/kit-publish-runner.ts": 5,
-      "plugin/client/kit-store.ts": 3,
       "plugin/client/model-config-form.tsx": 1,
-      "plugin/client/observer-state.ts": 13,
       "plugin/client/plugin-update-banner.tsx": 3,
       "plugin/client/role-edit-view.tsx": 4,
       "plugin/client/role-hosts-section.tsx": 3,
@@ -160,7 +153,6 @@
       "plugin/client/sidebar-observer.tsx": 5,
       "plugin/client/skill-editor-view.tsx": 2,
       "plugin/client/ui-primitives.tsx": 4,
-      "plugin/client/use-fleet-controller.ts": 20,
       "plugin/client/workspace-nav-rail.tsx": 3,
       "plugin/server/coordinator.ts": 5,
       "plugin/shared/manifest.ts": 1,
@@ -188,10 +180,6 @@
         "lines": 568,
         "branches": 77
       },
-      "plugin/client/fleet-model.ts::deriveHostViewModel": {
-        "lines": 167,
-        "branches": 74
-      },
       "plugin/client/form-select-row.tsx::FormSelectRow": {
         "lines": 575,
         "branches": 90
@@ -205,14 +193,6 @@
       },
       "plugin/client/kit-init-card.tsx::KitInitCard": {
         "lines": 377
-      },
-      "plugin/client/kit-model.ts::aggregateFleetCatalog": {
-        "lines": 155,
-        "depth": 6,
-        "branches": 45
-      },
-      "plugin/client/kit-model.ts::computeRoleFleetSummary": {
-        "lines": 175
       },
       "plugin/client/kit-store.ts::revalidate": {
         "branches": 37
@@ -236,7 +216,7 @@
         "branches": 40
       },
       "plugin/client/role-hosts-section.tsx::RoleHostsSection": {
-        "lines": 530,
+        "lines": 527,
         "branches": 100
       },
       "plugin/client/roles-view.tsx::RolesView": {
@@ -251,24 +231,19 @@
         "lines": 156
       },
       "plugin/client/sidebar-observer.tsx::SidebarObserver": {
-        "lines": 315,
-        "branches": 75
+        "lines": 303,
+        "branches": 74
       },
       "plugin/client/skill-editor-view.tsx::SkillEditorBody": {
         "lines": 1251,
         "branches": 172
       },
       "plugin/client/skills-view.tsx::SkillsView": {
-        "lines": 488,
+        "lines": 485,
         "branches": 76
       },
-      "plugin/client/use-fleet-controller.ts::pushHostDetailed": {
-        "lines": 251,
-        "params": 7,
-        "branches": 64
-      },
       "plugin/client/use-fleet-controller.ts::useFleetController": {
-        "lines": 1283,
+        "lines": 790,
         "branches": 55
       },
       "plugin/client/use-kit-publish.ts::useKitPublishController": {

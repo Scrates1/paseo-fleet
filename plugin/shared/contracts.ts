@@ -1,6 +1,11 @@
+import type { KitProfile } from "./kit-profile.ts";
+import { ObservationRecordSchema, sanitizeObservationRecord } from "./contracts-observation.ts";
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { GIT_BRANCH_INVALID_RE, validateExtendsRepositoryUrl } from "./settings.ts";
+
+export { ObservationRecordSchema, sanitizeObservationRecord } from "./contracts-observation.ts";
+export type { ObservationRecord } from "./contracts-observation.ts";
 
 export const OperationSchema = z.enum(["hub_push"]);
 export type Operation = z.infer<typeof OperationSchema>;
@@ -88,28 +93,6 @@ const RoleInspectionSchema = z
     suggestedMatch: SuggestedModelMatchSchema.nullable().optional(),
   })
   .passthrough();
-
-export const ObservationRecordSchema = z
-  .object({
-    serverId: id,
-    label: z.string().nullable().optional(),
-    lastObservedAt: z.string().nullable().optional(),
-    online: z.boolean().nullable().optional(),
-    installedDigest: z.string().nullable().optional(),
-    sourceRevision: z.string().nullable().optional(),
-    targetRevision: z.string().nullable().optional(),
-    lastSyncAt: z.string().nullable().optional(),
-    lastSyncStatus: z.string().nullable().optional(),
-    blockers: z.array(z.string()).optional(),
-    probeBlockers: z.array(z.string()).optional(),
-    rpcBlockers: z.array(z.string()).optional(),
-    observationKind: z.enum(["rpc", "remote"]).optional(),
-    lastError: z.string().nullable().optional(),
-    status: z.string().nullable().optional(),
-    syncMode: z.enum(["hub_push"]).nullable().optional(),
-  })
-  .passthrough();
-export type ObservationRecord = z.infer<typeof ObservationRecordSchema>;
 
 const LeaseClaimOutputSchema = z
   .object({
@@ -288,95 +271,6 @@ const HubPushOutputSchema = z
   })
   .passthrough();
 
-const allowedObservationKeys = new Set([
-  "serverId",
-  "label",
-  "lastObservedAt",
-  "online",
-  "installedDigest",
-  "sourceRevision",
-  "targetRevision",
-  "lastSyncAt",
-  "lastSyncStatus",
-  "blockers",
-  "probeBlockers",
-  "rpcBlockers",
-  "observationKind",
-  "lastError",
-  "status",
-  "syncMode",
-]);
-const blockerKeys = new Set(["blockers", "probeBlockers", "rpcBlockers"]);
-const RETIRED_LEGACY_BLOCKERS = new Set([
-  "GIT_MISSING",
-  "CHEZMOI_MISSING",
-  "REPO_UNAUTHORIZED",
-  "CONFLICTING_INSTALL",
-  "PROBE_FAILED",
-  "REMOTE_OPERATION_FAILED",
-]);
-const stringNullableKeys = new Set([
-  "label",
-  "lastObservedAt",
-  "installedDigest",
-  "sourceRevision",
-  "targetRevision",
-  "lastSyncAt",
-  "lastSyncStatus",
-  "lastError",
-  "status",
-]);
-const boolNullableKeys = new Set(["online"]);
-
-export function sanitizeObservationRecord(input: unknown): ObservationRecord {
-  const scan = (v: any, depth = 0): void => {
-    if (depth > 10) throw Error("Observation too deep");
-    if (typeof v === "string" && v.length > 2048) throw Error("Oversized observation");
-    if (v && typeof v === "object") {
-      for (const [k, x] of Object.entries(v)) {
-        if (/password|token|secret|private.?key|authorization|cookie|env/i.test(k)) {
-          throw Error("Sensitive observation key");
-        }
-        scan(x, depth + 1);
-      }
-    }
-  };
-  scan(input);
-  if (!input || typeof input !== "object" || Array.isArray(input) || JSON.stringify(input).length > 16384) {
-    throw Error("Invalid observation");
-  }
-  const out: Record<string, any> = {};
-  for (const [k, v] of Object.entries(input)) {
-    if (!allowedObservationKeys.has(k) || v === undefined) continue;
-    if (k === "serverId") {
-      if (typeof v !== "string" || !/^[\w.-]{1,128}$/.test(v)) throw Error("Invalid serverId");
-    } else if (blockerKeys.has(k)) {
-      if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !/^[A-Z_]{1,80}$/.test(x))) {
-        throw Error("Invalid blockers");
-      }
-      out[k] = [...new Set(v.filter((x) => !RETIRED_LEGACY_BLOCKERS.has(x)))];
-      continue;
-    } else if (k === "observationKind") {
-      if (v !== "rpc" && v !== "remote") throw Error("Invalid observationKind");
-    } else if (k === "syncMode") {
-      // Strip legacy git_pull syncMode seamlessly on live upgrade from dual-track builds.
-      if (v === "git_pull") continue;
-      if (v !== null && v !== "hub_push") throw Error("Invalid syncMode");
-    } else if (stringNullableKeys.has(k)) {
-      if (v !== null && typeof v !== "string") throw Error(`Invalid ${k}`);
-    } else if (boolNullableKeys.has(k)) {
-      if (v !== null && typeof v !== "boolean") throw Error(`Invalid ${k}`);
-    } else {
-      throw Error("Invalid summary field");
-    }
-    out[k] = v;
-  }
-  if (typeof out.serverId !== "string" || !/^[\w.-]{1,128}$/.test(out.serverId)) {
-    throw Error("Invalid serverId");
-  }
-  return structuredClone(out) as ObservationRecord;
-}
-
 export const SKILL_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const PROFILE_ID_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 const GIT_REV_RE = /^[a-f0-9]{40,64}$/;
@@ -430,9 +324,9 @@ function sanitizeJsonValue(value: unknown, depth = 0): unknown {
   throw Error("Unsupported value in profile");
 }
 
-export function sanitizeKitProfile(input: unknown): Record<string, any> {
+export function sanitizeKitProfile(input: unknown): KitProfile & { name: string } {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("Profile must be an object");
-  const cleaned = sanitizeJsonValue(input, 0) as Record<string, any>;
+  const cleaned = sanitizeJsonValue(input, 0) as Record<string, unknown>;
   const req = (key: string, maxLen: number): string => {
     const raw = cleaned[key];
     if (typeof raw !== "string") throw Error(`Profile requires a string ${key}`);
@@ -448,7 +342,7 @@ export function sanitizeKitProfile(input: unknown): Record<string, any> {
   const provider = req("provider", 128);
   const model = req("model", 256);
 
-  const out: Record<string, any> = { id: pid, name, provider, model };
+  const out: KitProfile & { name: string } = { id: pid, name, provider, model };
   for (const [k, v] of Object.entries(cleaned)) {
     if (k === "id" || k === "name" || k === "provider" || k === "model") continue;
     if (k === "modeId") {
@@ -548,8 +442,8 @@ export type KitPublishErrorCode = z.infer<typeof KitPublishErrorCodeSchema>;
 const KitProfileInputSchema = z.unknown().transform((value, ctx) => {
   try {
     return sanitizeKitProfile(value);
-  } catch (err: any) {
-    ctx.addIssue({ code: "custom", message: String(err?.message ?? "Invalid profile") });
+  } catch (err) {
+    ctx.addIssue({ code: "custom", message: err instanceof Error ? err.message : "Invalid profile" });
     return z.NEVER;
   }
 });

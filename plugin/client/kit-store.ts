@@ -6,6 +6,7 @@ import {
   type DisabledUpstreamSkill,
   type ExtendsConfig,
   type HubKitGetOutput,
+  type HubKitInitInput,
   type KitItemOrigin,
   type KitPublishErrorCode,
   type KitReadOnlyCode,
@@ -461,7 +462,7 @@ export function useKitStore(options: UseKitStoreOptions): KitStoreState {
     setInitBusy(true);
     setInitError(null);
     setInitErrorCode(null);
-    const payload: Record<string, unknown> = {};
+    const payload: Partial<HubKitInitInput> = {};
     if (initOptions?.mode) payload.mode = initOptions.mode;
     if (initOptions?.locale) payload.locale = initOptions.locale;
     if (initOptions?.upstreamRepository) payload.upstreamRepository = initOptions.upstreamRepository;
@@ -470,7 +471,7 @@ export function useKitStore(options: UseKitStoreOptions): KitStoreState {
       const res = await rpc(hubKitInitRpc, payload);
       if (!mountedRef.current) return false;
       const translate = tr();
-      if (res?.ok && res.kit) {
+      if (res?.ok) {
         applyPublishedKit(res.kit, res.hubSource);
         uiRef.current.toast?.show(translate("onboarding.initSuccess"));
         return true;

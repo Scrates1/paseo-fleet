@@ -352,26 +352,26 @@ export class HubManager {
   }
 
   private localRpc(guard?: { serverId: string; gen: number }): Rpc {
-    return async (contract, input) => {
-      switch (contract.name) {
+    const dispatch = async (name: string, input: unknown) => {
+      switch (name) {
         case c.leaseClaimRpc.name:
-          return this.leases.claim(input);
+          return this.leases.claim(c.leaseClaimRpc.input.parse(input));
         case c.leaseRenewRpc.name:
-          return this.leases.renew(input);
+          return this.leases.renew(c.leaseRenewRpc.input.parse(input));
         case c.leaseReleaseRpc.name:
-          return this.leases.release(input);
+          return this.leases.release(c.leaseReleaseRpc.input.parse(input));
         case c.observationRecordRpc.name: {
-          if (guard && input?.serverId === guard.serverId && this.hostGen(guard.serverId) !== guard.gen) {
-            return c.sanitizeObservationRecord(input);
-          }
-          return this.store.record(input);
+          const record = c.sanitizeObservationRecord(input);
+          if (guard && record.serverId === guard.serverId && this.hostGen(guard.serverId) !== guard.gen) return record;
+          return this.store.record(record);
         }
         case c.observationListRpc.name:
           return this.store.list();
         default:
-          throw Error(`Unsupported internal RPC: ${contract.name}`);
+          throw Error(`Unsupported internal RPC: ${name}`);
       }
     };
+    return async (contract, input) => contract.output.parse(await dispatch(contract.name, input));
   }
 
   private async readPolicy(): Promise<EnrollmentPolicy> {

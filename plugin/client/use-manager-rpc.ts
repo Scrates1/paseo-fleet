@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { useMemo } from "react";
 import * as pluginClient from "@getpaseo/plugin/client";
 import * as c from "../shared/contracts.ts";
@@ -8,9 +9,21 @@ const usePaseoHook: (() => unknown) | null =
     ? (pluginClient as unknown as { usePaseo: () => unknown }).usePaseo
     : null;
 
+type Handlers = Record<string, (input: never) => Promise<unknown>>;
+
+function bindDispatcher(handlers: Handlers): Rpc {
+  // Each SDK handler is bound to the input and output schemas of its named contract.
+  return (contract, input) => {
+    const fn = handlers[contract.name];
+    if (!fn) throw Error(`Unsupported client RPC: ${contract.name}`);
+    const invoke = fn as (value: typeof input) => Promise<z.output<typeof contract.output>>;
+    return invoke(input);
+  };
+}
+
 interface BoundRpcDispatcher {
   dispatcher: Rpc;
-  handlers: Record<string, (input: any) => Promise<any>>;
+  handlers: Handlers;
 }
 
 const HOST_RPC_CACHE = new WeakMap<object, BoundRpcDispatcher>();
@@ -18,16 +31,12 @@ const DEFAULT_TEST_HOST_KEY = {};
 
 function getOrCreateHostDispatcher(
   hostKey: object,
-  nextHandlers: Record<string, (input: any) => Promise<any>>,
+  nextHandlers: Handlers,
 ): Rpc {
   let entry = HOST_RPC_CACHE.get(hostKey);
   if (!entry) {
-    const handlers: Record<string, (input: any) => Promise<any>> = { ...nextHandlers };
-    const dispatcher: Rpc = (contract, input) => {
-      const fn = handlers[contract.name];
-      if (!fn) throw Error(`Unsupported client RPC: ${contract.name}`);
-      return fn(input);
-    };
+    const handlers: Handlers = { ...nextHandlers };
+    const dispatcher = bindDispatcher(handlers);
     (dispatcher as { __observerRpcIdentity?: object }).__observerRpcIdentity = hostKey;
     entry = { dispatcher, handlers };
     HOST_RPC_CACHE.set(hostKey, entry);
@@ -65,7 +74,7 @@ export function useManagerRpc(): Rpc {
     hostObj ?? (uiHook && typeof uiHook === "object" ? (uiHook.rpcIdentity ?? DEFAULT_TEST_HOST_KEY) : null);
 
   return useMemo(() => {
-    const handlers: Record<string, (input: any) => Promise<any>> = {
+    const handlers: Handlers = {
       [c.observationListRpc.name]: list,
       [c.hubHostsListRpc.name]: hubHostsList,
       [c.hubHostsAddRpc.name]: hubHostsAdd,
@@ -80,11 +89,7 @@ export function useManagerRpc(): Rpc {
     if (effectiveHostKey) {
       return getOrCreateHostDispatcher(effectiveHostKey, handlers);
     }
-    return (contract, input) => {
-      const fn = handlers[contract.name];
-      if (!fn) throw Error(`Unsupported client RPC: ${contract.name}`);
-      return fn(input);
-    };
+    return bindDispatcher(handlers);
   }, [
     effectiveHostKey,
     list,

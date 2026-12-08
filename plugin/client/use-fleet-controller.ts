@@ -777,7 +777,6 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
           hubHostsRef.current.length > 0 &&
           !hubHostsRef.current.some((h) => h.serverId === serverId);
         const result = pushed?.observation ?? pushed;
-        let serverReturnedInspection = false;
 
         if (pushed?.hubSource) {
           setHubDirectory((prev) => {
@@ -793,14 +792,15 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
         if (hostWasRemoved) {
           return { ok: true, message: "" };
         }
-        if (pushed?.inspection) {
-          serverReturnedInspection = true;
+
+        const inspection = pushed?.inspection;
+        if (inspection) {
           inspectSeq[serverId] = (inspectSeq[serverId] ?? 0) + 1;
-          setInspection((old) => ({ ...old, [serverId]: pushed.inspection }));
+          setInspection((old) => ({ ...old, [serverId]: inspection }));
           setInspectStatus((old) => ({ ...old, [serverId]: { state: "ready" } }));
           publishSharedInspection(
             serverId,
-            pushed.inspection,
+            inspection,
             pushed?.hubSource?.sourceRevision ??
               hubDirectoryRef.current.hubSource?.sourceRevision ??
               null,
@@ -841,7 +841,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
             return next;
           });
         }
-        if (!serverReturnedInspection) {
+        if (!inspection) {
           await inspectSingleHost(serverId, hostLabel, true);
         }
 

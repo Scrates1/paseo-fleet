@@ -142,9 +142,7 @@
       "plugin/client/skill-editor-view.tsx": 1333,
       "plugin/client/use-fleet-controller.ts": 1385,
       "plugin/server/hub-manager.ts": 1956,
-      "plugin/server/hub-sync.ts": 3281,
-      "plugin/shared/contracts.ts": 965,
-      "plugin/shared/remote-ops.ts": 1310
+      "plugin/server/hub-sync.ts": 3281
     },
     "explicitAnyByFile": {
       "plugin/client/dashboard.tsx": 2,
@@ -166,15 +164,12 @@
       "plugin/client/skill-editor-view.tsx": 2,
       "plugin/client/ui-primitives.tsx": 4,
       "plugin/client/use-fleet-controller.ts": 20,
-      "plugin/client/use-manager-rpc.ts": 8,
       "plugin/client/workspace-nav-rail.tsx": 3,
       "plugin/server/coordinator.ts": 5,
       "plugin/server/hub-manager.ts": 19,
       "plugin/server/hub-sync.ts": 37,
       "plugin/server/version-check.ts": 16,
-      "plugin/shared/contracts.ts": 6,
       "plugin/shared/manifest.ts": 1,
-      "plugin/shared/remote-ops.ts": 47,
       "plugin/tests/contracts.test.ts": 5,
       "plugin/tests/coordinator.test.ts": 2,
       "plugin/tests/fleet-model.test.ts": 1,
@@ -340,21 +335,6 @@
       },
       "plugin/server/version-check.ts::detectPluginInstallation": {
         "lines": 142
-      },
-      "plugin/shared/remote-ops.ts::discoverProvidersAndCatalog": {
-        "lines": 222,
-        "depth": 6,
-        "branches": 53
-      },
-      "plugin/shared/remote-ops.ts::executeHubSnapshotPush": {
-        "branches": 33
-      },
-      "plugin/shared/remote-ops.ts::inspectHostViaRpc": {
-        "lines": 163,
-        "branches": 34
-      },
-      "plugin/shared/remote-ops.ts::withLeasedAnchorTerminal": {
-        "lines": 177
       },
       "scripts/release_tool.py::_collect_managed_lockfile_targets": {
         "branches": 54

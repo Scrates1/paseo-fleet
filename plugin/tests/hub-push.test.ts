@@ -5710,3 +5710,71 @@ test('Wave 1 (P1-2, P1-8, P2-2): bounded parallel auto-push (concurrency=4), MOD
   hub.dispose();
   leases.clear();
 });
+
+for (const layer of ['private', 'upstream'] as const) {
+  test(`${layer} annotated tag keeps the peeled revision until the tag moves`, async (t) => {
+    const { clearHubSnapshotCache, fetchHubSnapshot, readCachedMirrorSnapshot } = await import('../server/hub-sync.ts');
+    const work = mkdtempSync(join(tmpdir(), 'hub-annotated-tag-'));
+    t.after(() => {
+      clearHubSnapshotCache();
+      rmSync(work, { recursive: true, force: true });
+    });
+    const tag = 'kit-version';
+    const tagged = createBareUpstreamRepo(work, 'tagged', {
+      profiles: [{ id: 'worker', name: 'Worker', provider: 'codex', model: 'test' }],
+      skills: { worker: { 'SKILL.md': '# Worker\n' } },
+    });
+    const git = (...args: string[]) => execFileSync('git', ['-C', tagged.seed, ...args], { encoding: 'utf8' }).trim();
+    git('tag', '-a', tag, '-m', 'first version');
+    const tagObjectSha = git('rev-parse', tag);
+    assert.notEqual(tagObjectSha, tagged.rev);
+
+    const overlay = layer === 'upstream' ? createBareUpstreamRepo(work, 'private', {
+      profiles: [],
+      skills: {},
+      extraProfilesFields: { extends: { repository: tagged.seed, branch: tag, locale: 'en' } },
+    }) : null;
+    const repository = overlay?.bare ?? tagged.seed;
+    const branch = overlay ? 'main' : tag;
+    const mirrorRoot = join(work, 'mirror');
+    const gitBin = join(work, 'logging-git');
+    const log = join(work, 'git-args.jsonl');
+    writeIsolatedGitWrapper(gitBin, work, `
+import json
+with open(${JSON.stringify(log)}, 'a', encoding='utf-8') as f:
+    print(json.dumps(sys.argv[1:]), file=f)
+`);
+    const calls = (): string[][] => readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const refresh = () => fetchHubSnapshot({ repository, branch, mirrorRoot, gitBin, forceRefresh: true, allowLocalForTesting: true });
+    const fromDisk = () => {
+      clearHubSnapshotCache();
+      return readCachedMirrorSnapshot(repository, branch, mirrorRoot, gitBin, { allowLocalForTesting: true });
+    };
+    function assertRevision(snapshot: Awaited<ReturnType<typeof fromDisk>>, revision: string) {
+      assert.ok(snapshot);
+      assert.equal(snapshot.privateRevision, overlay?.rev ?? revision);
+      assert.equal(snapshot.upstream?.revision, overlay ? revision : undefined);
+      assert.equal(snapshot.sourceRevision, overlay ? `${overlay.rev}+${revision}` : revision);
+    }
+
+    assertRevision(await refresh(), tagged.rev);
+    writeFileSync(log, '');
+    assertRevision(await refresh(), tagged.rev);
+    const repeat = calls();
+    assert.ok(repeat.some(args => args.includes('fetch') && args.at(-1) === tag));
+    assert.ok(!repeat.some(args => ['clone', 'reset', 'clean'].some(command => args.includes(command))));
+    assertRevision(await fromDisk(), tagged.rev);
+
+    git('commit', '--allow-empty', '-m', 'advance tagged commit');
+    git('tag', '-f', '-a', tag, '-m', 'second version');
+    const moved = git('rev-parse', 'HEAD');
+    assert.notEqual(moved, tagged.rev);
+    assert.notEqual(git('rev-parse', tag), moved);
+    writeFileSync(log, '');
+    assertRevision(await refresh(), moved);
+    assert.deepEqual(calls().filter(args => args.includes('reset')).map(args => args.slice(-3)), [
+      ['reset', '--hard', 'FETCH_HEAD^{commit}'],
+    ]);
+    assertRevision(await fromDisk(), moved);
+  });
+}

@@ -4762,7 +4762,8 @@ test('QA Suspect #1 (UI + real publishHubKit): Convert to Private Override (Role
     assert.equal(publishResults[1].unchanged, false, 'Freeze as Private Override MUST commit even when Markdown is unmodified');
     assert.equal(currentKit.skillOrigins['upstream-eng'], 'override');
     const lsTree = runGit(['ls-tree', '-r', 'main', 'skills/upstream-eng'], privateBare);
-    assert.match(lsTree, /100755 blob [0-9a-f]+\tskills\/upstream-eng\/scripts\/flow\.py/);
+    const scriptEntry = lsTree.split(/\r?\n/).find((entry) => entry.endsWith('\tskills/upstream-eng/scripts/flow.py'));
+    assert.match(scriptEntry ?? '', process.platform === 'win32' ? /^100(?:644|755) blob / : /^100755 blob /);
     assert.match(lsTree, /skills\/upstream-eng\/references\/guide\.md/);
     assert.match(lsTree, /skills\/upstream-eng\/SKILL\.md/);
   } finally {

@@ -110,6 +110,14 @@ jobs:
           PY
           rm -f "${archive}"
 
+      - name: Set up Python 3.10
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.10"
+
+      - name: Exercise the sync adapter on Python 3.10
+        run: python -B -m unittest discover -s tests -p "test_sync.py" -v
+
   sync-adapter-windows:
     name: Sync Adapter Tests (Windows)
     runs-on: windows-latest
@@ -130,3 +138,36 @@ jobs:
 
       - name: Run Python target-host adapter tests on Windows
         run: python -B -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install plugin dependencies
+        run: npm --prefix plugin install --no-save --no-package-lock --no-audit --no-fund
+
+      - name: Run strict TypeScript static typecheck
+        run: npm --prefix plugin run typecheck
+
+      - name: Run portable TypeScript plugin tests
+        run: >-
+          node --experimental-strip-types --test
+          plugin/tests/contracts.test.ts
+          plugin/tests/fleet-model.test.ts
+          plugin/tests/kit-model.test.ts
+          plugin/tests/remote-ops.test.ts
+          plugin/tests/i18n.test.ts
+          plugin/tests/client-hooks.test.ts
+          plugin/tests/frame-codec.test.ts
+          plugin/tests/coordinator.test.ts
+          plugin/tests/version-check.test.ts
+          plugin/tests/ui-schedule-switch.test.ts
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.10"
+
+      - name: Exercise the sync adapter on Python 3.10
+        run: python -B -m unittest discover -s tests -p "test_sync.py" -v

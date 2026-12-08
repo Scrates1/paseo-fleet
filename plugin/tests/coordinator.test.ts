@@ -77,7 +77,7 @@ test("observation store persists only sanitized records with 0600 atomic replace
     ]);
 
     upgraded.record({ serverId: "s", status: "unchanged", unknown: "drop" });
-    assert.equal(statSync(path).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o600);
     assert.throws(() => upgraded.record({ serverId: "s", secret: "bad" }));
     assert.equal(upgraded.list().length, 1);
 
@@ -202,13 +202,13 @@ test("domain-separated observations preserve remote blockers across lightweight 
   assert.equal(afterPush.lastError, null);
 });
 
-test("ObservationStore rejects symlink parent directory and symlink store file", () => {
+test("ObservationStore rejects symlink parent directory and symlink store file", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "qa-obs-symlink-"));
   try {
     const realDir = join(dir, "real");
     const linkDir = join(dir, "link-parent");
     mkdirSync(realDir, { recursive: true });
-    symlinkSync(realDir, linkDir);
+    symlinkSync(realDir, linkDir, process.platform === "win32" ? "junction" : "dir");
 
     assert.throws(
       () => new ObservationStore(join(linkDir, "observations.json")),
@@ -220,14 +220,23 @@ test("ObservationStore rejects symlink parent directory and symlink store file",
     const obsPath = join(mutableParent, "observations.json");
     const store = new ObservationStore(obsPath);
     rmSync(mutableParent, { recursive: true, force: true });
-    symlinkSync(realDir, mutableParent);
+    symlinkSync(realDir, mutableParent, process.platform === "win32" ? "junction" : "dir");
     assert.throws(() => store.record({ serverId: "srv_1", status: "applied" }), /Refusing symlink/);
 
-    const targetFile = join(realDir, "target.json");
-    const linkFile = join(realDir, "observations.json");
-    writeFileSync(targetFile, "[]");
-    symlinkSync(targetFile, linkFile);
-    assert.throws(() => new ObservationStore(linkFile), /Refusing symlink/);
+    await t.test("symlink store file", (t) => {
+      const targetFile = join(realDir, "target.json");
+      const linkFile = join(realDir, "observations.json");
+      writeFileSync(targetFile, "[]");
+      try {
+        symlinkSync(targetFile, linkFile, "file");
+      } catch (error) {
+        if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") {
+          return t.skip("Creating file symlinks requires Windows symlink privileges");
+        }
+        throw error;
+      }
+      assert.throws(() => new ObservationStore(linkFile), /Refusing symlink/);
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

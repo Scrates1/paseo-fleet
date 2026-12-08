@@ -26,19 +26,28 @@ test("Chinese and >4KB payload round trip with terminal noise", () => {
   assert.equal(sha256(bytes), createHash("sha256").update(bytes).digest("hex"));
 });
 
+function runPython(...args: string[]) {
+  for (const executable of [process.env.PYTHON, "python", "python3"]) {
+    if (!executable) continue;
+    const result = spawnSync(executable, ["-X", "utf8", "-B", ...args], {
+      encoding: "utf8",
+      env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" },
+    });
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") continue;
+    if (result.error) throw result.error;
+    return result;
+  }
+  throw new Error("Python executable unavailable");
+}
+
 test("Python sort_keys UTF-8 bytes match including Unicode key order", () => {
   const value = { 中: "你好", z: [1, true, null], a: { z: 2, a: 1 }, "\uE000": 4, "😀": 3 };
-  const py = spawnSync(
-    "python3",
-    [
-      "-B",
-      "-c",
-      "import sys,json;print(json.dumps(json.loads(sys.argv[1]),ensure_ascii=False,sort_keys=True,separators=(',',':')))",
-      JSON.stringify(value),
-    ],
-    { encoding: "utf8" },
+  const py = runPython(
+    "-c",
+    "import sys,json;print(json.dumps(json.loads(sys.argv[1]),ensure_ascii=False,sort_keys=True,separators=(',',':')))",
+    JSON.stringify(value),
   );
-  assert.equal(py.status, 0);
+  assert.equal(py.status, 0, py.stderr);
   assert.equal(canonicalJson(value), py.stdout.trim());
 });
 
@@ -83,7 +92,7 @@ test("launchers select verified Python and WindowsApps is filtered", () => {
   assert.match(decoded, /sys\.version_info/);
 });
 
-test("real POSIX launcher emits exact Python frames and exits immediately on ACK or stdin EOF", () => {
+test("real POSIX launcher emits exact Python frames and exits immediately on ACK or stdin EOF", { skip: process.platform === "win32" }, () => {
   const l = buildProbeLauncher("/tmp", "integration");
   const r = spawnSync(l.command, l.args, { input: "ACK\n", encoding: "utf8", timeout: 5000 });
   assert.equal(r.status, 0, r.stderr);
@@ -146,7 +155,7 @@ test("production Windows push launcher doubles quotes, excludes store aliases, e
   const codeMatch = /^\$code='([\s\S]*?)'; \$candidates=/.exec(ps);
   assert.ok(codeMatch, "Expected embedded $code wrapper in Windows push launcher");
   const pyWrapper = codeMatch[1].replace(/''/g, "'").replace(/\nexec\(out\)\s*$/, "\nimport sys;sys.stdout.buffer.write(out)\n");
-  const decompressed = spawnSync("python3", ["-B", "-c", pyWrapper], { encoding: "utf8" });
+  const decompressed = runPython("-c", pyWrapper);
   assert.equal(decompressed.status, 0, decompressed.stderr);
   assert.match(decompressed.stdout, /threading\.Timer\(240,/);
   assert.match(ps, /WindowsApps/);

@@ -58,6 +58,54 @@ jobs:
       - name: Check whitespace and conflict markers
         run: git diff --check
 
+      - name: Verify git archive export-ignore purity
+        run: |
+          archive="${RUNNER_TEMP}/paseo-fleet-ci-check.zip"
+          prefix="paseo-fleet-ci"
+          git archive --format=zip --prefix="${prefix}/" --output="${archive}" HEAD
+          python3 - "${archive}" "${prefix}" <<'PY'
+          import sys, zipfile
+          archive, prefix = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(archive) as zf:
+              names = set(zf.namelist())
+          required = [
+              f"{prefix}/LICENSE",
+              f"{prefix}/NOTICE",
+              f"{prefix}/README.md",
+              f"{prefix}/sync.py",
+              f"{prefix}/plugin/paseo-plugin.json",
+              f"{prefix}/plugin/shared/version.ts",
+              f"{prefix}/plugin/index.server.ts",
+              f"{prefix}/plugin/index.client.tsx",
+              f"{prefix}/plugin/server/embedded-sync-py.ts",
+          ]
+          for item in required:
+              assert item in names, f"Missing required archive entry: {item}"
+          forbidden_prefixes = [
+              f"{prefix}/.github/",
+              f"{prefix}/tests/",
+              f"{prefix}/plugin/tests/",
+              f"{prefix}/scripts/",
+              f"{prefix}/docs/assets/",
+          ]
+          forbidden_exact = {
+              f"{prefix}/release.config.json",
+              f"{prefix}/.editorconfig",
+              f"{prefix}/.gitattributes",
+              f"{prefix}/.gitignore",
+              f"{prefix}/AGENTS.md",
+              f"{prefix}/CONTRIBUTING.md",
+              f"{prefix}/docs/.nojekyll",
+              f"{prefix}/docs/index.html",
+          }
+          for name in names:
+              assert name not in forbidden_exact, f"Forbidden dev file in release archive: {name}"
+              for bad in forbidden_prefixes:
+                  assert not name.startswith(bad), f"Forbidden dev entry in release archive: {name}"
+          print(f"Archive verified cleanly ({len(names)} files).")
+          PY
+          rm -f "${archive}"
+
   sync-adapter-windows:
     name: Sync Adapter Tests (Windows)
     runs-on: windows-latest

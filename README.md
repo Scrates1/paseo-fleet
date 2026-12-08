@@ -34,7 +34,7 @@ Maintain your agent profiles (`profiles.json`), system prompt directives, and ri
 ## Why Paseo Fleet?
 
 - **One Hub manages the entire fleet**: Only one host runs `paseo-fleet` and holds Git access to your private config repo. Target hosts pair via `paseo pair --relay` and receive Gzip-compressed, SHA-256 verified snapshots over Paseo's E2EE channel.
-- **Declarative Upstream Inheritance (`extends`) + Copy-on-Write Overrides**: Inherit roles, skills, prompts, and `skill_targets` from an upstream repository (defaulting to [`paseo-engineering`](https://github.com/Scrates1/paseo-engineering), auto-matched to `en` or `zh-CN`). Unmodified items stay synced with upstream updates automatically; edit or freeze any role/skill into a **Private Override** (preserving companion scripts & references), **Hide** unwanted upstream items, or **Reset to Upstream** in one click — with `maxDepth = 1` supply-chain isolation and offline cached-mirror fallback.
+- **Declarative Upstream Inheritance (`extends`) + Copy-on-Write Overrides**: Inherit roles, skills, prompts, and `skill_targets` from an upstream repository (defaulting to [`paseo-engineering`](https://github.com/Scrates1/paseo-engineering) — 8 multi-agent roles and 4 engineering skills, auto-matched to `en` or `zh-CN`). Unmodified items stay synced with upstream updates automatically; edit or freeze any role/skill into a **Private Override** (preserving companion scripts & references), **Hide** unwanted upstream items, or **Reset to Upstream** in one click — with `maxDepth = 1` supply-chain isolation and offline cached-mirror fallback.
 - **Multi-runtime skill fan-out (`skill_targets`)**: Sync full skill packages (`SKILL.md`, `references/*.md`, and executable `scripts/*.py` / `*.sh`) once and mirror them simultaneously into **Paseo** (`~/.paseo/skills`), **Antigravity** (`~/.gemini/config/skills`), **Codex** (`~/.codex/skills`), and **`.agents`** (`~/.agents/skills`) — without touching user-created local skills.
 - **Per-host model discovery & auto-adaptation**: Different machines often have different model catalogs or provider logins. The Hub probes each host via native RPC, adapts missing models automatically via same-provider family ranking & `fallbackModels` (never silently crossing providers; surfacing 1-click suggested local models when a provider is absent), and keeps local overrides strictly in `$HOME/.paseo-shared/host.json`.
 - **Full-canvas bilingual visual studio (Desktop & Mobile)**: Create, edit, duplicate, freeze, reset, hide, and reorder profiles; author skills in a full-height editor with live desktop split Markdown preview; publish changes to Git with delta-first CAS optimistic locking (never `push --force`) and push to online hosts in one click.
@@ -104,8 +104,8 @@ Choose either zero-friction path on the welcome screen:
 - **Recommended — Empty private Git repo + Inherit [`paseo-engineering`](https://github.com/Scrates1/paseo-engineering)**:
   1. Create an **empty private** Git repository on GitHub (`github.com/new`), GitLab, Gitee, or your internal Git server (no files needed).
   2. Paste the repository URL (`git@...` or `https://...`) into **Sync Settings**, save, and click **Initialize Config Repository**.
-  3. Leave **Inherit from Paseo Engineering (Recommended)** selected (auto-matched to `en` or `zh-CN`). In one click you get all 8 multi-agent roles and 3 engineering skills (including `scripts/flow.py`). *(Air-gapped/intranet fleets can choose **Minimal Standalone** or an internal mirror URL instead.)*
-- **5-second zero-repo test drive**: Not ready to create a Git repo yet? Click **Try Paseo Engineering (Read-Only)** on the welcome card to use all 8 roles and 3 skills immediately (with per-device model selection), then connect a private repo whenever you want to customize.
+  3. Leave **Inherit from Paseo Engineering (Recommended)** selected (auto-matched to `en` or `zh-CN`). In one click you get all 8 multi-agent roles and 4 engineering skills (`paseo-engineering`, `repo-hardening`, `oss-showcase`, and `release-engineering`, including `scripts/flow.py`). *(Air-gapped/intranet fleets can choose **Minimal Standalone** or an internal mirror URL instead.)*
+- **5-second zero-repo test drive**: Not ready to create a Git repo yet? Click **Try Paseo Engineering (Read-Only)** on the welcome card to use all 8 roles and 4 skills immediately (with per-device model selection), then connect a private repo whenever you want to customize.
 
 ### Step 3: How inherited items & your own custom roles/skills work together
 
@@ -178,7 +178,7 @@ Only custom roles/skills you add or upstream items you explicitly override are w
 
 ## Works Great With
 
-Looking for a battle-tested skill & role pack to sync right away? **[Paseo Engineering](https://github.com/Scrates1/paseo-engineering)** — a multi-agent root-cause diagnosis, isolated worktree development, and cross-model review workflow (`paseo-engineering` + `repo-hardening` + `release-engineering` with `scripts/flow.py` and `references/`) — is built in as Paseo Fleet's default upstream template (`extends`). Initialize an empty private repo in 1 click (auto-matched to English or Simplified Chinese), or preview it immediately in Read-Only Trial mode; unmodified items stay synced with upstream automatically while any edits stay isolated as Copy-on-Write Private Overrides.
+Looking for a battle-tested skill & role pack to sync right away? **[Paseo Engineering](https://github.com/Scrates1/paseo-engineering)** — a 4-skill pack covering multi-agent root-cause diagnosis & isolated worktree development (`paseo-engineering` with `scripts/flow.py`), repository & CI supply-chain hardening (`repo-hardening`), plain-language bilingual READMEs, interactive GitHub Pages websites & 1080p product videos (`oss-showcase`), and PR-first verified releases (`release-engineering`) — is built in as Paseo Fleet's default upstream template (`extends`). Initialize an empty private repo in 1 click (auto-matched to English or Simplified Chinese), or preview it immediately in Read-Only Trial mode; unmodified items stay synced with upstream automatically while any edits stay isolated as Copy-on-Write Private Overrides.
 
 ---
 
@@ -254,15 +254,19 @@ python3 scripts/check_privacy.py --repo . --include-untracked
 # 2. Verify bundled sync.py matches repo-root sync.py
 node scripts/sync-embedded-sync-py.mjs --check
 
-# 3. Run Python target-host adapter tests
+# 3. Verify multi-file release metadata & CHANGELOG.md consistency
+python3 scripts/release_tool.py verify --repo .
+
+# 4. Run Python target-host adapter & repository hygiene tests
 python3 -B -m unittest discover -s tests -p "test_*.py" -v
 
-# 4. Run TypeScript plugin tests (Node >= 22.6)
+# 5. Run strict TypeScript static typecheck & plugin tests (Node >= 22.6)
 #    Uses local Paseo runtime automatically when installed;
-#    otherwise run `npm --prefix plugin install --no-save zod@^4.0.0 esbuild` first.
+#    otherwise run `npm --prefix plugin install --no-save` first.
+npm --prefix plugin run typecheck
 node --experimental-strip-types --test plugin/tests/*.test.ts
 
-# 5. Hygiene check
+# 6. Hygiene check
 git diff --check
 ```
 

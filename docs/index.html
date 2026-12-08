@@ -1084,7 +1084,7 @@
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
                   <span data-i18n="tab_skills">Shared Skills</span>
                 </span>
-                <span class="rail-count">3</span>
+                <span class="rail-count" id="simSkillsCount">4</span>
               </button>
               <button class="rail-btn" type="button" data-tab="devices">
                 <span class="rail-btn-left">
@@ -1186,7 +1186,7 @@
         <div class="bento-card">
           <div class="bento-icon">✨</div>
           <div class="bento-title" data-i18n="f5_t">Layered Upstream Inheritance (extends)</div>
-          <div class="bento-desc" data-i18n="f5_d">Initialize an empty private repo inheriting <code>Scrates1/paseo-engineering</code> (auto-matched to EN / 中文). Unmodified items auto-update with upstream; edit or freeze any role/skill into a Copy-on-Write <strong>Private Override</strong> or reset back anytime.</div>
+          <div class="bento-desc" data-i18n="f5_d">Start with <code>Scrates1/paseo-engineering</code> (8 roles &amp; 4 engineering skills) out of the box. Untouched items auto-upgrade with upstream; add your own private items or tweak any item anytime.</div>
         </div>
         <div class="bento-card">
           <div class="bento-icon">🪟</div>
@@ -1322,7 +1322,7 @@
           <div class="sec-kicker" style="margin-bottom:6px;" data-i18n="comp_kicker">BUILT-IN DEFAULT UPSTREAM TEMPLATE</div>
           <h3 style="font-size:22px; font-weight:800; margin-bottom:8px;" data-i18n="comp_title">Inherits paseo-engineering Out of the Box</h3>
           <p style="font-size:14.5px; color:var(--fg-muted);" data-i18n="comp_desc">
-            <strong>Scrates1/paseo-engineering</strong> ships standard EN &amp; 中文 manifests and acts as Paseo Fleet's default upstream base (<code>extends</code>). Receive battle-tested multi-agent workflows, repo hardening, and release skills automatically across every machine — and override or hide any item privately anytime.
+            <strong>Scrates1/paseo-engineering</strong> ships standard EN &amp; 中文 manifests (8 multi-agent roles &amp; 4 engineering skills: <code>paseo-engineering</code>, <code>repo-hardening</code>, <code>oss-showcase</code>, and <code>release-engineering</code>) as Paseo Fleet's default upstream base (<code>extends</code>). Receive battle-tested multi-agent workflows, repo hardening, open-source showcase docs &amp; demos, and release skills automatically across every machine — and override or hide any item privately anytime.
           </p>
         </div>
         <a class="btn primary" href="https://github.com/Scrates1/paseo-engineering" target="_blank" rel="noopener" data-i18n="comp_btn">Explore paseo-engineering ↗</a>
@@ -1404,7 +1404,7 @@
         f4_t: "Private Git Backup + Parallel Push",
         f4_d: "Every save commits cleanly to your own private Git repo (with conflict protection, never <code>--force</code>) and pushes to all online devices in parallel.",
         f5_t: "Ready-Made Starter Pack + Your Own",
-        f5_d: "Start with <code>Scrates1/paseo-engineering</code> out of the box. Untouched items auto-upgrade with upstream; add your own private items or tweak any item anytime.",
+        f5_d: "Start with <code>Scrates1/paseo-engineering</code> (8 roles &amp; 4 engineering skills) out of the box. Untouched items auto-upgrade with upstream; add your own private items or tweak any item anytime.",
         f6_t: "Works Across Linux, Windows & macOS",
         f6_d: "Follows Paseo's English &amp; Chinese UI automatically and syncs reliably across Linux, macOS, and Windows terminals.",
         cmp_dim: "Capability",
@@ -1459,7 +1459,7 @@
         mix_4c: "Per-device model stays in local host.json without detaching from upstream",
         comp_kicker: "BUILT-IN DEFAULT UPSTREAM TEMPLATE",
         comp_title: "Inherits paseo-engineering Out of the Box",
-        comp_desc: "<strong>Scrates1/paseo-engineering</strong> ships standard EN &amp; 中文 manifests and acts as Paseo Fleet's default upstream base (<code>extends</code>). Receive battle-tested multi-agent workflows, repo hardening, and release skills automatically across every machine — and override or hide any item privately anytime.",
+        comp_desc: "<strong>Scrates1/paseo-engineering</strong> ships standard EN &amp; 中文 manifests (8 multi-agent roles &amp; 4 engineering skills: <code>paseo-engineering</code>, <code>repo-hardening</code>, <code>oss-showcase</code>, and <code>release-engineering</code>) as Paseo Fleet's default upstream base (<code>extends</code>). Receive battle-tested multi-agent workflows, repo hardening, open-source showcase docs &amp; demos, and release skills automatically across every machine — and override or hide any item privately anytime.",
         comp_btn: "Explore paseo-engineering ↗",
         foot_lic: "Apache-2.0 Open Source · Built by Scrates1",
       },
@@ -1520,7 +1520,7 @@
         f4_t: "私有 Git 自动备份 + 多机同时推送",
         f4_d: "每次点保存都会先安全提交到你自己的私有 Git 仓库（带冲突保护，绝不强推覆盖），再并发同步给所有在线电脑。",
         f5_t: "自带现成套件，也能随时加自己的",
-        f5_d: "默认可一键继承 <code>Scrates1/paseo-engineering</code> 角色与技能包：未改项随上游自动升级，点「+ 添加」即可新建你独有的私有项。",
+        f5_d: "默认可一键继承 <code>Scrates1/paseo-engineering</code> 的 8 个角色与 4 项工程技能：未改项随上游自动升级，点「+ 添加」即可新建你独有的私有项。",
         f6_t: "跨 Linux / Windows / macOS 即开即用",
         f6_d: "界面自动跟随 Paseo 中英文切换，跨系统终端传输与权限均已做好开箱兼容。",
         cmp_dim: "能力维度",
@@ -1575,7 +1575,7 @@
         mix_4c: "单机模型仅存本地 host.json，不改 Git 仓、也不脱离上游更新",
         comp_kicker: "内置默认上游继承模板",
         comp_title: "开箱默认继承 paseo-engineering",
-        comp_desc: "<strong>Scrates1/paseo-engineering</strong> 根目录原生提供标准中英文 <code>profiles.json</code>，作为 Paseo Fleet 默认上游基础仓（<code>extends</code>）。多 Agent 协作流、仓库商业化加固与供应链发版技能随上游自动更新到每一台机器，也可随时按条目转为私有覆写或隐藏。",
+        comp_desc: "<strong>Scrates1/paseo-engineering</strong> 根目录原生提供标准中英文 <code>profiles.json</code>（内置 8 个多 Agent 角色与 4 项工程技能：<code>paseo-engineering</code>、<code>repo-hardening</code>、<code>oss-showcase</code>、<code>release-engineering</code>），作为 Paseo Fleet 默认上游基础仓（<code>extends</code>）。多 Agent 协作流、仓库规范加固、开源文档官网与演示制作及供应链发版技能随上游自动更新到每一台机器，也可随时按条目转为私有覆写或隐藏。",
         comp_btn: "探索 paseo-engineering ↗",
         foot_lic: "Apache-2.0 开源协议 · Scrates1 出品",
       },
@@ -1608,6 +1608,11 @@
       document.querySelectorAll("[data-i18n]").forEach((el) => {
         const key = el.getAttribute("data-i18n");
         if (I18N[lang][key] !== undefined) el.innerHTML = I18N[lang][key];
+      });
+      state.skills.forEach((s) => {
+        if (!s.userEdited && s.contentEn && s.contentZh) {
+          s.content = lang === "zh" ? s.contentZh : s.contentEn;
+        }
       });
       renderSimulator();
     }
@@ -1719,18 +1724,36 @@
             id: "paseo-engineering",
             origin: "upstream",
             companionCount: 6,
+            userEdited: false,
+            contentEn: `---\nname: paseo-engineering\ndescription: Root-cause triage, isolated worktrees & cross-model review\n---\n\n# Paseo Engineering Workflow\n\n## Guardrails\n- Enforce \`scripts/flow.py\` deterministic gates\n- Isolate each worker in a dedicated worktree\n- Require cross-family reviewer before merge\n- Mirror skills across Paseo, Antigravity, Codex & .agents`,
+            contentZh: `---\nname: paseo-engineering\ndescription: 根因诊断分流、独立 Worktree 隔离开发与跨模型审查工作流\n---\n\n# Paseo Engineering 工作流\n\n## 核心红线\n- 执行 \`scripts/flow.py\` 确定性守门员状态机\n- 每个执行员在独立受管 Worktree 中隔离开发\n- 合入前强制跨模型家族独立审查\n- 同步挂载至 Paseo、Antigravity、Codex 与 .agents`,
             content: `---\nname: paseo-engineering\ndescription: Root-cause triage, isolated worktrees & cross-model review\n---\n\n# Paseo Engineering Workflow\n\n## Guardrails\n- Enforce \`scripts/flow.py\` deterministic gates\n- Isolate each worker in a dedicated worktree\n- Require cross-family reviewer before merge\n- Mirror skills across Paseo, Antigravity, Codex & .agents`,
           },
           {
             id: "repo-hardening",
             origin: "upstream",
             companionCount: 2,
+            userEdited: false,
+            contentEn: `---\nname: repo-hardening\ndescription: Commercial-grade OSS hygiene & privacy scan\n---\n\n# Repo Hardening Checklist\n\n## Gates\n- Pin every GitHub Action to a 40-char commit SHA\n- Verify \`git archive\` excludes dev-only assets\n- Scan all tracked files for private paths or tokens`,
+            contentZh: `---\nname: repo-hardening\ndescription: 企业级仓库标准化、CI 供应链固定与隐私扫描门禁\n---\n\n# 仓库规范加固清单\n\n## 门禁项\n- 所有 GitHub Actions 固定为 40 位提交 SHA 并关闭凭据落盘\n- 校验 \`git archive\` 导出包不含开发与测试资产\n- 全仓扫描本机路径、内网 IP 与敏感凭据泄漏`,
             content: `---\nname: repo-hardening\ndescription: Commercial-grade OSS hygiene & privacy scan\n---\n\n# Repo Hardening Checklist\n\n## Gates\n- Pin every GitHub Action to a 40-char commit SHA\n- Verify \`git archive\` excludes dev-only assets\n- Scan all tracked files for private paths or tokens`,
           },
           {
+            id: "oss-showcase",
+            origin: "upstream",
+            companionCount: 3,
+            userEdited: false,
+            contentEn: `---\nname: oss-showcase\ndescription: Plain-language bilingual READMEs, 1:1 interactive GitHub Pages studio & 1080p launch video\n---\n\n# OSS Showcase Workflow\n\n## Skill Files\n- \`SKILL.md\` — 3-second positioning & zero-jargon bilingual docs\n- \`references/web-and-typography.md\` — 1:1 interactive Studio & zh-CN typography\n- \`references/media-pipeline.md\` — 1080p VP9 video & animated WebP pipeline\n- \`scripts/verify_showcase.py\` — I18N key parity, local assets & link checks`,
+            contentZh: `---\nname: oss-showcase\ndescription: 平实中英双语 README、1:1 交互式官网工作台与 1080p 高清产品演示视频制作\n---\n\n# 开源主页与演示工作流\n\n## 技能文件清单\n- \`SKILL.md\` — 3 秒看懂产品定位与零黑话双语文档写作\n- \`references/web-and-typography.md\` — 1:1 交互式官网与中文排版规范\n- \`references/media-pipeline.md\` — 1080p VP9 演示视频与高清动图管线\n- \`scripts/verify_showcase.py\` — I18N 键值对称、静态资源与死链校验`,
+            content: `---\nname: oss-showcase\ndescription: Plain-language bilingual READMEs, 1:1 interactive GitHub Pages studio & 1080p launch video\n---\n\n# OSS Showcase Workflow\n\n## Skill Files\n- \`SKILL.md\` — 3-second positioning & zero-jargon bilingual docs\n- \`references/web-and-typography.md\` — 1:1 interactive Studio & zh-CN typography\n- \`references/media-pipeline.md\` — 1080p VP9 video & animated WebP pipeline\n- \`scripts/verify_showcase.py\` — I18N key parity, local assets & link checks`,
+          },
+          {
             id: "release-engineering",
-            origin: "private",
+            origin: "override",
             companionCount: 1,
+            userEdited: false,
+            contentEn: `---\nname: release-engineering\ndescription: SemVer verification, SHA-256 manifests & SLSA attestations\n---\n\n# Release Engineering\n\n## Steps\n- Validate \`VERSION\`, \`CHANGELOG.md\`, and tag parity\n- Emit SHA-256 checksums and SLSA build provenance`,
+            contentZh: `---\nname: release-engineering\ndescription: PR 优先版本元数据校验、SHA-256 清单、SLSA 溯源与静默更新提醒\n---\n\n# 自动化发版工程\n\n## 步骤\n- 校验 \`VERSION\`、\`CHANGELOG.md\` 与发版 Tag 一致性\n- 生成 SHA-256 校验摘要与 SLSA 构建溯源证明`,
             content: `---\nname: release-engineering\ndescription: SemVer verification, SHA-256 manifests & SLSA attestations\n---\n\n# Release Engineering\n\n## Steps\n- Validate \`VERSION\`, \`CHANGELOG.md\`, and tag parity\n- Emit SHA-256 checksums and SLSA build provenance`,
           },
         ],
@@ -1815,6 +1838,8 @@
       document.querySelectorAll(".rail-btn").forEach((b) => {
         b.classList.toggle("active", b.getAttribute("data-tab") === state.tab);
       });
+      const skCountEl = document.getElementById("simSkillsCount");
+      if (skCountEl) skCountEl.textContent = String(state.skills.length);
 
       const titleEl = document.getElementById("simViewTitle");
       const badgeEl = document.getElementById("simViewBadge");
@@ -2103,6 +2128,7 @@
         const ta = document.getElementById("simSkillArea");
         if (ta) {
           ta.addEventListener("input", () => {
+            skill.userEdited = true;
             skill.content = ta.value;
             if (skill.origin === "upstream") skill.origin = "override";
             state.dirty = true;
@@ -2204,7 +2230,7 @@
                 <div>
                   <strong style="font-size:13px; display:block;">github.com/Scrates1/paseo-engineering · main · ${state.upstreamSha}</strong>
                   <div style="display:flex; gap:6px; margin-top:5px;">
-                    <span class="tag muted">${lang === "zh" ? "8 项跟随上游" : "8 Inherited"}</span>
+                    <span class="tag muted">${lang === "zh" ? "11 项跟随上游" : "11 Inherited"}</span>
                     <span class="tag accent">${lang === "zh" ? "1 项已覆写" : "1 Overridden"}</span>
                   </div>
                 </div>
@@ -2281,7 +2307,7 @@
     document.getElementById("simPublishBtn").addEventListener("click", runPublishSimulation);
     document.getElementById("simResetBtn").addEventListener("click", () => {
       state = makeInitialState();
-      renderSimulator();
+      applyLang();
     });
 
     applyLang();

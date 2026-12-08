@@ -206,13 +206,43 @@ class ReleaseToolTests(unittest.TestCase):
     def test_workflows_sha_pinned_python38_ast_and_zero_dead_code(self) -> None:
         uses_re = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)", re.MULTILINE)
         sha_re = re.compile(r"^[^@]+@[0-9a-f]{40}$")
-        for wf_name in ("ci.yml", "release.yml"):
-            wf_path = REPO_ROOT / ".github" / "workflows" / wf_name
-            self.assertTrue(wf_path.is_file(), f"Missing workflow {wf_name}")
+        workflows_dir = REPO_ROOT / ".github" / "workflows"
+        wf_paths = sorted(
+            list(workflows_dir.glob("*.yml")) + list(workflows_dir.glob("*.yaml"))
+        )
+        wf_names = {p.name for p in wf_paths}
+        self.assertIn("ci.yml", wf_names, "Missing workflow ci.yml")
+        self.assertIn("release.yml", wf_names, "Missing workflow release.yml")
+        for wf_path in wf_paths:
+            wf_name = wf_path.name
             raw = wf_path.read_text(encoding="utf-8")
             self.assertRegex(raw, r"(?m)^permissions:\s*\n\s+contents:\s*read\b")
             self.assertIn("timeout-minutes:", raw)
-            self.assertIn("npm --prefix plugin run typecheck", raw, f"{wf_name} must enforce tsc --noEmit gate")
+            if wf_name in ("ci.yml", "release.yml"):
+                self.assertIn(
+                    "npm --prefix plugin run typecheck",
+                    raw,
+                    f"{wf_name} must enforce tsc --noEmit gate",
+                )
+                self.assertIn(
+                    "git archive",
+                    raw,
+                    f"{wf_name} must enforce git archive export-ignore purity gate",
+                )
+            if wf_name == "release.yml":
+                cancel_vals = re.findall(r"(?mi)^\s*cancel-in-progress:\s*(.+?)\s*$", raw)
+                self.assertGreaterEqual(
+                    len(cancel_vals),
+                    1,
+                    "release.yml must explicitly declare cancel-in-progress: false",
+                )
+                for val in cancel_vals:
+                    cleaned = val.split("#", 1)[0].strip().lower()
+                    self.assertEqual(
+                        cleaned,
+                        "false",
+                        f"release.yml must never allow cancel-in-progress: {val}",
+                    )
             matches = list(uses_re.finditer(raw))
             self.assertGreater(len(matches), 0)
             checkout_count = 0
@@ -228,6 +258,112 @@ class ReleaseToolTests(unittest.TestCase):
                 checkout_count,
                 f"Every actions/checkout in {wf_name} must set persist-credentials: false",
             )
+
+        # Governance baseline files + Dependabot + .gitattributes export-ignore
+        governance_files = (
+            "AGENTS.md",
+            "CONTRIBUTING.md",
+            "SECURITY.md",
+            ".editorconfig",
+            ".gitattributes",
+            ".github/CODEOWNERS",
+            ".github/dependabot.yml",
+        )
+        for rel_gov in governance_files:
+            gov_path = REPO_ROOT / rel_gov
+            self.assertTrue(gov_path.is_file(), f"Missing governance baseline file: {rel_gov}")
+            self.assertGreater(gov_path.stat().st_size, 0, f"Empty governance file: {rel_gov}")
+        dependabot_raw = (REPO_ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "github-actions",
+            dependabot_raw,
+            ".github/dependabot.yml must monitor github-actions ecosystem",
+        )
+        gitattributes_raw = (REPO_ROOT / ".gitattributes").read_text(encoding="utf-8")
+        for exported_dev_path in (
+            ".editorconfig",
+            ".gitattributes",
+            ".github",
+            ".gitignore",
+            "AGENTS.md",
+            "CONTRIBUTING.md",
+            "release.config.json",
+            "scripts",
+            "tests",
+            "plugin/tests",
+            "docs/assets",
+        ):
+            self.assertRegex(
+                gitattributes_raw,
+                rf"(?m)^{re.escape(exported_dev_path)}\s+export-ignore\b",
+                f".gitattributes must mark {exported_dev_path} export-ignore",
+            )
+
+        # Relative Markdown links in governance & README docs must resolve on disk
+        repo_resolved = REPO_ROOT.resolve()
+        md_link_re = re.compile(r'!?\[[^\]]*\]\(([^)]+)\)|(?:href|src)=["\']([^"\']+)["\']')
+        for md_name in ("README.md", "README_zh.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md"):
+            md_path = REPO_ROOT / md_name
+            md_raw = md_path.read_text(encoding="utf-8")
+            md_no_fences = re.sub(r"```[\s\S]*?```", "", md_raw)
+            md_no_code = re.sub(r"`[^`\r\n]+`", "", md_no_fences)
+            for lm in md_link_re.finditer(md_no_code):
+                raw_target = (lm.group(1) or lm.group(2) or "").strip()
+                if not raw_target or raw_target.startswith(
+                    ("http://", "https://", "mailto:", "data:", "#")
+                ):
+                    continue
+                clean_target = raw_target.split()[0].split("#", 1)[0].split("?", 1)[0].strip()
+                if not clean_target:
+                    continue
+                resolved_target = (md_path.parent / clean_target).resolve()
+                self.assertTrue(
+                    resolved_target == repo_resolved or repo_resolved in resolved_target.parents,
+                    f"Markdown link '{raw_target}' in {md_name} escapes repository root",
+                )
+                self.assertTrue(
+                    resolved_target.exists(),
+                    f"Broken relative link '{raw_target}' in {md_name}",
+                )
+
+        # docs/index.html symmetric I18N en/zh keys, data-i18n coverage & valid local assets
+        index_html_path = REPO_ROOT / "docs" / "index.html"
+        self.assertTrue(index_html_path.is_file(), "Missing docs/index.html")
+        index_html = index_html_path.read_text(encoding="utf-8")
+        i18n_match = re.search(
+            r"const\s+I18N\s*=\s*\{\s*en:\s*\{([\s\S]*?)\n\s*\},\s*\n\s*zh:\s*\{([\s\S]*?)\n\s*\},?\s*\n\s*\};",
+            index_html,
+        )
+        self.assertIsNotNone(i18n_match, "Could not parse const I18N in docs/index.html")
+        assert i18n_match is not None
+        i18n_key_re = re.compile(r"(?m)^\s*([A-Za-z0-9_]+)\s*:")
+        en_keys = i18n_key_re.findall(i18n_match.group(1))
+        zh_keys = i18n_key_re.findall(i18n_match.group(2))
+        self.assertGreater(len(en_keys), 0)
+        self.assertEqual(len(en_keys), len(set(en_keys)), "Duplicate keys in docs/index.html I18N.en")
+        self.assertEqual(len(zh_keys), len(set(zh_keys)), "Duplicate keys in docs/index.html I18N.zh")
+        self.assertEqual(
+            set(en_keys),
+            set(zh_keys),
+            f"Asymmetric I18N en/zh keys in docs/index.html: {set(en_keys) ^ set(zh_keys)}",
+        )
+        dom_i18n_keys = set(re.findall(r'data-i18n=["\']([A-Za-z0-9_]+)["\']', index_html))
+        self.assertEqual(
+            dom_i18n_keys - set(en_keys),
+            set(),
+            f"Missing I18N definitions in docs/index.html: {dom_i18n_keys - set(en_keys)}",
+        )
+        local_assets = set(re.findall(r'["\']((?:\./)?assets/[^"\'?#]+)["\']', index_html))
+        self.assertGreater(len(local_assets), 0, "Expected local assets/... references in docs/index.html")
+        docs_dir = (REPO_ROOT / "docs").resolve()
+        for asset_ref in sorted(local_assets):
+            asset_path = (docs_dir / asset_ref).resolve()
+            self.assertIn(docs_dir, asset_path.parents, f"Asset path escapes docs/: {asset_ref}")
+            self.assertTrue(
+                asset_path.is_file(),
+                f"Missing local asset referenced in docs/index.html: {asset_ref}",
+            )
+            self.assertGreater(asset_path.stat().st_size, 0, f"Empty local asset file: {asset_ref}")
 
         # Python 3.8 AST compatibility + 0 unused imports / 0 dead private helpers
         forbidden_39_attrs = {"removeprefix", "removesuffix", "is_relative_to"}

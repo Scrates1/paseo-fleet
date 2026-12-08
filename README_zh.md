@@ -34,7 +34,7 @@
 ## 为什么选择 Paseo Fleet？
 
 - **装 1 台 Hub，管整个多机车队**：只有一台主控机需要装插件并拥有私有仓库 Git 权限；其余目标机仅需执行 `paseo pair --relay` 配对，由中枢打包 Gzip + SHA-256 校验快照流式直推。
-- **声明式上游继承（`extends`）与 Copy-on-Write 私有覆写**：默认可继承 [`paseo-engineering`](https://github.com/Scrates1/paseo-engineering) 的 8 个多 Agent 角色与 3 项工程技能（自动按 Paseo 语言匹配中文或英文版）。未修改项随上游更新自动同步至全机群；编辑或冻结任意角色/技能即自动落盘为**私有覆写**（技能自动完整保留 `scripts/` 与 `references/` 伴生文件），支持一键**隐藏上游项**或**恢复跟随上游**，并内置 `maxDepth = 1` 供应链边界与上游离线缓存兜底。
+- **声明式上游继承（`extends`）与 Copy-on-Write 私有覆写**：默认可继承 [`paseo-engineering`](https://github.com/Scrates1/paseo-engineering) 的 8 个多 Agent 角色与 4 项工程技能（`paseo-engineering`、`repo-hardening`、`oss-showcase`、`release-engineering`，自动按 Paseo 语言匹配中文或英文版）。未修改项随上游更新自动同步至全机群；编辑或冻结任意角色/技能即自动落盘为**私有覆写**（技能自动完整保留 `scripts/` 与 `references/` 伴生文件），支持一键**隐藏上游项**或**恢复跟随上游**，并内置 `maxDepth = 1` 供应链边界与上游离线缓存兜底。
 - **多运行时技能同步（`skill_targets`）**：支持携带 `SKILL.md`、`references/*.md` 与自动赋可执行权限的 `scripts/*.py` / `*.sh` 复合技能包，一次推送同时同步到 **Paseo**（`~/.paseo/skills`）、**Antigravity**（`~/.gemini/config/skills`）、**Codex**（`~/.codex/skills`）和 **`.agents`**（`~/.agents/skills`），绝不误动用户本地自建技能。
 - **跨机模型自动探测与无损降级**：不同机器登录的模型厂商或模型列表常不一致。中枢通过原生 RPC 自动探测每台设备可用模型，按同厂商模型族与 `fallbackModels` 自动降级适配（绝不静默跨厂商，缺厂商时提供一键应用推荐本机模型），单机覆写严格留在本地 `$HOME/.paseo-shared/host.json`，不污染共享仓库。
 - **桌面 / 移动端全画布双语工作台**：支持角色新建、编辑、冻结为私有、恢复上游、隐藏、一键复制与顺序调整；全高 Markdown 技能编辑器支持桌面端实时分屏预览；通过 Delta-First CAS 乐观锁非强推提交至 Git，一键推送所有在线设备。
@@ -104,8 +104,8 @@ paseo plugin ls
 - **推荐方式 — 空私有仓库 + 默认继承 [`paseo-engineering`](https://github.com/Scrates1/paseo-engineering)**：
   1. 在 GitHub（`github.com/new`）、GitLab、Gitee 或内网 Git 新建一个**空的私有仓库**（里面什么文件都不用放）。
   2. 在插件 **「同步设置」** 填入该私有仓库地址（`git@...` 或 `https://...`）并保存，然后点击 **「一键初始化配置仓库」**。
-  3. 默认已勾选 **「继承 Paseo Engineering（推荐）」**（自动按你的 Paseo 语言匹配中文或英文版），一键即可获得完整的 8 个多 Agent 协作角色与 3 项工程技能（含 `scripts/flow.py` 守门员脚本）。*(纯内网/离线环境也可改选「极简独立起步」或填入内网镜像地址。)*
-- **5 秒零仓库试玩**：暂时不想建 Git 仓库？直接在欢迎页点击 **「一键体验 Paseo Engineering（只读）」**，全套角色与技能立刻可用（同样支持按电脑单独调整本机模型），等你想改配置或加新角色时再绑定私有仓即可。
+  3. 默认已勾选 **「继承 Paseo Engineering（推荐）」**（自动按你的 Paseo 语言匹配中文或英文版），一键即可获得完整的 8 个多 Agent 协作角色与 4 项工程技能（`paseo-engineering`、`repo-hardening`、`oss-showcase`、`release-engineering`，含 `scripts/flow.py` 守门员脚本）。*(纯内网/离线环境也可改选「极简独立起步」或填入内网镜像地址。)*
+- **5 秒零仓库试玩**：暂时不想建 Git 仓库？直接在欢迎页点击 **「一键体验 Paseo Engineering（只读）」**，全套 8 个角色与 4 项技能立刻可用（同样支持按电脑单独调整本机模型），等你想改配置或加新角色时再绑定私有仓即可。
 
 ### 第 3 步：继承上游的同时，怎么加你自己的自定义配置？
 
@@ -178,7 +178,7 @@ paseo plugin ls
 
 ## 推荐搭配
 
-想立刻体验多角色 + 复合脚本技能包的全机群分发？**[Paseo Engineering](https://github.com/Scrates1/paseo-engineering)** —— 一套面向根源诊断、独立 Worktree 隔离开发与跨模型异构审查的完整工程技能集（含 `paseo-engineering`、`repo-hardening`、`release-engineering` 及守门员脚本 `scripts/flow.py`）—— 已内置为 Paseo Fleet 默认上游继承模板（`extends`）。连接任意空私有仓库即可一键继承初始化（自动匹配中/英语言包），也支持无需建仓直接一键只读体验；未修改项随上游自动同步升级，个性修改自动以 Copy-on-Write 私有覆写隔离保存。
+想立刻体验多角色 + 复合脚本技能包的全机群分发？**[Paseo Engineering](https://github.com/Scrates1/paseo-engineering)** —— 一套覆盖多 Agent 根源诊断与独立 Worktree 隔离开发（`paseo-engineering`，含守门员脚本 `scripts/flow.py`）、仓库规范与 CI 供应链加固（`repo-hardening`）、平实双语文档与交互式官网及 1080p 演示视频制作（`oss-showcase`）以及 PR 优先自动化发版验证（`release-engineering`）的 4 项完整工程技能集 —— 已内置为 Paseo Fleet 默认上游继承模板（`extends`）。连接任意空私有仓库即可一键继承初始化（自动匹配中/英语言包），也支持无需建仓直接一键只读体验；未修改项随上游自动同步升级，个性修改自动以 Copy-on-Write 私有覆写隔离保存。
 
 ---
 
@@ -254,15 +254,19 @@ python3 scripts/check_privacy.py --repo . --include-untracked
 # 2. 校验内置 sync.py 与根目录 sync.py 完全一致
 node scripts/sync-embedded-sync-py.mjs --check
 
-# 3. 运行 Python 目标机适配器测试
+# 3. 校验多文件版本号与 CHANGELOG.md 元数据一致性
+python3 scripts/release_tool.py verify --repo .
+
+# 4. 运行 Python 目标机适配器与仓库门禁测试
 python3 -B -m unittest discover -s tests -p "test_*.py" -v
 
-# 4. 运行 TypeScript 插件全量测试（需 Node >= 22.6）
+# 5. 运行 TypeScript 严格静态类型检查与插件全量测试（需 Node >= 22.6）
 #    本机已安装 Paseo runtime 时自动复用；无 Paseo 环境请先执行：
-#    npm --prefix plugin install --no-save zod@^4.0.0 esbuild
+#    npm --prefix plugin install --no-save
+npm --prefix plugin run typecheck
 node --experimental-strip-types --test plugin/tests/*.test.ts
 
-# 5. 格式检查
+# 6. 格式检查
 git diff --check
 ```
 

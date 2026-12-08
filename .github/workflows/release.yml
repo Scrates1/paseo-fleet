@@ -125,8 +125,20 @@ jobs:
               f"{prefix}/tests/",
               f"{prefix}/plugin/tests/",
               f"{prefix}/scripts/",
+              f"{prefix}/docs/assets/",
           ]
+          forbidden_exact = {
+              f"{prefix}/release.config.json",
+              f"{prefix}/.editorconfig",
+              f"{prefix}/.gitattributes",
+              f"{prefix}/.gitignore",
+              f"{prefix}/AGENTS.md",
+              f"{prefix}/CONTRIBUTING.md",
+              f"{prefix}/docs/.nojekyll",
+              f"{prefix}/docs/index.html",
+          }
           for name in names:
+              assert name not in forbidden_exact, f"Forbidden dev file in release archive: {name}"
               for bad in forbidden_prefixes:
                   assert not name.startswith(bad), f"Forbidden dev entry in release archive: {name}"
           print(f"Archive verified cleanly ({len(names)} files).")

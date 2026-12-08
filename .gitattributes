@@ -15,6 +15,7 @@ release.config.json export-ignore
 scripts export-ignore
 tests export-ignore
 plugin/tests export-ignore
+plugin/package-lock.json export-ignore
 
 # Exclude GitHub Pages site and showcase media from source release archives
 docs/.nojekyll export-ignore

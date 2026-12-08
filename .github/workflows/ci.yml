@@ -50,7 +50,7 @@ jobs:
         run: python3 -B -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Install plugin dependencies (TypeScript, Zod & esbuild)
-        run: npm --prefix plugin install --no-save --no-package-lock --no-audit --no-fund
+        run: npm --prefix plugin ci --no-audit --no-fund
 
       - name: Run strict TypeScript static typecheck (tsc --noEmit)
         run: npm --prefix plugin run typecheck
@@ -92,6 +92,7 @@ jobs:
               f"{prefix}/docs/assets/",
           ]
           forbidden_exact = {
+              f"{prefix}/plugin/package-lock.json",
               f"{prefix}/code-health.json",
               f"{prefix}/release.config.json",
               f"{prefix}/.editorconfig",
@@ -109,6 +110,26 @@ jobs:
           print(f"Archive verified cleanly ({len(names)} files).")
           PY
           rm -f "${archive}"
+
+      - name: Cache Paseo compiler
+        id: compiler-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/paseo-compiler-0.15.2
+          key: paseo-compiler-0.15.2-${{ runner.os }}-${{ runner.arch }}-node22
+
+      - name: Install Paseo compiler
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
+        run: npm install --prefix "${RUNNER_TEMP}/paseo-compiler-0.15.2" --ignore-scripts --no-audit --no-fund @getpaseo/server@0.15.2
+
+      - name: Compile archived plugin with Paseo
+        run: |
+          archive_dir=$(mktemp -d "${RUNNER_TEMP}/fleet-archive.XXXXXX")
+          trap 'rm -rf "${archive_dir}"' EXIT
+          git archive --format=tar HEAD | tar -xf - -C "${archive_dir}"
+          PASEO_RUNTIME_APP="${RUNNER_TEMP}/paseo-compiler-0.15.2" \
+            PASEO_PLUGIN_DIR="${archive_dir}/plugin" PASEO_REQUIRE_COMPILER=1 \
+            node --experimental-strip-types --test plugin/tests/plugin-compiler.test.ts
 
       - name: Set up Python 3.10
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -145,7 +166,7 @@ jobs:
           node-version: "22"
 
       - name: Install plugin dependencies
-        run: npm --prefix plugin install --no-save --no-package-lock --no-audit --no-fund
+        run: npm --prefix plugin ci --no-audit --no-fund
 
       - name: Run strict TypeScript static typecheck
         run: npm --prefix plugin run typecheck

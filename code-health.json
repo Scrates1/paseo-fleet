@@ -377,22 +377,9 @@
       "scripts/release_tool.py::_yaml_read_or_update": {
         "branches": 41
       },
-      "scripts/release_tool.py::inspect_repository": {
-        "lines": 459,
-        "branches": 161
-      },
       "scripts/release_tool.py::load_release_config": {
         "lines": 160,
         "branches": 51
-      },
-      "scripts/release_tool.py::prepare_release_files": {
-        "lines": 211,
-        "branches": 58
-      },
-      "scripts/release_tool.py::verify_release_metadata": {
-        "lines": 318,
-        "depth": 7,
-        "branches": 91
       },
       "sync.py::merge_config": {
         "params": 8

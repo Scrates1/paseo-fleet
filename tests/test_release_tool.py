@@ -226,6 +226,26 @@ class ReleaseToolTests(unittest.TestCase):
                                      "ui-schedule-switch"):
                             self.assertIn(f"plugin/tests/{name}.test.ts", suite.split())
 
+    def test_locked_installs_and_required_archive_compiler(self) -> None:
+        for workflow, linux, windows in (
+            ("ci.yml", "hygiene-and-plugin-tests", "sync-adapter-windows"),
+            ("release.yml", "verify", "verify-windows"),
+        ):
+            raw = (REPO_ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+            for job in (linux, windows):
+                with self.subTest(workflow=workflow, job=job):
+                    steps = raw.split(f"\n  {job}:\n", 1)[1]
+                    steps = re.split(r"^  [\w-]+:$", steps, maxsplit=1, flags=re.MULTILINE)[0]
+                    self.assertIn("npm --prefix plugin ci --no-audit --no-fund", steps)
+                    if job == linux:
+                        self.assertRegex(steps, r"uses: actions/cache@[0-9a-f]{40} # v")
+                        self.assertIn("PASEO_REQUIRE_COMPILER=1", steps)
+                        self.assertIn("git archive --format=tar HEAD", steps)
+            if workflow == "release.yml":
+                publish = raw.split("\n  publish:\n", 1)[1]
+                self.assertNotIn("actions/cache@", publish)
+                self.assertNotIn("PASEO_REQUIRE_COMPILER", publish)
+
     def test_workflows_sha_pinned_python38_ast_and_zero_dead_code(self) -> None:
         uses_re = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)", re.MULTILINE)
         sha_re = re.compile(r"^[^@]+@[0-9a-f]{40}$")

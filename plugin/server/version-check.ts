@@ -65,7 +65,7 @@ export interface PluginVersionCheckerOptions {
   negativeCooldownMs?: number;
   now?: () => number;
   probeRemoteTags?: (remoteUrl: string) => Promise<string>;
-  detectInstall?: (paseo: any) => Promise<DetectedPluginInstallation>;
+  detectInstall?: (paseo: ConfigReader) => Promise<DetectedPluginInstallation>;
   forceEnableInTests?: boolean;
   ignoreDisableEnv?: boolean;
   forceNotifyLocalDir?: boolean;
@@ -206,13 +206,12 @@ export async function runGitLsRemoteTags(
   return typeof stdout === "string" ? stdout : String(stdout ?? "");
 }
 
-function readRegularJsonObject(filePath: string): Record<string, any> | null {
+function readRegularJsonObject(filePath: string): Record<string, unknown> | null {
   try {
     const st = lstatSync(filePath);
     if (st.isSymbolicLink() || !st.isFile()) return null;
-    const parsed = JSON.parse(readFileSync(filePath, "utf8"));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    return parsed as Record<string, any>;
+    const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+    return isRecord(parsed) && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -228,8 +227,19 @@ function isFleetRepoRemote(remote: unknown): boolean {
   );
 }
 
-function classifySourceRecord(record: any): PluginInstallKind {
-  if (!record || typeof record !== "object") return "local_dir";
+type ConfigReader = { config?: { get(): Promise<unknown> } } | null | undefined;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object";
+}
+
+function matchesFleetSource(record: Record<string, unknown>): boolean {
+  const id = isRecord(record.registry) ? record.registry.id : undefined;
+  return id === DEFAULT_PLUGIN_ID || id === LEGACY_PLUGIN_ID || isFleetRepoRemote(record.remote);
+}
+
+function classifySourceRecord(record: unknown): PluginInstallKind {
+  if (!isRecord(record)) return "local_dir";
   if (record.registry && typeof record.registry === "object") {
     return "managed_registry";
   }
@@ -271,19 +281,14 @@ function findSourcesJsonFromPluginPaths(entries: ReadonlyArray<{ id: string; pat
   return null;
 }
 
-/**
- * Inspect `paseo.config.get()` + `$PASEO_HOME/plugins/sources.json` to determine the actual
- * installed plugin ID and installation kind (`managed_git`, `managed_registry`, `managed_npm`, `local_dir`, `unknown`).
- */
-export async function detectPluginInstallation(
-  paseo: any,
-  options?: { paseoHome?: string },
-): Promise<DetectedPluginInstallation> {
+async function readPluginEntries(paseo: ConfigReader) {
   let rawPlugins: unknown = null;
   if (typeof paseo?.config?.get === "function") {
     try {
       const cfgRes = await paseo.config.get();
-      rawPlugins = cfgRes?.config?.plugins ?? cfgRes?.plugins ?? null;
+      if (isRecord(cfgRes)) {
+        rawPlugins = (isRecord(cfgRes.config) ? cfgRes.config.plugins : undefined) ?? cfgRes.plugins;
+      }
     } catch {
       rawPlugins = null;
     }
@@ -292,20 +297,20 @@ export async function detectPluginInstallation(
   const entries: Array<{ id: string; path?: string; enabled: boolean }> = [];
   if (Array.isArray(rawPlugins)) {
     for (const item of rawPlugins) {
-      if (item && typeof item === "object" && typeof (item as any).id === "string") {
+      if (isRecord(item) && typeof item.id === "string") {
         entries.push({
-          id: (item as any).id,
-          path: typeof (item as any).path === "string" ? (item as any).path : undefined,
-          enabled: (item as any).enabled !== false,
+          id: item.id,
+          path: typeof item.path === "string" ? item.path : undefined,
+          enabled: item.enabled !== false,
         });
       }
     }
-  } else if (rawPlugins && typeof rawPlugins === "object") {
-    for (const [id, val] of Object.entries(rawPlugins as Record<string, any>)) {
+  } else if (isRecord(rawPlugins)) {
+    for (const [id, val] of Object.entries(rawPlugins)) {
       entries.push({
         id,
-        path: val && typeof val === "object" && typeof val.path === "string" ? val.path : undefined,
-        enabled: !(val && typeof val === "object" && val.enabled === false),
+        path: isRecord(val) && typeof val.path === "string" ? val.path : undefined,
+        enabled: !(isRecord(val) && val.enabled === false),
       });
     }
   }
@@ -313,6 +318,18 @@ export async function detectPluginInstallation(
   // Prioritize enabled entries ahead of disabled remnants so disabled entries never shadow active installs.
   entries.sort((a, b) => Number(b.enabled) - Number(a.enabled));
 
+  return entries;
+}
+
+/**
+ * Inspect `paseo.config.get()` + `$PASEO_HOME/plugins/sources.json` to determine the actual
+ * installed plugin ID and installation kind (`managed_git`, `managed_registry`, `managed_npm`, `local_dir`, `unknown`).
+ */
+export async function detectPluginInstallation(
+  paseo: ConfigReader,
+  options?: { paseoHome?: string },
+): Promise<DetectedPluginInstallation> {
+  const entries = await readPluginEntries(paseo);
   let sourcesPath: string;
   if (options?.paseoHome) {
     sourcesPath = join(resolve(expandHomePath(options.paseoHome)), "plugins", "sources.json");
@@ -349,12 +366,8 @@ export async function detectPluginInstallation(
       const rec = Object.prototype.hasOwnProperty.call(sources, entry.id)
         ? sources[entry.id]
         : undefined;
-      if (!rec || typeof rec !== "object") continue;
-      if (
-        rec?.registry?.id === DEFAULT_PLUGIN_ID ||
-        rec?.registry?.id === LEGACY_PLUGIN_ID ||
-        isFleetRepoRemote(rec.remote)
-      ) {
+      if (!isRecord(rec)) continue;
+      if (matchesFleetSource(rec)) {
         return {
           pluginId: sanitizePluginId(entry.id),
           installKind: classifySourceRecord(rec),
@@ -398,12 +411,8 @@ export async function detectPluginInstallation(
       }
     }
     for (const [id, rec] of Object.entries(sources)) {
-      if (!rec || typeof rec !== "object") continue;
-      if (
-        rec?.registry?.id === DEFAULT_PLUGIN_ID ||
-        rec?.registry?.id === LEGACY_PLUGIN_ID ||
-        isFleetRepoRemote(rec.remote)
-      ) {
+      if (!isRecord(rec)) continue;
+      if (matchesFleetSource(rec)) {
         return {
           pluginId: sanitizePluginId(id),
           installKind: classifySourceRecord(rec),
@@ -423,8 +432,8 @@ export function assertSafePrivateFileTarget(filePath: string): void {
   let dirStat: ReturnType<typeof lstatSync> | null = null;
   try {
     dirStat = lstatSync(dir);
-  } catch (err: any) {
-    if (err?.code !== "ENOENT") throw err;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") throw err;
   }
   if (dirStat) {
     if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
@@ -441,8 +450,8 @@ export function assertSafePrivateFileTarget(filePath: string): void {
   let fileStat: ReturnType<typeof lstatSync> | null = null;
   try {
     fileStat = lstatSync(filePath);
-  } catch (err: any) {
-    if (err?.code !== "ENOENT") throw err;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") throw err;
   }
   if (fileStat && (fileStat.isSymbolicLink() || !fileStat.isFile())) {
     throw new Error("Plugin update state path is unsafe");
@@ -495,7 +504,7 @@ export class PluginVersionChecker {
   private readonly negativeCooldownMs: number;
   private readonly now: () => number;
   private readonly probeRemoteTagsFn: (remoteUrl: string) => Promise<string>;
-  private readonly detectInstallFn: (paseo: any) => Promise<DetectedPluginInstallation>;
+  private readonly detectInstallFn: (paseo: ConfigReader) => Promise<DetectedPluginInstallation>;
   private readonly hermeticShortCircuit: boolean;
   private readonly disabledByEnv: boolean;
   private readonly ignoreDisableEnv: boolean;
@@ -558,7 +567,7 @@ export class PluginVersionChecker {
         }));
     this.detectInstallFn =
       options?.detectInstall ??
-      ((paseo: any) => detectPluginInstallation(paseo, { paseoHome: this.paseoHome }));
+      ((paseo: ConfigReader) => detectPluginInstallation(paseo, { paseoHome: this.paseoHome }));
   }
 
   private ensureStateLoaded(): void {
@@ -717,7 +726,7 @@ export class PluginVersionChecker {
     };
   }
 
-  async check(paseo: any, input?: HubPluginVersionInput): Promise<HubPluginVersionOutput> {
+  async check(paseo: ConfigReader, input?: HubPluginVersionInput): Promise<HubPluginVersionOutput> {
     const isDisabled =
       this.disabledByEnv ||
       (!this.ignoreDisableEnv && process.env.PASEO_FLEET_DISABLE_UPDATE_CHECK === "1");

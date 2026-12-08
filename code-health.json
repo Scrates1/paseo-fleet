@@ -118,8 +118,7 @@
       ],
       "excludeGlobs": [
         "plugin/tests/**",
-        "plugin/server/coordinator.ts",
-        "plugin/server/hub-sync.ts"
+        "plugin/server/coordinator.ts"
       ],
       "regex": "\\bwriteFile(?:Sync)?\\s*\\(",
       "scanStrippedCode": true,
@@ -140,9 +139,7 @@
       "plugin/client/role-edit-view.tsx": 1749,
       "plugin/client/settings-view.tsx": 1773,
       "plugin/client/skill-editor-view.tsx": 1333,
-      "plugin/client/use-fleet-controller.ts": 1385,
-      "plugin/server/hub-manager.ts": 1956,
-      "plugin/server/hub-sync.ts": 3281
+      "plugin/client/use-fleet-controller.ts": 1385
     },
     "explicitAnyByFile": {
       "plugin/client/dashboard.tsx": 2,
@@ -166,9 +163,6 @@
       "plugin/client/use-fleet-controller.ts": 20,
       "plugin/client/workspace-nav-rail.tsx": 3,
       "plugin/server/coordinator.ts": 5,
-      "plugin/server/hub-manager.ts": 19,
-      "plugin/server/hub-sync.ts": 37,
-      "plugin/server/version-check.ts": 16,
       "plugin/shared/manifest.ts": 1,
       "plugin/tests/contracts.test.ts": 5,
       "plugin/tests/coordinator.test.ts": 2,
@@ -287,54 +281,6 @@
       "plugin/client/workspace-nav-rail.tsx::WorkspaceNavRail": {
         "lines": 279,
         "branches": 33
-      },
-      "plugin/server/hub-manager.ts::HubManager.getKit": {
-        "lines": 201
-      },
-      "plugin/server/hub-manager.ts::HubManager.listHosts": {
-        "lines": 145,
-        "branches": 43
-      },
-      "plugin/server/hub-manager.ts::HubManager.maybeRunScheduledAutoPush": {
-        "lines": 154,
-        "depth": 7,
-        "branches": 46
-      },
-      "plugin/server/hub-manager.ts::HubManager.pushHost": {
-        "lines": 165,
-        "branches": 42
-      },
-      "plugin/server/hub-sync.ts::cloneFreshMirrorAtomic": {
-        "params": 8
-      },
-      "plugin/server/hub-sync.ts::composeLayeredSnapshot": {
-        "lines": 252,
-        "branches": 44
-      },
-      "plugin/server/hub-sync.ts::ensureUpstreamMirror": {
-        "lines": 257,
-        "branches": 35
-      },
-      "plugin/server/hub-sync.ts::fetchHubSnapshot": {
-        "lines": 170,
-        "branches": 35
-      },
-      "plugin/server/hub-sync.ts::initHubKit": {
-        "lines": 313,
-        "depth": 6,
-        "branches": 45
-      },
-      "plugin/server/hub-sync.ts::publishHubKit": {
-        "lines": 674,
-        "depth": 6,
-        "branches": 154
-      },
-      "plugin/server/hub-sync.ts::readRawLayerFromCheckout": {
-        "lines": 165,
-        "branches": 49
-      },
-      "plugin/server/version-check.ts::detectPluginInstallation": {
-        "lines": 142
       },
       "scripts/release_tool.py::_collect_managed_lockfile_targets": {
         "branches": 54

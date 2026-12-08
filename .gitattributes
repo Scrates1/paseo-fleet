@@ -10,6 +10,7 @@
 .gitignore export-ignore
 AGENTS.md export-ignore
 CONTRIBUTING.md export-ignore
+code-health.json export-ignore
 release.config.json export-ignore
 scripts export-ignore
 tests export-ignore

@@ -248,8 +248,9 @@ Paseo Fleet 会从 Hub 后台服务进程探测 Git 写入权限。只读模式�
 ## 本地开发与验证
 
 ```sh
-# 1. 隐私与敏感信息扫描
-python3 scripts/check_privacy.py --repo . --include-untracked
+# 1. 隐私敏感信息与架构分层/代码健康棘轮检查
+python3 -B scripts/check_privacy.py --repo . --include-untracked
+python3 -B scripts/check_code_health.py verify --repo .
 
 # 2. 校验内置 sync.py 与根目录 sync.py 完全一致
 node scripts/sync-embedded-sync-py.mjs --check

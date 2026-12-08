@@ -9,6 +9,7 @@ Thank you for your interest in contributing to **Paseo Fleet**! Please read [AGE
 | `sync.py` | Canonical target-host local config adapter (OS lock, transactional apply/recover/rollback, immutable skill releases, `skill_targets`). |
 | `scripts/sync-embedded-sync-py.mjs` | Syncs `sync.py` into `plugin/server/embedded-sync-py.ts` so the compiled plugin bundles the sync engine with zero external path dependencies. |
 | `scripts/check_privacy.py` | Cross-platform repository privacy & secret leak scanner (enforced in CI). |
+| `scripts/check_code_health.py` | Architectural layer DAG, complexity/size budgets, anti-bypass & `any` ratchet verifier (`code-health.json`). |
 | `scripts/release_tool.py` | Config-driven multi-file version sync and `CHANGELOG.md` validator (`release.config.json`). |
 | `plugin/shared/` | Shared contracts, Zod schemas, frame codec, and remote RPC/push helpers (must stay host-agnostic). |
 | `plugin/server/` | Hub control plane (`hub-sync.ts`, `hub-manager.ts`, `coordinator.ts`, `embedded-sync-py.ts`). Never import client UI packages here. |
@@ -24,9 +25,10 @@ Thank you for your interest in contributing to **Paseo Fleet**! Please read [AGE
    ```
 2. **Run all required checks before opening a PR**:
    ```sh
-   python3 scripts/check_privacy.py --repo . --include-untracked
+   python3 -B scripts/check_privacy.py --repo . --include-untracked
+   python3 -B scripts/check_code_health.py verify --repo .
    node scripts/sync-embedded-sync-py.mjs --check
-   python3 scripts/release_tool.py verify --repo .
+   python3 -B scripts/release_tool.py verify --repo .
    python3 -B -m unittest discover -s tests -p "test_*.py" -v
    npm --prefix plugin run typecheck
    node --experimental-strip-types --test plugin/tests/*.test.ts

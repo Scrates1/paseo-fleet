@@ -1,0 +1,387 @@
+{
+  "version": 1,
+  "ignoreGlobs": [
+    "**/.git/**",
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/target/**",
+    "**/__pycache__/**",
+    "**/.venv/**",
+    "**/venv/**",
+    "**/.next/**",
+    "**/.nuxt/**",
+    "**/.turbo/**",
+    "**/coverage/**",
+    "**/out/**",
+    "plugin/server/embedded-sync-py.ts"
+  ],
+  "fileLineExemptGlobs": [
+    "tests/**",
+    "**/tests/**",
+    "**/*.test.*",
+    "**/*.spec.*",
+    "*i18n*",
+    "**/*i18n*",
+    "**/*i18n*/**",
+    "*embedded*",
+    "**/*embedded*",
+    "**/*embedded*/**",
+    "scripts/*.py",
+    "sync.py"
+  ],
+  "budgets": {
+    "maxFileLines": 900,
+    "maxFunctionLines": 140,
+    "maxComponentLines": 220,
+    "maxPositionalParams": 5,
+    "maxNestingDepth": 5,
+    "maxBranches": 30
+  },
+  "layerRules": [
+    {
+      "name": "client-no-server-or-node",
+      "from": [
+        "plugin/client/**"
+      ],
+      "forbid": [
+        "plugin/server/**",
+        "node:*",
+        "fs",
+        "fs/promises",
+        "child_process",
+        "os",
+        "net",
+        "tls"
+      ],
+      "remediation": "Keep UI modules in 'plugin/client/' pure: move shared schemas to 'plugin/shared/' and invoke host/daemon operations via typed RPC contracts implemented in 'plugin/server/'."
+    },
+    {
+      "name": "server-no-client-or-react-ui",
+      "from": [
+        "plugin/server/**"
+      ],
+      "forbid": [
+        "plugin/client/**",
+        "@getpaseo/plugin/client",
+        "react",
+        "react-native"
+      ],
+      "remediation": "Never import UI components, React, or '@getpaseo/plugin/client' into 'plugin/server/'. Extract shared contracts downward into 'plugin/shared/'."
+    },
+    {
+      "name": "shared-no-client-server-or-react-ui",
+      "from": [
+        "plugin/shared/**"
+      ],
+      "forbid": [
+        "plugin/client/**",
+        "plugin/server/**",
+        "@getpaseo/plugin/client",
+        "react",
+        "react-native"
+      ],
+      "remediation": "Keep 'plugin/shared/' as the lowest foundation layer: depend only on '@getpaseo/plugin', 'zod', and runtime-agnostic primitives, never 'plugin/client/', 'plugin/server/', or React."
+    }
+  ],
+  "forbiddenPatterns": [
+    {
+      "id": "no-raw-writefile-outside-atomic-persistence",
+      "globs": [
+        "plugin/**/*.ts",
+        "plugin/**/*.tsx"
+      ],
+      "excludeGlobs": [
+        "plugin/tests/**",
+        "plugin/server/coordinator.ts",
+        "plugin/server/hub-sync.ts"
+      ],
+      "regex": "\\bwriteFile(?:Sync)?\\s*\\(",
+      "scanStrippedCode": true,
+      "remediation": "Never mutate disk state with raw writeFile/writeFileSync. Route persistence through atomic temp-file + fsync + rename helpers in plugin/server/."
+    }
+  ],
+  "antiBypass": {
+    "forbidDisableComments": true,
+    "forbidEmptyCatch": true,
+    "trackExplicitAny": true,
+    "forbidRustUnwrap": false
+  },
+  "ratchet": {
+    "fileLines": {
+      "plugin/client/dashboard.tsx": 1443,
+      "plugin/client/device-manage-view.tsx": 1396,
+      "plugin/client/kit-model.ts": 1191,
+      "plugin/client/role-edit-view.tsx": 1749,
+      "plugin/client/settings-view.tsx": 1773,
+      "plugin/client/skill-editor-view.tsx": 1333,
+      "plugin/client/use-fleet-controller.ts": 1385,
+      "plugin/server/hub-manager.ts": 1956,
+      "plugin/server/hub-sync.ts": 3281,
+      "plugin/shared/contracts.ts": 965,
+      "plugin/shared/remote-ops.ts": 1310
+    },
+    "explicitAnyByFile": {
+      "plugin/client/dashboard.tsx": 2,
+      "plugin/client/device-manage-view.tsx": 6,
+      "plugin/client/devices-view.tsx": 1,
+      "plugin/client/fleet-model.ts": 23,
+      "plugin/client/form-select-row.tsx": 4,
+      "plugin/client/host-row.tsx": 3,
+      "plugin/client/kit-model.ts": 12,
+      "plugin/client/kit-publish-runner.ts": 5,
+      "plugin/client/kit-store.ts": 3,
+      "plugin/client/model-config-form.tsx": 1,
+      "plugin/client/observer-state.ts": 13,
+      "plugin/client/plugin-update-banner.tsx": 3,
+      "plugin/client/role-edit-view.tsx": 4,
+      "plugin/client/role-hosts-section.tsx": 3,
+      "plugin/client/settings-screen.tsx": 1,
+      "plugin/client/sidebar-observer.tsx": 5,
+      "plugin/client/skill-editor-view.tsx": 2,
+      "plugin/client/ui-primitives.tsx": 4,
+      "plugin/client/use-fleet-controller.ts": 20,
+      "plugin/client/use-manager-rpc.ts": 8,
+      "plugin/client/workspace-nav-rail.tsx": 3,
+      "plugin/server/coordinator.ts": 5,
+      "plugin/server/hub-manager.ts": 19,
+      "plugin/server/hub-sync.ts": 37,
+      "plugin/server/version-check.ts": 16,
+      "plugin/shared/contracts.ts": 6,
+      "plugin/shared/manifest.ts": 1,
+      "plugin/shared/remote-ops.ts": 47,
+      "plugin/tests/contracts.test.ts": 5,
+      "plugin/tests/coordinator.test.ts": 2,
+      "plugin/tests/fleet-model.test.ts": 1,
+      "plugin/tests/hub-push.test.ts": 112,
+      "plugin/tests/i18n.test.ts": 2,
+      "plugin/tests/kit-model.test.ts": 3,
+      "plugin/tests/remote-ops.test.ts": 36,
+      "plugin/tests/ui-schedule-switch.test.ts": 329,
+      "plugin/tests/version-check.test.ts": 1
+    },
+    "suppressionsByFile": {},
+    "functions": {
+      "plugin/client/dashboard.tsx::Dashboard": {
+        "lines": 1354,
+        "branches": 204
+      },
+      "plugin/client/device-manage-view.tsx::DeviceManageBody": {
+        "lines": 1275,
+        "branches": 199
+      },
+      "plugin/client/devices-view.tsx::DevicesView": {
+        "lines": 568,
+        "branches": 77
+      },
+      "plugin/client/fleet-model.ts::deriveHostViewModel": {
+        "lines": 167,
+        "branches": 74
+      },
+      "plugin/client/form-select-row.tsx::FormSelectRow": {
+        "lines": 575,
+        "branches": 90
+      },
+      "plugin/client/host-row.tsx::HostRow": {
+        "lines": 363,
+        "branches": 96
+      },
+      "plugin/client/host-row.tsx::deriveHostStatusPresentation": {
+        "branches": 34
+      },
+      "plugin/client/kit-init-card.tsx::KitInitCard": {
+        "lines": 377
+      },
+      "plugin/client/kit-model.ts::aggregateFleetCatalog": {
+        "lines": 155,
+        "depth": 6,
+        "branches": 45
+      },
+      "plugin/client/kit-model.ts::computeRoleFleetSummary": {
+        "lines": 175
+      },
+      "plugin/client/kit-store.ts::revalidate": {
+        "branches": 37
+      },
+      "plugin/client/kit-store.ts::useKitStore": {
+        "lines": 407
+      },
+      "plugin/client/model-config-form.tsx::ModelConfigForm": {
+        "lines": 266,
+        "branches": 44
+      },
+      "plugin/client/publish-progress-panel.tsx::PublishProgressPanel": {
+        "lines": 319,
+        "branches": 52
+      },
+      "plugin/client/role-edit-view.tsx::RoleEditBody": {
+        "lines": 1606,
+        "branches": 239
+      },
+      "plugin/client/role-edit-view.tsx::executeSave": {
+        "branches": 40
+      },
+      "plugin/client/role-hosts-section.tsx::RoleHostsSection": {
+        "lines": 530,
+        "branches": 100
+      },
+      "plugin/client/roles-view.tsx::RolesView": {
+        "lines": 638,
+        "branches": 108
+      },
+      "plugin/client/settings-view.tsx::SettingsView": {
+        "lines": 1684,
+        "branches": 226
+      },
+      "plugin/client/settings-view.tsx::renderUpstreamSwitchForm": {
+        "lines": 156
+      },
+      "plugin/client/sidebar-observer.tsx::SidebarObserver": {
+        "lines": 315,
+        "branches": 76
+      },
+      "plugin/client/skill-editor-view.tsx::SkillEditorBody": {
+        "lines": 1251,
+        "branches": 172
+      },
+      "plugin/client/skills-view.tsx::SkillsView": {
+        "lines": 488,
+        "branches": 76
+      },
+      "plugin/client/use-fleet-controller.ts::pushHostDetailed": {
+        "lines": 251,
+        "params": 7,
+        "branches": 64
+      },
+      "plugin/client/use-fleet-controller.ts::useFleetController": {
+        "lines": 1283,
+        "branches": 55
+      },
+      "plugin/client/use-kit-publish.ts::useKitPublishController": {
+        "lines": 206
+      },
+      "plugin/client/use-policy-draft.ts::usePolicyDraft": {
+        "lines": 172,
+        "branches": 32
+      },
+      "plugin/client/workspace-nav-rail.tsx::WorkspaceNavRail": {
+        "lines": 279,
+        "branches": 33
+      },
+      "plugin/server/hub-manager.ts::HubManager.getKit": {
+        "lines": 201
+      },
+      "plugin/server/hub-manager.ts::HubManager.listHosts": {
+        "lines": 145,
+        "branches": 43
+      },
+      "plugin/server/hub-manager.ts::HubManager.maybeRunScheduledAutoPush": {
+        "lines": 154,
+        "depth": 7,
+        "branches": 46
+      },
+      "plugin/server/hub-manager.ts::HubManager.pushHost": {
+        "lines": 165,
+        "branches": 43
+      },
+      "plugin/server/hub-sync.ts::cloneFreshMirrorAtomic": {
+        "params": 8
+      },
+      "plugin/server/hub-sync.ts::composeLayeredSnapshot": {
+        "lines": 252,
+        "branches": 44
+      },
+      "plugin/server/hub-sync.ts::ensureUpstreamMirror": {
+        "lines": 257,
+        "branches": 35
+      },
+      "plugin/server/hub-sync.ts::fetchHubSnapshot": {
+        "lines": 170,
+        "branches": 36
+      },
+      "plugin/server/hub-sync.ts::initHubKit": {
+        "lines": 313,
+        "depth": 6,
+        "branches": 45
+      },
+      "plugin/server/hub-sync.ts::publishHubKit": {
+        "lines": 674,
+        "depth": 6,
+        "branches": 154
+      },
+      "plugin/server/hub-sync.ts::readRawLayerFromCheckout": {
+        "lines": 165,
+        "branches": 49
+      },
+      "plugin/server/version-check.ts::detectPluginInstallation": {
+        "lines": 142
+      },
+      "plugin/shared/remote-ops.ts::discoverProvidersAndCatalog": {
+        "lines": 222,
+        "depth": 6,
+        "branches": 56
+      },
+      "plugin/shared/remote-ops.ts::executeHubSnapshotPush": {
+        "branches": 36
+      },
+      "plugin/shared/remote-ops.ts::inspectHostViaRpc": {
+        "lines": 163,
+        "branches": 34
+      },
+      "plugin/shared/remote-ops.ts::withLeasedAnchorTerminal": {
+        "lines": 177
+      },
+      "scripts/release_tool.py::_collect_managed_lockfile_targets": {
+        "branches": 54
+      },
+      "scripts/release_tool.py::_expand_version_file_specs": {
+        "branches": 32
+      },
+      "scripts/release_tool.py::_promote_existing_changelog_for_stable": {
+        "branches": 34
+      },
+      "scripts/release_tool.py::_sync_or_verify_lockfile_packages": {
+        "branches": 32
+      },
+      "scripts/release_tool.py::_update_changelog_for_prepare": {
+        "branches": 33
+      },
+      "scripts/release_tool.py::_xml_read_or_update": {
+        "branches": 33
+      },
+      "scripts/release_tool.py::_yaml_read_or_update": {
+        "branches": 41
+      },
+      "scripts/release_tool.py::inspect_repository": {
+        "lines": 459,
+        "branches": 161
+      },
+      "scripts/release_tool.py::load_release_config": {
+        "lines": 160,
+        "branches": 51
+      },
+      "scripts/release_tool.py::prepare_release_files": {
+        "lines": 211,
+        "branches": 58
+      },
+      "scripts/release_tool.py::verify_release_metadata": {
+        "lines": 318,
+        "depth": 7,
+        "branches": 91
+      },
+      "sync.py::merge_config": {
+        "params": 8
+      },
+      "sync.py::plan_install": {
+        "branches": 36
+      },
+      "sync.py::resume_transaction": {
+        "branches": 36
+      },
+      "tests/test_release_tool.py::ReleaseToolTests.test_workflows_sha_pinned_python38_ast_and_zero_dead_code": {
+        "lines": 230,
+        "branches": 48
+      }
+    }
+  }
+}

@@ -248,8 +248,9 @@ Yes! Paseo Fleet is fully Git-native. Local pushes are picked up on the next ref
 ## Development & Testing
 
 ```sh
-# 1. Privacy & secret leak scan
-python3 scripts/check_privacy.py --repo . --include-untracked
+# 1. Privacy, secret leak & architectural code-health ratchet checks
+python3 -B scripts/check_privacy.py --repo . --include-untracked
+python3 -B scripts/check_code_health.py verify --repo .
 
 # 2. Verify bundled sync.py matches repo-root sync.py
 node scripts/sync-embedded-sync-py.mjs --check

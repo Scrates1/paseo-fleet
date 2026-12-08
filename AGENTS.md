@@ -24,9 +24,10 @@ This document is the single source of truth for AI agents and human contributors
 Run every command from the repository root before opening a PR:
 
 ```sh
-python3 scripts/check_privacy.py --repo . --include-untracked
+python3 -B scripts/check_privacy.py --repo . --include-untracked
+python3 -B scripts/check_code_health.py verify --repo .
 node scripts/sync-embedded-sync-py.mjs --check
-python3 scripts/release_tool.py verify --repo .
+python3 -B scripts/release_tool.py verify --repo .
 python3 -B -m unittest discover -s tests -p "test_*.py"
 npm --prefix plugin run typecheck
 node --experimental-strip-types --test plugin/tests/*.test.ts

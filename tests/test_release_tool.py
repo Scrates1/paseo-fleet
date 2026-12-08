@@ -229,6 +229,12 @@ class ReleaseToolTests(unittest.TestCase):
                     raw,
                     f"{wf_name} must enforce git archive export-ignore purity gate",
                 )
+            if wf_name == "ci.yml":
+                self.assertIn(
+                    "check_code_health.py verify",
+                    raw,
+                    "ci.yml must enforce check_code_health.py verify gate",
+                )
             if wf_name == "release.yml":
                 cancel_vals = re.findall(r"(?mi)^\s*cancel-in-progress:\s*(.+?)\s*$", raw)
                 self.assertGreaterEqual(
@@ -287,6 +293,7 @@ class ReleaseToolTests(unittest.TestCase):
             ".gitignore",
             "AGENTS.md",
             "CONTRIBUTING.md",
+            "code-health.json",
             "release.config.json",
             "scripts",
             "tests",
@@ -426,6 +433,18 @@ class ReleaseToolTests(unittest.TestCase):
                     sym = m.group(1)
                     total_hits = sum(len(re.findall(rf"\b{re.escape(sym)}\b", otxt)) for otxt in all_ts.values())
                     self.assertGreater(total_hits, 1, f"Unreferenced dead export '{sym}' in plugin/{rel}")
+
+    def test_code_health_harness_and_architecture_layers_pass(self) -> None:
+        cch_path = REPO_ROOT / "scripts" / "check_code_health.py"
+        self.assertTrue(cch_path.is_file(), "Missing scripts/check_code_health.py")
+        spec = importlib.util.spec_from_file_location("fleet_code_health", cch_path)
+        self.assertIsNotNone(spec)
+        assert spec is not None and spec.loader is not None
+        cch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cch)
+
+        report = cch.verify_repository(REPO_ROOT)
+        self.assertTrue(report["ok"], f"Code health harness failed: {report['violations']}")
 
 
 if __name__ == "__main__":

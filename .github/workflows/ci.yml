@@ -35,7 +35,10 @@ jobs:
           node-version: "22"
 
       - name: Privacy & secret leak scan
-        run: python3 scripts/check_privacy.py --repo .
+        run: python3 -B scripts/check_privacy.py --repo .
+
+      - name: Architectural layers, complexity & code-health ratchet check
+        run: python3 -B scripts/check_code_health.py verify --repo .
 
       - name: Verify embedded sync.py parity
         run: node scripts/sync-embedded-sync-py.mjs --check
@@ -89,6 +92,7 @@ jobs:
               f"{prefix}/docs/assets/",
           ]
           forbidden_exact = {
+              f"{prefix}/code-health.json",
               f"{prefix}/release.config.json",
               f"{prefix}/.editorconfig",
               f"{prefix}/.gitattributes",
@@ -120,6 +124,9 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+
+      - name: Architectural layers, complexity & code-health ratchet check (Windows)
+        run: python -B scripts/check_code_health.py verify --repo .
 
       - name: Run Python target-host adapter tests on Windows
         run: python -B -m unittest discover -s tests -p "test_*.py" -v

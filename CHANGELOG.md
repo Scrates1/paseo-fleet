@@ -7,7 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## Unreleased
 
 ### Changed
-- Split the shared protocol into focused modules and tightened types for Hub RPCs, provider discovery, and snapshot transfers.
+- Split the Fleet dashboard, editors, shared protocol, and Hub server into focused modules and tightened types across the client, RPCs, and snapshot transfers.
 
 ## 0.2.0 - 2026-12-08
 

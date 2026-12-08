@@ -132,26 +132,16 @@
     "forbidRustUnwrap": false
   },
   "ratchet": {
-    "fileLines": {
-      "plugin/client/dashboard.tsx": 1443,
-      "plugin/client/device-manage-view.tsx": 1396,
-      "plugin/client/role-edit-view.tsx": 1749,
-      "plugin/client/settings-view.tsx": 1773,
-      "plugin/client/skill-editor-view.tsx": 1333
-    },
+    "fileLines": {},
     "explicitAnyByFile": {
-      "plugin/client/dashboard.tsx": 2,
-      "plugin/client/device-manage-view.tsx": 6,
       "plugin/client/devices-view.tsx": 1,
       "plugin/client/form-select-row.tsx": 4,
       "plugin/client/host-row.tsx": 3,
       "plugin/client/model-config-form.tsx": 1,
       "plugin/client/plugin-update-banner.tsx": 3,
-      "plugin/client/role-edit-view.tsx": 4,
       "plugin/client/role-hosts-section.tsx": 3,
       "plugin/client/settings-screen.tsx": 1,
       "plugin/client/sidebar-observer.tsx": 5,
-      "plugin/client/skill-editor-view.tsx": 2,
       "plugin/client/ui-primitives.tsx": 4,
       "plugin/client/workspace-nav-rail.tsx": 3,
       "plugin/server/coordinator.ts": 5,
@@ -168,14 +158,6 @@
     },
     "suppressionsByFile": {},
     "functions": {
-      "plugin/client/dashboard.tsx::Dashboard": {
-        "lines": 1354,
-        "branches": 203
-      },
-      "plugin/client/device-manage-view.tsx::DeviceManageBody": {
-        "lines": 1275,
-        "branches": 199
-      },
       "plugin/client/devices-view.tsx::DevicesView": {
         "lines": 568,
         "branches": 77
@@ -208,13 +190,6 @@
         "lines": 319,
         "branches": 52
       },
-      "plugin/client/role-edit-view.tsx::RoleEditBody": {
-        "lines": 1606,
-        "branches": 239
-      },
-      "plugin/client/role-edit-view.tsx::executeSave": {
-        "branches": 40
-      },
       "plugin/client/role-hosts-section.tsx::RoleHostsSection": {
         "lines": 527,
         "branches": 100
@@ -223,20 +198,9 @@
         "lines": 638,
         "branches": 108
       },
-      "plugin/client/settings-view.tsx::SettingsView": {
-        "lines": 1684,
-        "branches": 226
-      },
-      "plugin/client/settings-view.tsx::renderUpstreamSwitchForm": {
-        "lines": 156
-      },
       "plugin/client/sidebar-observer.tsx::SidebarObserver": {
         "lines": 303,
         "branches": 74
-      },
-      "plugin/client/skill-editor-view.tsx::SkillEditorBody": {
-        "lines": 1251,
-        "branches": 172
       },
       "plugin/client/skills-view.tsx::SkillsView": {
         "lines": 485,

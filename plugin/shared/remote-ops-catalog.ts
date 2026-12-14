@@ -402,7 +402,7 @@ async function catalogFromEntries(
     }
     providers.push({
       id: pid,
-      ...fetchedAtField(raw.fetchedAt),
+      ...fetchedAtField(probed?.fetchedAt, raw.fetchedAt),
       label,
       available: isAvailable,
       status,
@@ -528,9 +528,12 @@ function timedOut(error: unknown): boolean {
 function unsupportedRefresh(error: unknown): boolean {
   const code = isRecord(error) ? error.code : undefined;
   if (code === -32601 || code === "METHOD_NOT_FOUND") return true;
-  const message = errorMessage(error);
-  return /unsupported|not supported|not implemented|unknown (?:rpc|method)/i.test(message) ||
-    /(?:rpc|method|providers\.refresh).*(?:not found|unavailable|not available|not a function)/i.test(message);
+  const message = errorMessage(error).trim();
+  // Only a missing refresh method allows falling back to a snapshot. The
+  // provider or its CLI can independently report an unsupported operation.
+  return /\b(?:unknown|unsupported|not supported|not implemented)[:\s]+(?:rpc|method|providers\.refresh)\b/i.test(message) ||
+    /(?:\brpc(?: method)?|\bproviders\.refresh|^method)\b["']?(?: is|:)?\s+(?:unsupported|not supported|not implemented)\b/i.test(message) ||
+    /\b(?:rpc|method|providers\.refresh)\b.*(?:not found|unavailable|not available|not a function)/i.test(message);
 }
 
 async function invokeProviderRefresh(
@@ -553,11 +556,19 @@ async function invokeProviderRefresh(
 }
 
 function classifyRefreshedOutcome(ids: string[], providers: ProviderCatalogEntry[]): CatalogRefreshOutcome {
-  const requested = ids.map((id) => providers.find((entry) => entry.id === id));
-  if (requested.some((entry) => entry?.status === "loading")) return "timeout";
-  if (requested.some((entry) => !entry || entry.status === "error" || entry.error)) return "provider_error";
-  // Disabled and unconfigured providers are valid results on heterogeneous hosts.
-  return "refreshed";
+  let outcome: CatalogRefreshOutcome = "refreshed";
+  for (const id of ids) {
+    const entry = providers.find((provider) => provider.id === id);
+    if (!entry) {
+      outcome = "provider_error";
+      continue;
+    }
+    // Disabled providers may retain an error or a reason from the daemon.
+    if (entry.enabled === false) continue;
+    if (entry.status === "loading") return "timeout";
+    if (entry.status === "error" || entry.error) outcome = "provider_error";
+  }
+  return outcome;
 }
 
 export async function discoverProvidersAndCatalog(

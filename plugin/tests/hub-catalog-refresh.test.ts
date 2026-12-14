@@ -9,9 +9,14 @@ const { HubManager } = await import("../server/hub-manager.ts");
 const { PolicySchema } = await import("../shared/settings.ts");
 
 const targetServerId = "srv_test";
+const sourceRevision = "b".repeat(40);
 const input = { targetServerId, refreshProviders: ["codex"] };
 
 class TestHub extends HubManager {
+  protected override async getExpectedKit() {
+    return { sourceRevision, profiles: [{ id: "worker", provider: "codex", model: "expected" }] };
+  }
+
   get blocked() { return this.modelBlockedRevisions; }
   get convergeable() { return this.convergeableRevisions; }
 }
@@ -30,6 +35,7 @@ function fixture(t: TestContext) {
   const calls: string[][] = [];
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
+  const models: { id: string }[] = [];
   const providers = {
     refresh: async ({ providers }: { providers: string[] }) => {
       calls.push(providers);
@@ -40,7 +46,10 @@ function fixture(t: TestContext) {
       return { acknowledged: true };
     },
     snapshot: async () => ({
-      entries: ["codex", "claude"].map((provider) => ({ provider, status: "ready", models: [] })),
+      entries: [
+        { provider: "codex", status: "ready", models },
+        { provider: "claude", status: "ready", models: [] },
+      ],
     }),
   };
   const closed: string[] = [];
@@ -54,7 +63,7 @@ function fixture(t: TestContext) {
       remove: async () => ({ removed: true }),
     },
   } as unknown as PaseoApi;
-  return { hub, store, calls, paseo, started: started.promise, release, closed };
+  return { hub, store, calls, models, paseo, started: started.promise, release, closed };
 }
 
 test("Hub coalesces only matching manual refreshes and timestamps them after the client closes", async (t) => {
@@ -82,7 +91,7 @@ test("Hub coalesces only matching manual refreshes and timestamps them after the
 
 for (const outcome of ["timeout", "provider_error"] as const) {
   test(`Hub ${outcome} returns only the latest observation and leaves both revision maps unchanged`, async (t) => {
-    const { hub, store, paseo, started, release } = fixture(t);
+    const { hub, store, models, paseo, started, release } = fixture(t);
     const blocked = { targetRevision: "a".repeat(40), providerFingerprint: "previous" };
     hub.blocked.set(targetServerId, blocked);
     hub.convergeable.set(targetServerId, "previous");
@@ -99,6 +108,19 @@ for (const outcome of ["timeout", "provider_error"] as const) {
     assert.deepEqual(store.list(), [latest]);
     assert.equal(hub.blocked.get(targetServerId), blocked);
     assert.equal(hub.convergeable.get(targetServerId), "previous");
+
+    const normal = await hub.inspectHost(paseo, { targetServerId });
+    assert.equal(normal.refreshOutcome, undefined);
+    assert.equal(normal.observation?.targetRevision, sourceRevision);
+    assert.equal(hub.blocked.get(targetServerId)?.targetRevision, sourceRevision);
+    assert.equal(hub.convergeable.has(targetServerId), false);
+
+    models.push({ id: "expected" });
+    const recovered = await hub.inspectHost(paseo, { targetServerId });
+    assert.deepEqual(recovered.observation?.rpcBlockers, []);
+    assert.equal(hub.blocked.has(targetServerId), false);
+    assert.equal(record.mock.callCount(), 4);
+    assert.deepEqual(store.list(), [recovered.observation]);
   });
 }
 
@@ -136,6 +158,9 @@ for (const success of [true, false]) {
     await started;
     hub.dispose();
     assert.equal(hub["inFlightCatalogRefreshes"].size, 0);
+    const afterDispose = hub.inspectHost(paseo, input);
+    assert.equal(hub["inFlightCatalogRefreshes"].size, 0);
+    await afterDispose;
     if (success) release.resolve();
     else release.reject(Error("provider failed"));
     const result = await pending;

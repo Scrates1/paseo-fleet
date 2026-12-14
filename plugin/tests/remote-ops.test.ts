@@ -1306,6 +1306,16 @@ test("provider timestamps come only from the snapshot or fallback RPCs, includin
   assert.equal(byId.get("fresh")?.fetchedAt, null);
   for (const id of ["blank", "invalid", "absent"]) assert.equal(Object.hasOwn(byId.get(id)!, "fetchedAt"), false);
 
+  api.providers.snapshot = async () => ({
+    entries: ["codex", "other"].map((provider) => ({ provider, status: "ready", fetchedAt })),
+  });
+  const probeTime = "2025-02-01T08:05:00Z";
+  api.providers.listModels = async (id: string) =>
+    id === "codex" ? { models: [], fetchedAt: probeTime } : { models: [] };
+  const probed = await inspectHostViaRpc(api, []);
+  assert.equal(probed.providers.find((p) => p.id === "codex")?.fetchedAt, probeTime);
+  assert.equal(probed.providers.find((p) => p.id === "other")?.fetchedAt, fetchedAt);
+
   delete api.providers.snapshot;
   api.providers.listAvailable = async () => ({
     providers: entries.map((p) => ({ ...p, available: p.provider !== "fresh" })),
@@ -1361,6 +1371,10 @@ test("old or declining daemons return snapshot_only and ordinary provider failur
     undefined,
     async () => ({ acknowledged: false }),
     () => { throw Error("Unsupported RPC providers.refresh"); },
+    async () => { throw Error("providers.refresh is not supported"); },
+    async () => { throw Error("RPC method not implemented"); },
+    async () => { throw Error("Method not supported"); },
+    async () => { throw Error("providers.refresh: not implemented"); },
     async () => { throw Error("Method unavailable"); },
     async () => { throw Error("Unknown RPC method"); },
   ]) {
@@ -1369,10 +1383,19 @@ test("old or declining daemons return snapshot_only and ordinary provider failur
     assert.equal(result.refreshOutcome, "snapshot_only");
     assert.deepEqual(result.catalog.codex, []);
   }
-  api.providers.refresh = async () => { throw Error("remote provider failed"); };
-  const failed = await inspect();
-  assert.equal(failed.refreshOutcome, "provider_error");
-  assert.deepEqual(failed.catalog.codex, []);
+  for (const message of [
+    "remote provider failed",
+    "Unsupported provider: bogus",
+    "CLI version not supported",
+    "Authentication not implemented",
+    "Authentication method not supported",
+    "providers.refresh failed: CLI version not supported",
+  ]) {
+    api.providers.refresh = async () => { throw Error(message); };
+    const failed = await inspect();
+    assert.equal(failed.refreshOutcome, "provider_error", message);
+    assert.deepEqual(failed.catalog.codex, []);
+  }
 });
 
 test("acknowledged refresh classifies only the requested providers, with loading taking precedence", async (t) => {
@@ -1387,6 +1410,7 @@ test("acknowledged refresh classifies only the requested providers, with loading
     [{ status: "unavailable", error: "failed" }, "provider_error"],
     [null, "provider_error"],
     [{ enabled: false }, "refreshed"],
+    [{ enabled: false, status: "error", error: "CLI missing" }, "refreshed"],
     [{ status: "unavailable" }, "refreshed"],
     [{ status: "ready", models: [] }, "refreshed"],
   ] as const;
@@ -1400,6 +1424,20 @@ test("acknowledged refresh classifies only the requested providers, with loading
   api.providers.snapshot = async () => ({ entries: [{ provider: "codex", status: "loading" }] });
   const mixed = await inspectHostViaRpc(api, [], [], { refreshProviders: ["absent", "codex"] });
   assert.equal(mixed.refreshOutcome, "timeout");
+});
+
+test("disabled fallback providers keep their diagnostic reason without failing a refresh", async (t) => {
+  const { api, coordinator } = pushFixture();
+  t.after(() => coordinator.clear());
+  api.providers.refresh = async () => ({ acknowledged: true });
+  api.providers.listAvailable = async () => ({
+    providers: [{ provider: "codex", enabled: false, available: false, reason: "disabled" }],
+  });
+  const result = await inspectHostViaRpc(api, [], [], { refreshProviders: ["codex"] });
+  assert.equal(result.refreshOutcome, "refreshed");
+  assert.equal(result.providers[0].enabled, false);
+  assert.equal(result.providers[0].error, "disabled");
+  assert.equal(result.catalog.codex, undefined);
 });
 
 test("refresh timeout and error take a short snapshot without falling through to a second discovery", async (t) => {

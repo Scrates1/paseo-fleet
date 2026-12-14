@@ -206,9 +206,9 @@ export abstract class HubHostService extends HubKitService {
     const pending = this.inFlightCatalogRefreshes.get(key);
     if (pending) return pending;
     const refresh = this.runInspection(paseo, input, gen, providers).finally(() => {
-      this.inFlightCatalogRefreshes.delete(key);
+      if (this.inFlightCatalogRefreshes.get(key) === refresh) this.inFlightCatalogRefreshes.delete(key);
     });
-    this.inFlightCatalogRefreshes.set(key, refresh);
+    if (!this.disposed) this.inFlightCatalogRefreshes.set(key, refresh);
     return refresh;
   }
 

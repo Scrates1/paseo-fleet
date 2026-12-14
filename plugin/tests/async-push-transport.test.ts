@@ -1438,36 +1438,46 @@ test("Round 2 Lens A fixes (#3/#4): Unsupported client RPC falls back, and hung 
   assert.ok(Date.now() - tStartHang < 400, "hung start RPC must be bounded by deadline");
   assert.deepEqual(hHungStart.getBusyTokens(), {});
 
-  // #3b: Slow legacy fallback hubPushRpc is also bounded by deadline and releases busy token
-  const tFallbackHang = Date.now();
-  const hHungFallback = createClientPushHarness(
+  // #3b: Shared 200ms start+fallback deadline (start 120ms + fallback 120ms = 240ms > 200ms -> times out at ~200ms)
+  let sharedFallbackCalls = 0;
+  const tSharedDeadline = Date.now();
+  const hSharedDeadline = createClientPushHarness(
     (async (contract) => {
       if (contract.name === hubPushStartRpc.name) {
+        await new Promise((r) => setTimeout(r, 120));
         throw Error("Unsupported client RPC: paseoshared.hub.push.start");
       }
       if (contract.name === contracts.hubPushRpc.name) {
-        return new Promise(() => {});
+        sharedFallbackCalls += 1;
+        await new Promise((r) => setTimeout(r, 120));
+        return makeSuccessPushOutput("srv_1");
       }
       return {};
     }) as Rpc,
-    { pushDeadlineMs: 70 },
+    { pushDeadlineMs: 200 },
   );
   const keepAliveFallback = setTimeout(() => {}, 500);
-  let fallbackHangRes;
+  let sharedDeadlineRes;
   try {
-    fallbackHangRes = await hHungFallback.pushHost("srv_1", false, true);
+    sharedDeadlineRes = await hSharedDeadline.pushHost("srv_1", false, true);
   } finally {
     clearTimeout(keepAliveFallback);
   }
-  assert.equal(fallbackHangRes.ok, false);
-  assert.ok(Date.now() - tFallbackHang < 400, "slow legacy fallback must be bounded by deadline");
-  assert.deepEqual(hHungFallback.getBusyTokens(), {});
+  const sharedElapsed = Date.now() - tSharedDeadline;
+  assert.equal(sharedDeadlineRes.ok, false);
+  assert.equal(sharedFallbackCalls, 1);
+  assert.ok(
+    sharedElapsed < 235,
+    `fallback must share remaining ~80ms budget of 200ms deadline, elapsed ${sharedElapsed}ms`,
+  );
+  assert.deepEqual(hSharedDeadline.getBusyTokens(), {});
 });
 
 test("Round 2 Lens A fixes (#1/#2): concurrent waiter survives 201-job capacity pruning, and TTL expiry (>10m) always expires", async () => {
-  // #2: 201 jobs, caller long-polling job A, A finishes, concurrent getStatus(job B) runs before A's waiter resumes
+  // #2: 201 jobs, caller long-polling job A; A settles synchronously on tick 1 BEFORE A's waiter resumes on tick 2,
+  // while getStatus(job B) runs pruneCapacity(job B) at the exact moment A.settled===true && A.pendingWaiters===1
   const mgr = new PushJobManager();
-  const resolvers: Array<() => void> = [];
+  const finishJobs: Array<() => void> = [];
   let jobARuns = 0;
   try {
     let jobAId = "";
@@ -1476,12 +1486,11 @@ test("Round 2 Lens A fixes (#1/#2): concurrent waiter survives 201-job capacity 
       const sid = `srv_wait_${i}`;
       const started = mgr.start(
         { targetServerId: sid, clientInstanceId: "client_w", idempotencyKey: `idem_w_${i}` },
-        async () => {
+        () => {
           if (i === 0) jobARuns += 1;
-          await new Promise<void>((resolve) => {
-            resolvers[i] = resolve;
+          return new Promise((resolve) => {
+            finishJobs[i] = () => resolve(makeSuccessPushOutput(sid));
           });
-          return makeSuccessPushOutput(sid);
         },
         () => 0,
       );
@@ -1496,15 +1505,16 @@ test("Round 2 Lens A fixes (#1/#2): concurrent waiter survives 201-job capacity 
       jobId: jobAId,
       waitMs: 5000,
     });
-    // Complete job A, then synchronously query job B before waiterPromise continuation executes
-    resolvers[0]?.();
+    // Resolve A's runPush promise directly -> tick 1 runs executeJob.finally (settled=true, wakeJobWaiters),
+    // THEN this continuation runs BEFORE tick 2 resumes waiterPromise (so A.settled===true && A.pendingWaiters===1).
+    finishJobs[0]?.();
     await Promise.resolve();
-    const statusB = await mgr.getStatus({
+    const statusBPromise = mgr.getStatus({
       targetServerId: "srv_wait_1",
       clientInstanceId: "client_w",
       jobId: jobBId,
     });
-    assert.equal(statusB.found, true);
+    assert.equal((await statusBPromise).found, true);
 
     const statusA = await waiterPromise;
     assert.equal(statusA.found, true);
@@ -1522,49 +1532,55 @@ test("Round 2 Lens A fixes (#1/#2): concurrent waiter survives 201-job capacity 
     assert.equal(retryA.status, "succeeded");
     assert.equal(jobARuns, 1);
   } finally {
-    for (const r of resolvers) r?.();
+    for (const finish of finishJobs) finish?.();
     mgr.dispose();
   }
 
-  // #1: TTL expiry (>10m) is never bypassed by protectedJobId -> returns found:false and allows fresh start
+  // #1: TTL expiry (>10m) expires on direct start() WITHOUT calling getStatus() first, AND on getStatus()
   const origNow = Date.now;
   let fakeNow = 1_700_000_000_000;
   Date.now = () => fakeNow;
   const ttlMgr = new PushJobManager();
   try {
-    let runCount = 0;
-    const first = ttlMgr.start(
-      { targetServerId: "srv_ttl", clientInstanceId: "client_t", idempotencyKey: "idem_ttl_1" },
+    let directRunCount = 0;
+    const directFirst = ttlMgr.start(
+      { targetServerId: "srv_ttl_start", clientInstanceId: "client_t", idempotencyKey: "idem_ttl_start" },
       async () => {
-        runCount += 1;
-        return makeSuccessPushOutput("srv_ttl");
+        directRunCount += 1;
+        return makeSuccessPushOutput("srv_ttl_start");
       },
       () => 0,
     );
+    const statusFirst = ttlMgr.start(
+      { targetServerId: "srv_ttl_status", clientInstanceId: "client_t", idempotencyKey: "idem_ttl_status" },
+      async () => makeSuccessPushOutput("srv_ttl_status"),
+      () => 0,
+    );
     await ttlMgr.flush();
-    assert.equal(runCount, 1);
+    assert.equal(directRunCount, 1);
 
-    // Advance past 10-minute TTL
     fakeNow += 10 * 60_000 + 1_000;
 
-    const expiredStatus = await ttlMgr.getStatus({
-      targetServerId: "srv_ttl",
-      clientInstanceId: "client_t",
-      jobId: first.jobId,
-    });
-    assert.deepEqual(expiredStatus, { found: false, targetServerId: "srv_ttl" });
-
-    const freshStart = ttlMgr.start(
-      { targetServerId: "srv_ttl", clientInstanceId: "client_t", idempotencyKey: "idem_ttl_1" },
+    // Direct start() without prior getStatus() must NOT reuse expired job
+    const directFresh = ttlMgr.start(
+      { targetServerId: "srv_ttl_start", clientInstanceId: "client_t", idempotencyKey: "idem_ttl_start" },
       async () => {
-        runCount += 1;
-        return makeSuccessPushOutput("srv_ttl");
+        directRunCount += 1;
+        return makeSuccessPushOutput("srv_ttl_start");
       },
       () => 0,
     );
-    assert.notEqual(freshStart.jobId, first.jobId);
+    assert.notEqual(directFresh.jobId, directFirst.jobId);
     await ttlMgr.flush();
-    assert.equal(runCount, 2);
+    assert.equal(directRunCount, 2);
+
+    // Separate expired job queried via getStatus() returns found:false
+    const expiredStatus = await ttlMgr.getStatus({
+      targetServerId: "srv_ttl_status",
+      clientInstanceId: "client_t",
+      jobId: statusFirst.jobId,
+    });
+    assert.deepEqual(expiredStatus, { found: false, targetServerId: "srv_ttl_status" });
   } finally {
     ttlMgr.dispose();
     Date.now = origNow;

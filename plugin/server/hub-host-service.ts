@@ -75,6 +75,9 @@ export abstract class HubHostService extends HubKitService {
     for (const h of directory?.hosts ?? []) {
       if (h.serverId && seen.has(h.serverId)) continue;
       if (h.serverId) seen.add(h.serverId);
+      if (h.registrationId && h.serverId) {
+        this.registrationToServerId.set(h.registrationId, h.serverId);
+      }
       hosts.push({
         registrationId: h.registrationId,
         serverId: h.serverId ?? null,
@@ -117,6 +120,9 @@ export abstract class HubHostService extends HubKitService {
         enabled: added.enabled,
         targetDescription: added.targetDescription,
       };
+      if (result.registrationId && result.serverId) {
+        this.registrationToServerId.set(result.registrationId, result.serverId);
+      }
       if (result.enabled) {
         this.pruneExpiredPendingRegs();
         if (result.serverId && result.status === "online") {
@@ -147,7 +153,11 @@ export abstract class HubHostService extends HubKitService {
         // Best-effort lookup before removal.
       }
     }
+    if (!targetServerId) {
+      targetServerId = this.registrationToServerId.get(input.registrationId);
+    }
     await paseo.hosts.remove(input.registrationId);
+    this.registrationToServerId.delete(input.registrationId);
     this.pendingAutoAlignRegs.delete(input.registrationId);
     if (this.pendingAutoAlignRegs.size === 0) {
       this.stopPendingAutoAlignWatcher();
@@ -233,6 +243,12 @@ export abstract class HubHostService extends HubKitService {
     };
   }
 
+  private assertPushHostActive(targetServerId: string, gen: number): void {
+    if (this.disposed || this.hostGen(targetServerId) !== gen) {
+      throw Error("Host removed while push was running");
+    }
+  }
+
   async pushHost(
     paseo: PaseoApi,
     input: {
@@ -244,17 +260,21 @@ export abstract class HubHostService extends HubKitService {
       profileOverrides?: Record<string, KitProfileOverride | null>;
       autoAdaptModels?: boolean;
       snapshotOverride?: HubSnapshot;
+      expectedGen?: number;
     },
   ) {
     this.bindRuntime(paseo);
-    const gen = this.hostGen(input.targetServerId);
+    const gen = input.expectedGen ?? this.hostGen(input.targetServerId);
+    this.assertPushHostActive(input.targetServerId, gen);
     const isAutomatedPush = input.clientInstanceId === "hub_autopush" || input.clientInstanceId === "hub_autoalign";
     if (!isAutomatedPush) {
       this.modelBlockedRevisions.delete(input.targetServerId);
     }
     const snapshot = input.snapshotOverride ?? (await this.ensureSnapshot(Boolean(input.forceRefresh)));
+    this.assertPushHostActive(input.targetServerId, gen);
     return this.withHostClient(paseo, input.targetServerId, async (api) => {
       const inspection = await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills);
+      this.assertPushHostActive(input.targetServerId, gen);
       const explicitOverrides = input.profileOverrides ?? {};
       const autoAdapt = input.autoAdaptModels !== false;
       const mirroredRecord = this.overrideStore.get(input.targetServerId);
@@ -282,7 +302,7 @@ export abstract class HubHostService extends HubKitService {
           fallbackAnchorPath: input.fallbackAnchorPath,
           paseoHome: inspection.paseoHome,
           onTargetOverrides: (overrideMeta) => {
-            if (this.hostGen(input.targetServerId) === gen) {
+            if (!this.disposed && this.hostGen(input.targetServerId) === gen) {
               this.overrideStore.syncFromTarget(input.targetServerId, overrideMeta);
             }
           },
@@ -291,12 +311,12 @@ export abstract class HubHostService extends HubKitService {
         this.convergeableRevisions.delete(input.targetServerId);
       }
 
-      if (observation?.status !== "failed" && !observation?.lastError) {
+      if (!this.disposed && this.hostGen(input.targetServerId) === gen && observation?.status !== "failed" && !observation?.lastError) {
         this.modelBlockedRevisions.delete(input.targetServerId);
       }
 
       const rawRefreshed =
-        this.hostGen(input.targetServerId) === gen
+        !this.disposed && this.hostGen(input.targetServerId) === gen
           ? await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills, {
               cachedCatalog: { catalog: inspection.catalog, providers: inspection.providers },
             }).catch(() => null)
@@ -319,7 +339,7 @@ export abstract class HubHostService extends HubKitService {
     this.bindRuntime(paseo);
     return this.pushJobs.start(
       input,
-      () => this.pushHost(paseo, input),
+      (expectedGen) => this.pushHost(paseo, { ...input, expectedGen }),
       (serverId) => this.hostGen(serverId),
     );
   }

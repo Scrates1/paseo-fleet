@@ -78,6 +78,8 @@ interface PushRequest {
 interface StartedPush extends PushRequest {
   hostLabel: string;
   translate: TranslateFn;
+  reqRpcId: unknown;
+  wasInDirectory: boolean;
 }
 interface PushContext {
   activeRpcRef: RefObject<Rpc>;
@@ -155,16 +157,35 @@ function reportPush(
   return { ok: true, message: noteText };
 }
 
+function isHostRemovedFromDirectory(
+  ctx: PushContext,
+  serverId: string,
+  wasInDirectory: boolean,
+): boolean {
+  return (
+    (wasInDirectory || ctx.hubHostsRef.current.length > 0) &&
+    !ctx.hubHostsRef.current.some((h) => h.serverId === serverId)
+  );
+}
+
 function reportPushError(ctx: PushContext, request: StartedPush, e: unknown): HostPushResult {
-  const { serverId, hostLabel, quietToast, translate, overridePatch, forceRefreshSnapshot } =
-    request;
+  const {
+    serverId,
+    hostLabel,
+    quietToast,
+    translate,
+    overridePatch,
+    forceRefreshSnapshot,
+    reqRpcId,
+    wasInDirectory,
+  } = request;
+  if (resolveObserverRpcIdentity(ctx.activeRpcRef.current) !== reqRpcId) {
+    return { ok: false, message: "" };
+  }
   const aux = getFleetAux(ctx.busyTokensRef);
   const msg = String(caughtMessage(e) ?? e);
   const nowIso = new Date().toISOString();
-  const hostWasRemoved =
-    ctx.hubHostsRef.current.length > 0 &&
-    !ctx.hubHostsRef.current.some((h) => h.serverId === serverId);
-  if (hostWasRemoved) {
+  if (isHostRemovedFromDirectory(ctx, serverId, wasInDirectory)) {
     return { ok: false, message: msg };
   }
   if (/ANCHOR_CONFIRMATION_REQUIRED/.test(msg)) {
@@ -249,7 +270,7 @@ const ASYNC_PUSH_STATUS_WAIT_MS = 6_000;
 const ASYNC_PUSH_DEADLINE_MS = 240_000;
 const ASYNC_PUSH_MAX_POLL_ERRORS = 6;
 const UNSUPPORTED_PUSH_START_RE =
-  /unknown.*method|method.*not.*found|not found|unsupported|unregistered/i;
+  /does not contribute rpc|unknown.*(?:rpc|method)|method.*not found|unregistered.*rpc|unsupported.*(?:rpc|method)/i;
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -261,14 +282,42 @@ function isUnsupportedPushStartError(error: unknown): boolean {
   return UNSUPPORTED_PUSH_START_RE.test(String(caughtMessage(error) ?? error));
 }
 
-function isPushAborted(ctx: PushContext, serverId: string, reqRpcId: unknown): boolean {
+function extractPushStartJobId(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object") return null;
+  const candidate = (raw as { jobId?: unknown }).jobId;
+  if (typeof candidate !== "string") return null;
+  const trimmed = candidate.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function isEmptyStartOutputValidationError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const errObj = error as { name?: unknown; issues?: unknown };
+  const msg = String(caughtMessage(error) ?? error);
+  const isZodLike =
+    errObj.name === "ZodError" ||
+    Array.isArray(errObj.issues) ||
+    /invalid_type|expected string.*received undefined/i.test(msg);
+  if (!isZodLike) return false;
+  if (Array.isArray(errObj.issues)) {
+    return errObj.issues.some((issue) => {
+      const path = (issue as { path?: unknown }).path;
+      return Array.isArray(path) && path[0] === "jobId";
+    });
+  }
+  return /\bjobId\b/i.test(msg);
+}
+
+function isPushAborted(
+  ctx: PushContext,
+  serverId: string,
+  reqRpcId: unknown,
+  wasInDirectory: boolean,
+): boolean {
   if (resolveObserverRpcIdentity(ctx.activeRpcRef.current) !== reqRpcId) {
     return true;
   }
-  return (
-    ctx.hubHostsRef.current.length > 0 &&
-    !ctx.hubHostsRef.current.some((h) => h.serverId === serverId)
-  );
+  return isHostRemovedFromDirectory(ctx, serverId, wasInDirectory);
 }
 
 interface PollPushJobParams {
@@ -276,6 +325,8 @@ interface PollPushJobParams {
   jobId: string;
   idempotencyKey: string;
   reqRpcId: unknown;
+  wasInDirectory: boolean;
+  deadlineAt: number;
 }
 
 async function pollPushJobUntilSettled(
@@ -283,12 +334,14 @@ async function pollPushJobUntilSettled(
   currentRpc: Rpc,
   params: PollPushJobParams,
 ): Promise<HubPushOutput | null> {
-  const { serverId, jobId, idempotencyKey, reqRpcId } = params;
-  const deadlineAt = Date.now() + ASYNC_PUSH_DEADLINE_MS;
+  const { serverId, jobId, idempotencyKey, reqRpcId, wasInDirectory, deadlineAt } = params;
   let consecutiveErrors = 0;
 
   while (Date.now() < deadlineAt) {
-    if (isPushAborted(ctx, serverId, reqRpcId)) return null;
+    if (isPushAborted(ctx, serverId, reqRpcId, wasInDirectory)) return null;
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs <= 0) break;
+    const waitMs = Math.min(ASYNC_PUSH_STATUS_WAIT_MS, Math.max(0, remainingMs));
     let statusRaw: unknown;
     try {
       statusRaw = await currentRpc(hubPushStatusRpc, {
@@ -296,17 +349,19 @@ async function pollPushJobUntilSettled(
         clientInstanceId,
         jobId,
         idempotencyKey,
-        waitMs: ASYNC_PUSH_STATUS_WAIT_MS,
+        waitMs,
       });
-      consecutiveErrors = 0;
     } catch (error) {
-      if (isPushAborted(ctx, serverId, reqRpcId)) return null;
+      if (isPushAborted(ctx, serverId, reqRpcId, wasInDirectory)) return null;
       consecutiveErrors += 1;
       if (consecutiveErrors >= ASYNC_PUSH_MAX_POLL_ERRORS) throw error;
       await sleepMs(Math.min(1_500, 150 * consecutiveErrors));
       continue;
     }
-    if (isPushAborted(ctx, serverId, reqRpcId)) return null;
+    if (isPushAborted(ctx, serverId, reqRpcId, wasInDirectory)) return null;
+    if (Date.now() > deadlineAt) {
+      throw Error("Remote push result timeout");
+    }
     const parsed = hubPushStatusRpc.output.safeParse(statusRaw);
     if (!parsed.success) {
       consecutiveErrors += 1;
@@ -316,6 +371,7 @@ async function pollPushJobUntilSettled(
       await sleepMs(Math.min(1_500, 150 * consecutiveErrors));
       continue;
     }
+    consecutiveErrors = 0;
     const status = parsed.data;
     if (!status.found) {
       throw Error("Push job lost on hub server");
@@ -333,12 +389,26 @@ async function pollPushJobUntilSettled(
   throw Error("Remote push result timeout");
 }
 
+async function runLegacyPushFallback(
+  ctx: PushContext,
+  currentRpc: Rpc,
+  pushInput: HubPushInput,
+  guard: { reqRpcId: unknown; wasInDirectory: boolean },
+): Promise<{ aborted: true } | { aborted: false; pushed: HubPushOutput }> {
+  if (isPushAborted(ctx, pushInput.targetServerId, guard.reqRpcId, guard.wasInDirectory)) {
+    return { aborted: true };
+  }
+  const legacyPushed = await currentRpc(hubPushRpc, pushInput);
+  return { aborted: false, pushed: legacyPushed };
+}
+
 async function invokeHubPush(
   ctx: PushContext,
   currentRpc: Rpc,
   pushInput: HubPushInput,
-  reqRpcId: unknown,
+  guard: { reqRpcId: unknown; wasInDirectory: boolean },
 ): Promise<{ aborted: true } | { aborted: false; pushed: HubPushOutput }> {
+  const deadlineAt = Date.now() + ASYNC_PUSH_DEADLINE_MS;
   const idempotencyKey = `push_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   let startRaw: unknown;
   try {
@@ -347,22 +417,29 @@ async function invokeHubPush(
       idempotencyKey,
     });
   } catch (error) {
-    if (isUnsupportedPushStartError(error)) {
-      const legacyPushed = await currentRpc(hubPushRpc, pushInput);
-      return { aborted: false, pushed: legacyPushed };
+    if (isPushAborted(ctx, pushInput.targetServerId, guard.reqRpcId, guard.wasInDirectory)) {
+      return { aborted: true };
+    }
+    if (isUnsupportedPushStartError(error) || isEmptyStartOutputValidationError(error)) {
+      return runLegacyPushFallback(ctx, currentRpc, pushInput, guard);
     }
     throw error;
   }
+  if (isPushAborted(ctx, pushInput.targetServerId, guard.reqRpcId, guard.wasInDirectory)) {
+    return { aborted: true };
+  }
   const parsedStart = hubPushStartRpc.output.safeParse(startRaw);
-  if (!parsedStart.success) {
-    const legacyPushed = await currentRpc(hubPushRpc, pushInput);
-    return { aborted: false, pushed: legacyPushed };
+  const jobId = parsedStart.success ? parsedStart.data.jobId : extractPushStartJobId(startRaw);
+  if (!jobId) {
+    return runLegacyPushFallback(ctx, currentRpc, pushInput, guard);
   }
   const result = await pollPushJobUntilSettled(ctx, currentRpc, {
     serverId: pushInput.targetServerId,
-    jobId: parsedStart.data.jobId,
+    jobId,
     idempotencyKey,
-    reqRpcId,
+    reqRpcId: guard.reqRpcId,
+    wasInDirectory: guard.wasInDirectory,
+    deadlineAt,
   });
   if (!result) return { aborted: true };
   return { aborted: false, pushed: result };
@@ -376,9 +453,10 @@ async function executePush(ctx: PushContext, request: StartedPush): Promise<Host
     overridePatch,
     forceRefreshSnapshot,
     includeStagedOverrides,
+    reqRpcId,
+    wasInDirectory,
   } = request;
   const currentRpc = ctx.activeRpcRef.current;
-  const reqRpcId = resolveObserverRpcIdentity(currentRpc);
   const useAnchor = allowHomeAnchor || Boolean(ctx.confirmedAnchorsRef.current[serverId]);
   if (allowHomeAnchor && !ctx.confirmedAnchorsRef.current[serverId]) {
     ctx.updateConfirmedAnchors((old) => (old[serverId] ? old : { ...old, [serverId]: true }));
@@ -403,15 +481,13 @@ async function executePush(ctx: PushContext, request: StartedPush): Promise<Host
       profileOverrides: hasExplicitOverrides ? mergedExplicitOverrides : undefined,
       autoAdaptModels: true,
     },
-    reqRpcId,
+    { reqRpcId, wasInDirectory },
   );
   if (pushOutcome.aborted || resolveObserverRpcIdentity(ctx.activeRpcRef.current) !== reqRpcId) {
     return { ok: false, message: "" };
   }
   const pushed = pushOutcome.pushed;
-  const hostWasRemoved =
-    ctx.hubHostsRef.current.length > 0 &&
-    !ctx.hubHostsRef.current.some((h) => h.serverId === serverId);
+  const hostWasRemoved = isHostRemovedFromDirectory(ctx, serverId, wasInDirectory);
   const result = pushed?.observation ?? pushed;
 
   if (pushed?.hubSource) {
@@ -492,9 +568,17 @@ async function startPush(ctx: PushContext, request: PushRequest): Promise<HostPu
     return { ok: false, message };
   }
   const hostLabel = hostMeta?.label ?? serverId;
+  const reqRpcId = resolveObserverRpcIdentity(ctx.activeRpcRef.current);
+  const wasInDirectory = ctx.hubHostsRef.current.some((h) => h.serverId === serverId);
   ctx.inspectSeq[serverId] = (ctx.inspectSeq[serverId] ?? 0) + 1;
   ctx.clearHostNote(serverId);
-  const started = { ...request, hostLabel, translate };
+  const started: StartedPush = {
+    ...request,
+    hostLabel,
+    translate,
+    reqRpcId,
+    wasInDirectory,
+  };
   const runPromise = executePush(ctx, started)
     .catch((error: unknown) => reportPushError(ctx, started, error))
     .finally(() => {

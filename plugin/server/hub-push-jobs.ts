@@ -33,10 +33,6 @@ function makeIdemKey(targetServerId: string, clientInstanceId: string, idempoten
   return `${targetServerId}\0${clientInstanceId}\0${idempotencyKey}`;
 }
 
-function makeServerClientKey(targetServerId: string, clientInstanceId: string): string {
-  return `${targetServerId}\0${clientInstanceId}`;
-}
-
 function wakeJobWaiters(job: PushJobRecord): void {
   if (job.waiters.size === 0) return;
   const callbacks = [...job.waiters];
@@ -51,13 +47,12 @@ export class PushJobManager {
   private readonly jobsById = new Map<string, PushJobRecord>();
   private readonly activeByServer = new Map<string, PushJobRecord>();
   private readonly jobsByIdemKey = new Map<string, PushJobRecord>();
-  private readonly latestByServerClient = new Map<string, PushJobRecord>();
   private readonly activeTimerCleanups = new Set<() => void>();
   private readonly inFlightPromises = new Set<Promise<void>>();
 
   start(
     input: Pick<HubPushStartInput, "targetServerId" | "clientInstanceId" | "idempotencyKey">,
-    runPush: () => Promise<HubPushOutput>,
+    runPush: (expectedGen: number) => Promise<HubPushOutput>,
     getHostGen: (serverId: string) => number,
   ): HubPushStartOutput {
     if (this.disposed) {
@@ -80,18 +75,6 @@ export class PushJobManager {
 
     const active = this.activeByServer.get(targetServerId);
     if (active) {
-      if (
-        !idempotencyKey &&
-        active.status === "running" &&
-        active.clientInstanceId === clientInstanceId
-      ) {
-        return {
-          jobId: active.jobId,
-          targetServerId: active.targetServerId,
-          status: active.status,
-          startedAt: active.startedAt,
-        };
-      }
       throw Error("Host lease busy");
     }
 
@@ -111,7 +94,6 @@ export class PushJobManager {
 
     this.jobsById.set(job.jobId, job);
     this.activeByServer.set(targetServerId, job);
-    this.latestByServerClient.set(makeServerClientKey(targetServerId, clientInstanceId), job);
     if (idempotencyKey) {
       this.jobsByIdemKey.set(makeIdemKey(targetServerId, clientInstanceId, idempotencyKey), job);
     }
@@ -198,20 +180,23 @@ export class PushJobManager {
     this.jobsById.clear();
     this.activeByServer.clear();
     this.jobsByIdemKey.clear();
-    this.latestByServerClient.clear();
   }
 
   private async executeJob(
     job: PushJobRecord,
-    runPush: () => Promise<HubPushOutput>,
+    runPush: (expectedGen: number) => Promise<HubPushOutput>,
     getHostGen: (serverId: string) => number,
   ): Promise<void> {
     try {
-      const result = await Promise.resolve().then(() => runPush());
-      job.settled = true;
-      if (this.activeByServer.get(job.targetServerId) === job) {
-        this.activeByServer.delete(job.targetServerId);
+      await Promise.resolve();
+      if (this.disposed || job.status !== "running" || getHostGen(job.targetServerId) !== job.gen) {
+        if (!this.disposed && job.status === "running") {
+          job.status = "cancelled";
+          job.error = "Host removed while push was running";
+        }
+        return;
       }
+      const result = await runPush(job.gen);
       if (!this.disposed && job.status === "running") {
         if (getHostGen(job.targetServerId) !== job.gen) {
           job.status = "cancelled";
@@ -222,10 +207,6 @@ export class PushJobManager {
         }
       }
     } catch (error) {
-      job.settled = true;
-      if (this.activeByServer.get(job.targetServerId) === job) {
-        this.activeByServer.delete(job.targetServerId);
-      }
       if (!this.disposed && job.status === "running") {
         if (getHostGen(job.targetServerId) !== job.gen) {
           job.status = "cancelled";
@@ -248,6 +229,9 @@ export class PushJobManager {
 
   private lookupJob(input: HubPushStatusInput): PushJobRecord | null {
     const { targetServerId, clientInstanceId, jobId, idempotencyKey } = input;
+    if (!jobId && !idempotencyKey) {
+      return null;
+    }
     if (jobId) {
       const byId = this.jobsById.get(jobId);
       if (
@@ -262,14 +246,7 @@ export class PushJobManager {
       }
       return byId;
     }
-    if (idempotencyKey) {
-      return this.jobsByIdemKey.get(makeIdemKey(targetServerId, clientInstanceId, idempotencyKey)) ?? null;
-    }
-    const active = this.activeByServer.get(targetServerId);
-    if (active && active.clientInstanceId === clientInstanceId) {
-      return active;
-    }
-    return this.latestByServerClient.get(makeServerClientKey(targetServerId, clientInstanceId)) ?? null;
+    return this.jobsByIdemKey.get(makeIdemKey(targetServerId, clientInstanceId, idempotencyKey!)) ?? null;
   }
 
   private waitForJobChange(job: PushJobRecord, waitMs: number): Promise<void> {
@@ -320,10 +297,6 @@ export class PushJobManager {
       if (this.jobsByIdemKey.get(idemKey) === job) {
         this.jobsByIdemKey.delete(idemKey);
       }
-    }
-    const scKey = makeServerClientKey(job.targetServerId, job.clientInstanceId);
-    if (this.latestByServerClient.get(scKey) === job) {
-      this.latestByServerClient.delete(scKey);
     }
   }
 }

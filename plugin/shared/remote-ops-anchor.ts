@@ -44,7 +44,9 @@ function monitorLease(
         renewInFlight = false;
       });
   }, params.renewEveryMs);
-  if (typeof renewal === "object" && "unref" in renewal) renewal.unref();
+  if (renewal && typeof renewal === "object" && "unref" in renewal && typeof renewal.unref === "function") {
+    renewal.unref();
+  }
   const assertLeaseActive = () => {
     if (leaseLost || Date.now() >= leaseExpiresAt) {
       leaseLost = true;

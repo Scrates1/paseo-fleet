@@ -8,6 +8,7 @@ import {
   hubPushStatusRpc,
   HubPushStartOutputSchema,
   HubPushStatusInputSchema,
+  HubPushStatusOutputSchema,
 } from "../shared/contracts-push.ts";
 import { encodeFramedJson } from "../shared/frame-codec.ts";
 import { PolicySchema } from "../shared/settings.ts";
@@ -455,9 +456,12 @@ function createClientPushHarness(rpcImpl: Rpc) {
 
   return {
     pushHost,
+    activeRpcRef,
+    hubHostsRef,
     getCache: () => cache,
     getInspections: () => inspectionMap,
     getToasts: () => toasts,
+    getNotes: () => notes,
     getInspectFallbackCalls: () => inspectFallbackCalls,
   };
 }
@@ -493,14 +497,25 @@ test("contracts-push exports async push RPCs without circular imports while cont
     HubPushStatusInputSchema.safeParse({
       targetServerId: "srv_1",
       clientInstanceId: "client_1",
+      jobId: "pushjob_1",
       waitMs: 8000,
     }).success,
     true,
+  );
+  // Keyless status lookup rejected
+  assert.equal(
+    HubPushStatusInputSchema.safeParse({
+      targetServerId: "srv_1",
+      clientInstanceId: "client_1",
+      waitMs: 1000,
+    }).success,
+    false,
   );
   assert.equal(
     HubPushStatusInputSchema.safeParse({
       targetServerId: "srv_1",
       clientInstanceId: "client_1",
+      jobId: "pushjob_1",
       waitMs: 8001,
     }).success,
     false,
@@ -509,9 +524,19 @@ test("contracts-push exports async push RPCs without circular imports while cont
     HubPushStatusInputSchema.safeParse({
       targetServerId: "srv_1",
       clientInstanceId: "client_1",
+      jobId: "pushjob_1",
       waitMs: -1,
     }).success,
     false,
+  );
+  // Discriminated union: found:true requires both jobId and status
+  assert.equal(
+    HubPushStatusOutputSchema.safeParse({ found: true, targetServerId: "srv_1" }).success,
+    false,
+  );
+  assert.equal(
+    HubPushStatusOutputSchema.safeParse({ found: false, targetServerId: "srv_1" }).success,
+    true,
   );
 });
 
@@ -705,7 +730,7 @@ test("P3 removeHost cancels in-flight async push job, holds slot until settled, 
   }
 });
 
-test("P4 idempotency dedupes same client+key, allows same-client re-attach, and isolates different clients", async () => {
+test("P4 idempotency dedupes same client+key, rejects keyless overlap, and isolates different clients", async () => {
   const f = createServerFixture({ serverId: "srv_p4", pausePush: true });
   try {
     const first = await f.hub.startPushHost(f.mockPaseo, {
@@ -723,12 +748,14 @@ test("P4 idempotency dedupes same client+key, allows same-client re-attach, and 
     });
     assert.equal(deduped.jobId, first.jobId);
 
-    // Same client without idempotencyKey re-attaches to its own running job
-    const reattached = await f.hub.startPushHost(f.mockPaseo, {
-      targetServerId: "srv_p4",
-      clientInstanceId: "client_a",
-    });
-    assert.equal(reattached.jobId, first.jobId);
+    // Keyless start while an active keyed job is running MUST NOT hijack it
+    await assert.rejects(
+      f.hub.startPushHost(f.mockPaseo, {
+        targetServerId: "srv_p4",
+        clientInstanceId: "client_a",
+      }),
+      /Host lease busy/,
+    );
 
     // Different client MUST NOT adopt client_a's job (with or without matching idempotencyKey)
     await assert.rejects(
@@ -739,15 +766,8 @@ test("P4 idempotency dedupes same client+key, allows same-client re-attach, and 
       }),
       /Host lease busy/,
     );
-    await assert.rejects(
-      f.hub.startPushHost(f.mockPaseo, {
-        targetServerId: "srv_p4",
-        clientInstanceId: "client_b",
-      }),
-      /Host lease busy/,
-    );
 
-    // Different client MUST NOT read client_a's job status by jobId, idempotencyKey, or re-attach
+    // Different client MUST NOT read client_a's job status; keyless lookup also returns found:false
     assert.deepEqual(
       await f.hub.getPushHostStatus(f.mockPaseo, {
         targetServerId: "srv_p4",
@@ -767,7 +787,7 @@ test("P4 idempotency dedupes same client+key, allows same-client re-attach, and 
     assert.deepEqual(
       await f.hub.getPushHostStatus(f.mockPaseo, {
         targetServerId: "srv_p4",
-        clientInstanceId: "client_b",
+        clientInstanceId: "client_a",
       }),
       { found: false, targetServerId: "srv_p4" },
     );
@@ -792,14 +812,15 @@ test("P4 idempotency dedupes same client+key, allows same-client re-attach, and 
       jobId: first.jobId,
     });
     assert.equal(doneB.found, false);
-    assert.equal(doneB.result, undefined);
 
-    // Repeating start with same idempotencyKey after settlement still returns same jobId and runs pushHost only ONCE
+    // Lens B #1: Post-completion replay with same idempotencyKey returns same jobId and triggers ZERO new executions after settling
     const dedupedAfterDone = await f.hub.startPushHost(f.mockPaseo, {
       targetServerId: "srv_p4",
       clientInstanceId: "client_a",
       idempotencyKey: "idem_p4_1",
     });
+    await f.hub.flushPushJobs();
+    await new Promise((r) => setTimeout(r, 20));
     assert.equal(dedupedAfterDone.jobId, first.jobId);
     assert.equal(dedupedAfterDone.status, "succeeded");
     assert.equal(f.counters().terminalCreates, 1);
@@ -809,10 +830,9 @@ test("P4 idempotency dedupes same client+key, allows same-client re-attach, and 
   }
 });
 
-test("P5 waitMs long-poll honors cap, wakes promptly on completion, and hub.dispose() clears timers cleanly", async () => {
+test("P5 waitMs long-poll honors cap tightly, wakes promptly on completion, and hub.dispose() calls clearTimeout on pending wait timer", async () => {
   const f = createServerFixture({ serverId: "srv_p5", pausePush: true });
   try {
-    // 1. Short waitMs returns running within cap
     const job1 = await f.hub.startPushHost(f.mockPaseo, {
       targetServerId: "srv_p5",
       clientInstanceId: "client_a",
@@ -820,8 +840,8 @@ test("P5 waitMs long-poll honors cap, wakes promptly on completion, and hub.disp
     });
     await f.waitForPushInFlight();
 
+    // Lens B #2: Tight upper bound (< 200ms) for waitMs: 50
     const t0 = Date.now();
-    // PushJobManager timers are intentionally unref()'d so they never pin Node exit; keep test loop alive during waitMs check.
     const keepAlive = setTimeout(() => {}, 1000);
     let stillRunning;
     try {
@@ -834,9 +854,10 @@ test("P5 waitMs long-poll honors cap, wakes promptly on completion, and hub.disp
     } finally {
       clearTimeout(keepAlive);
     }
+    const elapsedShort = Date.now() - t0;
     assert.equal(stillRunning.found, true);
     assert.equal(stillRunning.status, "running");
-    assert.ok(Date.now() - t0 < 1000);
+    assert.ok(elapsedShort < 200, `expected waitMs: 50 to return in < 200ms, got ${elapsedShort}ms`);
 
     // 2. Long waitMs wakes immediately upon completion
     const t1 = Date.now();
@@ -850,10 +871,10 @@ test("P5 waitMs long-poll honors cap, wakes promptly on completion, and hub.disp
     const finished = await waitComplete;
     assert.equal(finished.found, true);
     assert.equal(finished.status, "succeeded");
-    assert.ok(Date.now() - t1 < 1500, "long-poll must wake immediately on completion");
+    assert.ok(Date.now() - t1 < 500, "long-poll must wake immediately on completion");
     await f.hub.flushPushJobs();
 
-    // 3. hub.dispose() wakes active long-poll immediately and subsequent status returns found:false
+    // Lens B #3: Spy setTimeout/clearTimeout to prove hub.dispose() clears the exact 8000ms wait timer
     f.armPauseGate();
     const job2 = await f.hub.startPushHost(f.mockPaseo, {
       targetServerId: "srv_p5",
@@ -862,17 +883,39 @@ test("P5 waitMs long-poll honors cap, wakes promptly on completion, and hub.disp
     });
     await f.waitForPushInFlight();
 
+    const origSetTimeout = globalThis.setTimeout;
+    const origClearTimeout = globalThis.clearTimeout;
+    const longPollTimers: ReturnType<typeof setTimeout>[] = [];
+    const clearedTimers = new Set<unknown>();
+    globalThis.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+      const handle = origSetTimeout(handler as (...a: unknown[]) => void, timeout, ...args);
+      if (timeout === 8000) longPollTimers.push(handle);
+      return handle;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((handle?: ReturnType<typeof setTimeout>) => {
+      clearedTimers.add(handle);
+      return origClearTimeout(handle);
+    }) as typeof clearTimeout;
+
+    let disposedRes;
     const t2 = Date.now();
-    const waitDispose = f.hub.getPushHostStatus(f.mockPaseo, {
-      targetServerId: "srv_p5",
-      clientInstanceId: "client_a",
-      jobId: job2.jobId,
-      waitMs: 8000,
-    });
-    setTimeout(() => f.hub.dispose(), 20);
-    const disposedRes = await waitDispose;
+    try {
+      const waitDispose = f.hub.getPushHostStatus(f.mockPaseo, {
+        targetServerId: "srv_p5",
+        clientInstanceId: "client_a",
+        jobId: job2.jobId,
+        waitMs: 8000,
+      });
+      origSetTimeout(() => f.hub.dispose(), 20);
+      disposedRes = await waitDispose;
+    } finally {
+      globalThis.setTimeout = origSetTimeout;
+      globalThis.clearTimeout = origClearTimeout;
+    }
     assert.equal(disposedRes.found, false);
-    assert.ok(Date.now() - t2 < 1500, "dispose() must immediately wake active long-pollers");
+    assert.ok(Date.now() - t2 < 500, "dispose() must immediately wake active long-pollers");
+    assert.equal(longPollTimers.length, 1);
+    assert.equal(clearedTimers.has(longPollTimers[0]), true, "dispose() must invoke clearTimeout on wait timer");
 
     const afterDispose = await f.hub.getPushHostStatus(f.mockPaseo, {
       targetServerId: "srv_p5",
@@ -886,7 +929,7 @@ test("P5 waitMs long-poll honors cap, wakes promptly on completion, and hub.disp
   }
 });
 
-test("P6 post-push inspect reuses pre-push cachedCatalog without re-running provider discovery and still enriches overrideSource", async () => {
+test("P6 post-push inspect reuses pre-push cachedCatalog with intact models without re-running provider discovery", async () => {
   const f = createServerFixture({
     serverId: "srv_p6",
     pausePush: false,
@@ -915,17 +958,276 @@ test("P6 post-push inspect reuses pre-push cachedCatalog without re-running prov
     assert.equal(settled.result?.inspection?.skillMounted, true);
     assert.equal(settled.result?.inspection?.roleStatuses[0]?.installed, true);
     assert.equal(settled.result?.inspection?.roleStatuses[0]?.overrideSource, "explicit");
-    assert.ok(Array.isArray(settled.result?.inspection?.catalog?.codex));
+    // Lens B #4: Cached catalog preserves full pre-push model entries (non-empty and deepEqual)
+    assert.deepEqual(settled.result?.inspection?.catalog?.codex, [
+      { id: "gpt-5.4", thinkingOptions: [] },
+      { id: "gpt-5.2", thinkingOptions: [] },
+    ]);
 
     const c = f.counters();
-    // Pre-push inspect calls snapshot once; post-push inspect reuses cachedCatalog (0 extra provider discovery calls)
     assert.equal(c.snapshotCount, 1);
     assert.equal(c.listAvailableCount, 0);
     assert.equal(c.listModelsCount, 0);
-    // config.get runs twice: once pre-push, once post-push to verify updated roles/prompt
     assert.equal(c.configGetCount, 2);
     assert.equal(c.disposedClients, 1);
   } finally {
     f.hub.dispose();
+  }
+});
+
+test("Lens A #1/#2/#9: exact unsupported-RPC matching, partial jobId no-double-push, and malformed status error cap", async () => {
+  // Exact Paseo runtime error DOES fall back
+  let legacyPaseo = 0;
+  const hPaseo = createClientPushHarness((async (contract, input) => {
+    if (contract.name === hubPushStartRpc.name) {
+      throw Error("Plugin paseo-fleet does not contribute RPC paseoshared.hub.push.start");
+    }
+    if (contract.name === contracts.hubPushRpc.name) {
+      legacyPaseo += 1;
+      return makeSuccessPushOutput((input as { targetServerId: string }).targetServerId);
+    }
+    return {};
+  }) as Rpc);
+  assert.equal((await hPaseo.pushHost("srv_1", false, true)).ok, true);
+  assert.equal(legacyPaseo, 1);
+
+  // Generic "Target host not found" MUST NOT fall back to hubPushRpc
+  let legacyNotFound = 0;
+  const hNotFound = createClientPushHarness((async (contract) => {
+    if (contract.name === hubPushStartRpc.name) {
+      throw Error("Target host not found");
+    }
+    if (contract.name === contracts.hubPushRpc.name) {
+      legacyNotFound += 1;
+      return makeSuccessPushOutput("srv_1");
+    }
+    return {};
+  }) as Rpc);
+  assert.equal((await hNotFound.pushHost("srv_1", false, true)).ok, false);
+  assert.equal(legacyNotFound, 0);
+
+  // Partial start output { jobId: "j1" } without startedAt MUST NOT double-push; polls j1 instead
+  let legacyPartial = 0;
+  const polledIds: Array<string | undefined> = [];
+  const hPartial = createClientPushHarness((async (contract, input) => {
+    if (contract.name === hubPushStartRpc.name) {
+      return { jobId: "pushjob_partial_1" };
+    }
+    if (contract.name === hubPushStatusRpc.name) {
+      polledIds.push((input as { jobId?: string }).jobId);
+      return {
+        found: true,
+        jobId: "pushjob_partial_1",
+        targetServerId: "srv_1",
+        status: "succeeded",
+        result: makeSuccessPushOutput("srv_1"),
+      };
+    }
+    if (contract.name === contracts.hubPushRpc.name) {
+      legacyPartial += 1;
+      return makeSuccessPushOutput("srv_1");
+    }
+    return {};
+  }) as Rpc);
+  assert.equal((await hPartial.pushHost("srv_1", false, true)).ok, true);
+  assert.equal(legacyPartial, 0);
+  assert.deepEqual(polledIds, ["pushjob_partial_1"]);
+
+  // Lens A #9: Repeated malformed status responses ({ found: true, targetServerId }) hit the 6-error cap
+  let malformedPolls = 0;
+  const hMalformed = createClientPushHarness((async (contract) => {
+    if (contract.name === hubPushStartRpc.name) {
+      return {
+        jobId: "pushjob_malformed",
+        targetServerId: "srv_1",
+        status: "running",
+        startedAt: "2026-12-14T00:00:00Z",
+      };
+    }
+    if (contract.name === hubPushStatusRpc.name) {
+      malformedPolls += 1;
+      return { found: true, targetServerId: "srv_1" };
+    }
+    return {};
+  }) as Rpc);
+  assert.equal((await hMalformed.pushHost("srv_1", false, true)).ok, false);
+  assert.equal(malformedPolls, 6);
+});
+
+test("Lens A #3/#7/#8: Hub switch aborts fallback/error reporting, removing last host stops poll, and deadline clamps/rejects late result", async () => {
+  // Lens A #3: Switch Hub while hubPushStartRpc is pending -> NO fallback call and NO error/toast leak
+  let releaseStart: (() => void) | null = null;
+  let legacyAfterSwitch = 0;
+  const rpcHubA = (async (contract) => {
+    if (contract.name === hubPushStartRpc.name) {
+      await new Promise<void>((resolve) => {
+        releaseStart = resolve;
+      });
+      throw Error("Plugin paseo-fleet does not contribute RPC paseoshared.hub.push.start");
+    }
+    if (contract.name === contracts.hubPushRpc.name) {
+      legacyAfterSwitch += 1;
+      return makeSuccessPushOutput("srv_1");
+    }
+    return {};
+  }) as Rpc;
+  const hSwitch = createClientPushHarness(rpcHubA);
+  const pSwitch = hSwitch.pushHost("srv_1", false, false);
+  hSwitch.activeRpcRef.current = (async () => ({})) as Rpc;
+  (releaseStart as (() => void) | null)?.();
+  const rSwitch = await pSwitch;
+  assert.equal(rSwitch.ok, false);
+  assert.equal(legacyAfterSwitch, 0);
+  assert.equal(hSwitch.getToasts().length, 0);
+  assert.equal(Object.keys(hSwitch.getNotes()).length, 0);
+
+  // Lens A #7: Removing the LAST listed host (hubHostsRef becomes []) aborts polling & does not repopulate cache
+  let pollsAfterLastRemove = 0;
+  let harnessLastRef: ReturnType<typeof createClientPushHarness> | null = null;
+  const hLast = createClientPushHarness((async (contract) => {
+    if (contract.name === hubPushStartRpc.name) {
+      return {
+        jobId: "pushjob_last",
+        targetServerId: "srv_1",
+        status: "running",
+        startedAt: "2026-12-14T00:00:00Z",
+      };
+    }
+    if (contract.name === hubPushStatusRpc.name) {
+      pollsAfterLastRemove += 1;
+      if (harnessLastRef) harnessLastRef.hubHostsRef.current = [];
+      return {
+        found: true,
+        jobId: "pushjob_last",
+        targetServerId: "srv_1",
+        status: "succeeded",
+        result: makeSuccessPushOutput("srv_1"),
+      };
+    }
+    return {};
+  }) as Rpc);
+  harnessLastRef = hLast;
+  const rLast = await hLast.pushHost("srv_1", false, true);
+  assert.equal(rLast.ok, false);
+  assert.equal(pollsAfterLastRemove, 1);
+  assert.equal(hLast.getCache().srv_1, undefined);
+
+  // Lens A #8: End-to-end 240s deadline rejects late result when clock advances past deadline during status poll
+  const origDateNow = Date.now;
+  let fakeNow = 1_700_000_000_000;
+  Date.now = () => fakeNow;
+  let observedWaitMs = -1;
+  try {
+    const hDeadline = createClientPushHarness((async (contract, input) => {
+      if (contract.name === hubPushStartRpc.name) {
+        fakeNow += 238_000;
+        return {
+          jobId: "pushjob_deadline",
+          targetServerId: "srv_1",
+          status: "running",
+          startedAt: "2026-12-14T00:00:00Z",
+        };
+      }
+      if (contract.name === hubPushStatusRpc.name) {
+        observedWaitMs = (input as { waitMs?: number }).waitMs ?? -1;
+        fakeNow += 5_000;
+        return {
+          found: true,
+          jobId: "pushjob_deadline",
+          targetServerId: "srv_1",
+          status: "succeeded",
+          result: makeSuccessPushOutput("srv_1"),
+        };
+      }
+      return {};
+    }) as Rpc);
+    const rDeadline = await hDeadline.pushHost("srv_1", false, true);
+    assert.equal(observedWaitMs, 2000);
+    assert.equal(rDeadline.ok, false);
+    assert.equal(hDeadline.getCache().srv_1, undefined);
+  } finally {
+    Date.now = origDateNow;
+  }
+});
+
+test("Lens A #4/#5/#6: registration-only removeHost fallback, pre-microtask cancel skips push, and dispose blocks unwinding writes", async () => {
+  // Lens A #4: registration-only removeHost when hosts.list() throws still cancels job via registrationToServerId map
+  const f4 = createServerFixture({ serverId: "srv_regmap", pausePush: true });
+  try {
+    await f4.hub.listHosts(f4.mockPaseo, { refreshSnapshot: false });
+    const started = await f4.hub.startPushHost(f4.mockPaseo, {
+      targetServerId: "srv_regmap",
+      clientInstanceId: "client_a",
+      idempotencyKey: "idem_regmap",
+    });
+    await f4.waitForPushInFlight();
+    f4.mockPaseo.hosts!.list = async () => {
+      throw Error("relay list unavailable");
+    };
+    await f4.hub.removeHost(f4.mockPaseo, { registrationId: "reg_srv_regmap" });
+    const st = await f4.hub.getPushHostStatus(f4.mockPaseo, {
+      targetServerId: "srv_regmap",
+      clientInstanceId: "client_a",
+      jobId: started.jobId,
+    });
+    assert.equal(st.found, true);
+    assert.equal(st.status, "cancelled");
+    f4.releasePush();
+    await f4.hub.flushPushJobs();
+    assert.equal(f4.store.list().some((r) => r.serverId === "srv_regmap"), false);
+  } finally {
+    f4.releasePush();
+    f4.hub.dispose();
+  }
+
+  // Lens A #5: Cancel before queued microtask runs prevents runPush from executing against re-added host
+  const f5 = createServerFixture({ serverId: "srv_micro", pausePush: false });
+  try {
+    const started = await f5.hub.startPushHost(f5.mockPaseo, {
+      targetServerId: "srv_micro",
+      clientInstanceId: "client_a",
+      idempotencyKey: "idem_micro",
+    });
+    await f5.hub.removeHost(f5.mockPaseo, {
+      registrationId: "reg_srv_micro",
+      serverId: "srv_micro",
+    });
+    await f5.hub.flushPushJobs();
+    assert.equal(f5.counters().terminalCreates, 0);
+    const st = await f5.hub.getPushHostStatus(f5.mockPaseo, {
+      targetServerId: "srv_micro",
+      clientInstanceId: "client_a",
+      jobId: started.jobId,
+    });
+    assert.equal(st.found, true);
+    assert.equal(st.status, "cancelled");
+  } finally {
+    f5.hub.dispose();
+  }
+
+  // Lens A #6: Unwinding push after hub.dispose() cannot write to store or overrideStore
+  const f6 = createServerFixture({
+    serverId: "srv_disp",
+    pausePush: true,
+    returnOverrideMeta: {
+      r1: { source: "explicit", override: { provider: "codex", model: "gpt-5.2" } },
+    },
+  });
+  try {
+    await f6.hub.startPushHost(f6.mockPaseo, {
+      targetServerId: "srv_disp",
+      clientInstanceId: "client_a",
+      idempotencyKey: "idem_disp",
+    });
+    await f6.waitForPushInFlight();
+    f6.hub.dispose();
+    f6.releasePush();
+    await f6.hub.flushPushJobs();
+    assert.equal(f6.store.list().some((r) => r.serverId === "srv_disp"), false);
+    assert.equal(f6.overrideStore.get("srv_disp"), null);
+    assert.equal(f6.counters().disposedClients, 1);
+  } finally {
+    f6.releasePush();
+    f6.hub.dispose();
   }
 });

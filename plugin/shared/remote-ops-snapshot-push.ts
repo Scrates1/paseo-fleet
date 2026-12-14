@@ -150,6 +150,9 @@ async function pollPushResult(ctx: PushLoopContext, pollAttempts: number): Promi
         if (hasMarkerLine(finalCaptured?.lines, endMarker)) {
           return decodeFramedJson(finalCaptured!.lines, ctx.requestId);
         }
+        if (hasMarkerLine(finalCaptured?.lines, "PYTHON_MISSING")) {
+          throw Error("目标设备未检测到可用的 Python 3.10+ 环境");
+        }
         throw Error("Remote terminal exited before returning push result");
       }
     }

@@ -773,35 +773,44 @@ test('ObservationStore backs up corrupt JSON on startup and cleanly records hub_
 });
 
 test('plugin/index.server.ts wires all 16 pure-Hub RPC handlers, lifecycle hooks, and clean disposal', async () => {
-  const { default: contribute } = await import('../index.server.ts');
-  const handlers = new Map<string, any>();
-  const hooks = new Map<string, any>();
-  let hookCleaned = 0;
-  const mockServer: any = {
-    registerSettings: () => ({
-      read: async () => ({ status: 'ready', revision: 'r1', values: PolicySchema.parse({}) }),
-      subscribe: () => () => {},
-    }),
-    handle: (contract: any, handler: any) => handlers.set(contract.name, handler),
-    addHook: (name: string, fn: any) => {
-      hooks.set(name, fn);
-      return () => {
-        hookCleaned++;
-      };
-    },
-  };
-  const cleanup = contribute(mockServer);
-  assert.equal(handlers.size, 16);
-  assert.ok(hooks.has('workspace.create.after'));
-  assert.ok(hooks.has('agent.create.after'));
-  assert.ok(handlers.has('paseoshared.hub.push.start'));
-  assert.ok(handlers.has('paseoshared.hub.push.status'));
-  assert.ok(handlers.has('paseoshared.hub.kit.get'));
-  assert.ok(handlers.has('paseoshared.hub.kit.publish'));
-  assert.ok(handlers.has('paseoshared.hub.kit.init'));
-  assert.ok(handlers.has('paseoshared.hub.plugin.version'));
-  cleanup();
-  assert.equal(hookCleaned, 2);
+  const isolatedHome = mkdtempSync(join(tmpdir(), 'qa-index-server-home-'));
+  const prevHome = process.env.HOME;
+  process.env.HOME = isolatedHome;
+  try {
+    const { default: contribute } = await import('../index.server.ts');
+    const handlers = new Map<string, any>();
+    const hooks = new Map<string, any>();
+    let hookCleaned = 0;
+    const mockServer: any = {
+      registerSettings: () => ({
+        read: async () => ({ status: 'ready', revision: 'r1', values: PolicySchema.parse({}) }),
+        subscribe: () => () => {},
+      }),
+      handle: (contract: any, handler: any) => handlers.set(contract.name, handler),
+      addHook: (name: string, fn: any) => {
+        hooks.set(name, fn);
+        return () => {
+          hookCleaned++;
+        };
+      },
+    };
+    const cleanup = contribute(mockServer);
+    assert.equal(handlers.size, 16);
+    assert.ok(hooks.has('workspace.create.after'));
+    assert.ok(hooks.has('agent.create.after'));
+    assert.ok(handlers.has('paseoshared.hub.push.start'));
+    assert.ok(handlers.has('paseoshared.hub.push.status'));
+    assert.ok(handlers.has('paseoshared.hub.kit.get'));
+    assert.ok(handlers.has('paseoshared.hub.kit.publish'));
+    assert.ok(handlers.has('paseoshared.hub.kit.init'));
+    assert.ok(handlers.has('paseoshared.hub.plugin.version'));
+    cleanup();
+    assert.equal(hookCleaned, 2);
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    rmSync(isolatedHome, { recursive: true, force: true });
+  }
 });
 
 test('fetchHubSnapshot keeps healthy mirror intact on offline failure, rejects non-UTF8 skill files, and clearHubSnapshotCache blocks stale in-flight repopulation', async () => {

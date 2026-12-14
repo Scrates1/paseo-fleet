@@ -82,6 +82,7 @@ export abstract class HubManagerState {
   protected pendingAutoAlignPolling = false;
   protected disposed = false;
   protected hostGenerations = new Map<string, number>();
+  protected registrationToServerId = new Map<string, string>();
   protected modelBlockedRevisions = new Map<string, { targetRevision: string; providerFingerprint: string | null }>();
   protected convergeableRevisions = new Map<string, string>();
   protected pendingAutoAlignRegs = new Map<string, number>();
@@ -191,6 +192,7 @@ export abstract class HubManagerState {
           return this.leases.release(c.leaseReleaseRpc.input.parse(input));
         case c.observationRecordRpc.name: {
           const record = c.sanitizeObservationRecord(input);
+          if (this.disposed) return record;
           if (guard && record.serverId === guard.serverId && this.hostGen(guard.serverId) !== guard.gen) return record;
           return this.store.record(record);
         }
@@ -372,6 +374,7 @@ export abstract class HubManagerState {
     this.pushJobs.dispose();
     this.capturedPaseo = null;
     this.pendingAutoAlignRegs.clear();
+    this.registrationToServerId.clear();
     this.modelBlockedRevisions.clear();
     this.convergeableRevisions.clear();
     this.writeProbeMemory.clear();

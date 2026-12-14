@@ -1147,6 +1147,130 @@ test("P7 safe terminal.refresh() throttle caps poll refresh calls, preserves i=0
       /Python 3\.10\+/,
     );
     assert.equal(missingRefreshes, 0);
+
+    // Lens B #5: capture 1 is empty (no PYTHON_MISSING), refresh() at i=0 returns false, final capture has PYTHON_MISSING
+    let exitAtZeroCaptures = 0;
+    let exitAtZeroRefreshes = 0;
+    const exitAtZeroApi = {
+      workspaces: {
+        list: async () => ({
+          entries: [{ id: "w1", workspaceDirectory: "/var/tmp/work", archivingAt: null }],
+        }),
+      },
+      projects: { list: async () => ({ projects: [] }) },
+      terminals: {
+        create: async () => ({
+          capture: async () => {
+            exitAtZeroCaptures += 1;
+            return { lines: exitAtZeroCaptures === 1 ? [] : ["PYTHON_MISSING"] };
+          },
+          refresh: async () => {
+            exitAtZeroRefreshes += 1;
+            return false;
+          },
+          write: async () => 0,
+          kill: async () => {},
+        }),
+      },
+    };
+    await assert.rejects(
+      executeHubSnapshotPush(
+        exitAtZeroApi as unknown as Parameters<typeof executeHubSnapshotPush>[0],
+        rpc as unknown as Parameters<typeof executeHubSnapshotPush>[1],
+        { ...pushInput, readyAttempts: 6, pollAttempts: 4 },
+      ),
+      /Python 3\.10\+/,
+    );
+    assert.equal(exitAtZeroRefreshes, 1);
+
+    // Lens A #10: result-loop !alive final capture also surfaces PYTHON_MISSING
+    let sentResultExit = false;
+    let resultExitCaptures = 0;
+    const resultPyMissingApi = {
+      workspaces: {
+        list: async () => ({
+          entries: [{ id: "w1", workspaceDirectory: "/var/tmp/work", archivingAt: null }],
+        }),
+      },
+      projects: { list: async () => ({ projects: [] }) },
+      terminals: {
+        create: async () => ({
+          capture: async () => {
+            if (!sentResultExit) return { lines: [`@@PASEO_PUSH_READY:${requestId}@@`] };
+            resultExitCaptures += 1;
+            return { lines: resultExitCaptures === 1 ? [] : ["PYTHON_MISSING"] };
+          },
+          refresh: async () => !sentResultExit,
+          write: async (chunk: string) => {
+            if (chunk.includes("@@PASEO_PUSH_END:")) sentResultExit = true;
+            return chunk.length;
+          },
+          kill: async () => {},
+        }),
+      },
+    };
+    await assert.rejects(
+      executeHubSnapshotPush(
+        resultPyMissingApi as unknown as Parameters<typeof executeHubSnapshotPush>[0],
+        rpc as unknown as Parameters<typeof executeHubSnapshotPush>[1],
+        { ...pushInput, readyAttempts: 4, pollAttempts: 4 },
+      ),
+      /Python 3\.10\+/,
+    );
+
+    // Lens B #6: ready-loop refresh bound when READY arrives on attempt 10
+    const readyRounds = 10;
+    let readyCapCount = 0;
+    let readyRefreshCount = 0;
+    let readySent = false;
+    const readyThrottleApi = {
+      workspaces: {
+        list: async () => ({
+          entries: [{ id: "w1", workspaceDirectory: "/var/tmp/work", archivingAt: null }],
+        }),
+      },
+      projects: { list: async () => ({ projects: [] }) },
+      terminals: {
+        create: async () => ({
+          capture: async () => {
+            if (!readySent) {
+              readyCapCount += 1;
+              if (readyCapCount < readyRounds) return { lines: [] };
+              return { lines: [`@@PASEO_PUSH_READY:${requestId}@@`] };
+            }
+            return {
+              lines: encodeFramedJson(requestId, {
+                status: "applied",
+                digest: "a".repeat(64),
+                server_id: "s",
+                source_revision: "c".repeat(40),
+              }),
+            };
+          },
+          refresh: async () => {
+            if (!readySent) readyRefreshCount += 1;
+            return true;
+          },
+          write: async (chunk: string) => {
+            if (chunk.includes("@@PASEO_PUSH_END:")) readySent = true;
+            return chunk.length;
+          },
+          kill: async () => {},
+        }),
+      },
+    };
+    const readyRes = await executeHubSnapshotPush(
+      readyThrottleApi as unknown as Parameters<typeof executeHubSnapshotPush>[0],
+      rpc as unknown as Parameters<typeof executeHubSnapshotPush>[1],
+      { ...pushInput, readyAttempts: readyRounds, pollAttempts: 4 },
+    );
+    assert.equal(readyRes.status, "applied");
+    assert.equal(readyCapCount, readyRounds);
+    assert.ok(
+      readyRefreshCount <= Math.ceil(readyRounds / 4) + 2,
+      `expected ready-loop refresh calls <= ${Math.ceil(readyRounds / 4) + 2}, got ${readyRefreshCount}`,
+    );
+    assert.ok(readyRefreshCount < readyRounds - 1);
   } finally {
     coordinator.clear();
   }

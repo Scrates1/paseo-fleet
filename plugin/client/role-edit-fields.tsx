@@ -2,7 +2,7 @@ import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
 import { formatProviderLabel } from "../shared/remote-ops.ts";
 import type { KitProfile } from "./kit-model.ts";
-import { ModelCatalogHeaderBar, SelectedModelCoverageHint } from "./model-catalog-hints.tsx";
+import { clearCatalogRefresh, ModelCatalogHeaderBar, SelectedModelCoverageHint } from "./model-catalog-hints.tsx";
 import { ModelConfigForm } from "./model-config-form.tsx";
 import type { RoleEditorInputs } from "./role-edit-layout.tsx";
 import { initialHostDraftForRole, RoleHostsSection } from "./role-hosts-section.tsx";
@@ -78,7 +78,9 @@ export function RoleDefaultFields(inputs: RoleDefaultFieldsProps) {
             colors={colors}
             fieldPrefix={t("common.default")}
             onChange={(next) => {
-              if (next.provider !== modelValue.provider) inputs.draft.refresh.setState(null);
+              if (next.provider !== modelValue.provider) {
+                clearCatalogRefresh(inputs.draft.refresh, modelValue.provider);
+              }
               setRoleForm((old) => ({
                 ...old,
                 provider: next.provider,

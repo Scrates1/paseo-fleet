@@ -28,7 +28,7 @@ export function useDeviceDraft(props: DeviceManageViewProps) {
     onClose,
   } = props;
 
-  const [modelRefresh, setModelRefresh] = useState<CatalogRefreshState | null>(null);
+  const [modelRefresh, setModelRefresh] = useState<Record<string, CatalogRefreshState>>({});
   const [tab, setTab] = useState<HostManageTab>(initialTab);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [confirmDiscardClose, setConfirmDiscardClose] = useState(false);
@@ -80,6 +80,9 @@ export function useDeviceDraft(props: DeviceManageViewProps) {
   const inlineAnchor = anchorPrompt && anchorPrompt.serverId === h.serverId ? anchorPrompt : null;
 
   useEffect(() => {
+    setModelRefresh((prev) =>
+      Object.values(prev).some((request) => request.serverId !== h.serverId) ? {} : prev,
+    );
     setTab(initialTab);
     setConfirmRemove(false);
     setConfirmDiscardClose(false);

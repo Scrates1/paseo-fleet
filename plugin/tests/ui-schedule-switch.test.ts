@@ -8433,6 +8433,19 @@ test('Catalog picker exposes one-tap exact ID search for a small list and only m
   assert.match(textOf(tree), /Enter custom model ID…/);
 });
 
+function catalogDeviceProps(model: ReturnType<typeof makeHostModel>) {
+  return {
+    model, initialTab: 'models', kitSkills: [], expectedMcpEnabled: true,
+    policy: PolicySchema.parse({}), policySaving: false, batchBusy: false, hostOverrides: {},
+    closeHandlerRef: { current: null }, compact: false, colors: FALLBACK_COLORS,
+    onClose: () => {}, onPush: () => {}, onInspect: () => {}, onToggleHubPush: () => {},
+    onToggleExclude: () => {}, onRemoveHubHost: () => {}, onSetRoleOverride: () => {},
+    onStageRestoreRoleDefault: () => {}, onClearRoleOverride: () => {}, onApplyModelOverrides: () => {},
+    onDiscardModelOverrides: () => {}, onConfirmAnchor: () => {}, onCancelAnchor: () => {},
+    toast: { show: () => {}, error: () => {} },
+  };
+}
+
 test('Catalog picker keeps models seen elsewhere read-only in both host override editors', async (ctx) => {
   const previous = uiHook.locale;
   ctx.after(() => { uiHook.locale = previous; });
@@ -8465,16 +8478,7 @@ test('Catalog picker keeps models seen elsewhere read-only in both host override
     },
   };
   const roleProps = { ...catalogRoleProps(), hostModels: [model], ...shared };
-  const deviceProps = {
-    ...shared, model, initialTab: 'models', kitSkills: [], expectedMcpEnabled: true,
-    policy: PolicySchema.parse({}), policySaving: false, batchBusy: false, hostOverrides: {},
-    closeHandlerRef: { current: null }, compact: false, colors: FALLBACK_COLORS,
-    onClose: () => {}, onPush: () => {}, onInspect: () => {}, onToggleHubPush: () => {},
-    onToggleExclude: () => {}, onRemoveHubHost: () => {}, onSetRoleOverride: () => {},
-    onStageRestoreRoleDefault: () => {}, onClearRoleOverride: () => {}, onApplyModelOverrides: () => {},
-    onDiscardModelOverrides: () => {}, onConfirmAnchor: () => {}, onCancelAnchor: () => {},
-    toast: { show: () => {}, error: () => {} },
-  };
+  const deviceProps = { ...catalogDeviceProps(model), ...shared };
   for (const draw of [() => render(RoleEditBody, roleProps), () => render(DeviceManageBody, deviceProps)]) {
     states = [];
     const tree = draw();
@@ -8526,6 +8530,16 @@ test('Catalog hints stay hook-free and localize empty catalog freshness and cove
 
   const empty = { providers: [], inspectedHostCount: 0 };
   assert.equal(render(ModelCatalogHeaderBar, { ...props, catalog: empty }), null);
+  const invalid = { ...empty, fetchedAt: 'invalid', inspectedAt: 'invalid' };
+  assert.equal(render(OtherDevicesModelsHint, { ...props, catalog: invalid }), null);
+  const future = new Date(Date.now() + 3600000).toISOString();
+  const skewed = render(OtherDevicesModelsHint, {
+    ...props, catalog: { ...empty, fetchedAt: future }, t: createStaticTranslator('en'),
+  });
+  assert.equal(textOf(skewed).trim(), 'Checked just now');
+  assert.match(textOf(render(ModelCatalogHeaderBar, {
+    ...props, catalog: { ...invalid, inspectedAt: ago },
+  })), /2 分钟前检查/);
   const fallback = render(ModelCatalogHeaderBar, { ...props, catalog: { ...empty, inspectedAt: ago } });
   assert.match(textOf(fallback), /2 分钟前检查/);
   assert.deepEqual(hookOrderLog, []);
@@ -8543,4 +8557,137 @@ test('Catalog hints stay hook-free and localize empty catalog freshness and cove
   assert.match(textOf(coverage()), /2 台设备中有 1 台已列出/);
   entry.availableHostCount = 2;
   assert.equal(coverage(), null);
+});
+
+test('Catalog refresh reports snapshots and offline devices without implying a failed refresh', async (ctx) => {
+  const previous = uiHook.locale;
+  ctx.after(() => { uiHook.locale = previous; });
+  const base = { providerId: 'codex', total: 1, refreshed: 0, failed: 0, timedOut: 0, snapshotOnly: 0, offlineCount: 0 };
+  for (const [locale, label] of [['en', 'Refresh models'], ['zh-CN', '刷新模型列表']]) {
+    states = [];
+    expectedHookOrder = null;
+    uiHook.locale = locale;
+    const props = catalogRoleProps();
+    const check = async (changes: Partial<typeof base>) => {
+      const draw = () => render(RoleEditBody, {
+        ...props, onRefreshFleetModels: async () => ({ ...base, ...changes }),
+      });
+      await catalogButton(draw(), label).onPress();
+      const text = textOf(draw());
+      if (locale === 'en') assert.doesNotMatch(text, catalogCjk);
+      assert.doesNotMatch(text, /Showing previous results|当前显示上次结果/);
+      return text;
+    };
+    const en = locale === 'en';
+    assert.match(await check({ snapshotOnly: 1 }), en ? /1 snapshot only/ : /1 台仅返回快照/);
+    assert.match(await check({ refreshed: 1, offlineCount: 2 }), en ? /Checked 1 device · 2 offline/ : /已检查 1 台设备 · 2 台离线/);
+    assert.match(await check({ total: 0, offlineCount: 1 }), en ? /1 device is offline\./ : /全部 1 台设备当前离线。/);
+    assert.match(await check({ total: 0, offlineCount: 3 }), en ? /All 3 devices are offline\./ : /全部 3 台设备当前离线。/);
+  }
+});
+
+function catalogRefreshHost(twoRoles = false) {
+  const role = {
+    id: 'reviewer', name: 'Reviewer', state: 'blocked', installed: false,
+    expectedProvider: 'codex', expectedModel: 'remote', defaultAvailable: false,
+  };
+  return makeHostModel({
+    serverId: 'srv_local', label: 'Local',
+    catalog: {
+      codex: [{ id: 'local', thinkingOptions: [] }],
+      other: [{ id: 'different', thinkingOptions: [] }],
+    },
+    roleStatuses: twoRoles ? [role, { ...role, id: 'writer', name: 'Writer', expectedProvider: 'other' }] : [role],
+  });
+}
+
+test('Catalog refresh isolates fleet and host rejections, retries and provider changes', async (ctx) => {
+  const previous = uiHook.locale;
+  ctx.after(() => { uiHook.locale = previous; expectedHookOrder = null; });
+  uiHook.locale = 'en';
+  states = [];
+  expectedHookOrder = null;
+  const fleet = Promise.withResolvers<never>();
+  const host = Promise.withResolvers<never>();
+  const props = {
+    ...catalogRoleProps(),
+    hostModels: [catalogRefreshHost()],
+    onRefreshFleetModels: () => fleet.promise,
+    onRefreshHostModels: () => host.promise,
+  };
+  const draw = () => render(RoleEditBody, props);
+  const checking = () => collect(draw(), (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Checking models…');
+  const errors = () => textOf(draw()).match(/Couldn't check models\./g)?.length ?? 0;
+  const change = (shared: boolean, provider: string) => {
+    const form = collect(draw(), (el) => el.type === ModelConfigForm && el.props.allowCustom === shared)[0].props;
+    form.onChange({ ...form.value, provider, model: provider === 'codex' ? 'local' : 'different' });
+  };
+  const tree = draw();
+  expectedHookOrder = [...hookOrderLog];
+  const fleetCheck = catalogButton(tree, 'Refresh models').onPress();
+  const hostCheck = catalogButton(tree, 'Refresh this device').onPress();
+  assert.equal(checking().length, 2);
+  host.reject(Error('host unavailable'));
+  await hostCheck;
+  assert.equal(errors(), 1);
+  assert.equal(checking().length, 1);
+  assert.equal(catalogButton(draw(), 'Refresh this device').disabled, false);
+  fleet.reject(Error('fleet unavailable'));
+  await fleetCheck;
+  assert.equal(checking().length, 0);
+  assert.equal(errors(), 2);
+  assert.equal(catalogButton(draw(), 'Refresh models').disabled, false);
+  assert.doesNotMatch(textOf(draw()), catalogCjk);
+
+  change(true, 'other');
+  change(true, 'codex');
+  assert.equal(errors(), 1, 'switching the shared provider only clears the fleet result');
+  const retry = catalogButton(draw(), 'Refresh models').onPress();
+  change(false, 'other');
+  change(false, 'codex');
+  assert.equal(checking().length, 1, 'switching the host provider preserves the fleet request');
+  await retry;
+  assert.equal(errors(), 1);
+  change(true, 'other');
+  assert.equal(errors(), 0);
+  await catalogButton(draw(), 'Refresh models').onPress();
+  assert.equal(errors(), 1);
+  const nextRole = { ...props.kit.profiles[0], id: 'writer', provider: 'other' };
+  props.kit = makeSampleKit({ profiles: [nextRole] });
+  props.roleId = nextRole.id;
+  draw();
+  for (const effect of effectCallbacks) effect();
+  assert.equal(errors(), 0, 'a new role does not inherit refresh feedback');
+});
+
+test('Catalog refresh keeps separate pending checks for two providers on one device', async (ctx) => {
+  const previous = uiHook.locale;
+  ctx.after(() => { uiHook.locale = previous; expectedHookOrder = null; });
+  uiHook.locale = 'en';
+  states = [];
+  expectedHookOrder = null;
+  const model = catalogRefreshHost(true);
+  const props = {
+    ...catalogDeviceProps(model),
+    onRefreshHostModels: async (_sid: string, providerId: string) => ({
+      providerId, total: 1, refreshed: 0, failed: 0, offlineCount: 0,
+      timedOut: providerId === 'codex' ? 1 : 0, snapshotOnly: providerId === 'other' ? 1 : 0,
+    }),
+  };
+  const draw = () => render(DeviceManageBody, props);
+  const buttons = collect(draw(), (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Refresh this device');
+  expectedHookOrder = [...hookOrderLog];
+  assert.equal(buttons.length, 2);
+  const checks = buttons.map((button) => button.props.onPress());
+  assert.equal(textOf(draw()).match(/Checking models…/g)?.length, 2);
+  const codex = collect(draw(), (el) => el.type === ModelConfigForm && el.props.value.provider === 'codex')[0].props;
+  codex.onChange({ ...codex.value, provider: 'other', model: 'different' });
+  await Promise.all(checks);
+  assert.doesNotMatch(textOf(draw()), /Checking models|timed out/);
+  assert.match(textOf(draw()), /1 snapshot only/);
+  props.model = { ...model, host: { ...model.host, serverId: 'srv_next' } };
+  draw();
+  for (const effect of effectCallbacks) effect();
+  props.model = model;
+  assert.doesNotMatch(textOf(draw()), /snapshot only/, 'changing devices clears the refresh map');
 });

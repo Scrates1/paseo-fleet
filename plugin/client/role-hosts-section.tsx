@@ -8,7 +8,7 @@ import {
   resolveModeIdForProvider,
   type RoleInspection,
 } from "../shared/remote-ops.ts";
-import { OtherDevicesModelsHint, type HostCatalogProps } from "./model-catalog-hints.tsx";
+import { clearCatalogRefresh, OtherDevicesModelsHint, type HostCatalogProps } from "./model-catalog-hints.tsx";
 import type { HostViewModel } from "./fleet-model.ts";
 import { useFleetTranslation } from "./i18n.ts";
 import { isModelConfigAvailableOnHost, type KitProfile } from "./kit-model.ts";
@@ -649,7 +649,9 @@ export function RoleHostsSection({
                         colors={colors}
                         fieldPrefix={m.host.label}
                         onChange={(nextCfg) => {
-                          if (nextCfg.provider !== draft.config.provider) refresh?.setState(null);
+                          if (nextCfg.provider !== draft.config.provider) {
+                            clearCatalogRefresh(refresh, draft.config.provider, sid);
+                          }
                           onChangeHostConfig(sid, nextCfg);
                         }}
                       />

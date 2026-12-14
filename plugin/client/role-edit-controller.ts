@@ -85,7 +85,7 @@ export function useRoleDraft({
       notes: "",
     };
   });
-  const [modelRefresh, setModelRefresh] = useState<CatalogRefreshState | null>(null);
+  const [modelRefresh, setModelRefresh] = useState<Record<string, CatalogRefreshState>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [confirmAction, setConfirmAction] = useState<RoleConfirmAction>(null);
@@ -135,6 +135,7 @@ export function useRoleHostDrafts(
     hydratedHostIdsRef,
     isCreate,
     hydratedRoleIdRef,
+    refresh,
     setRoleForm,
   }: ReturnType<typeof useRoleDraft>,
   { hostModels }: RoleEditViewProps,
@@ -182,6 +183,7 @@ export function useRoleHostDrafts(
     if (isCreate || !existingRole) return;
     if (hydratedRoleIdRef.current === existingRole.id) return;
     hydratedRoleIdRef.current = existingRole.id;
+    refresh.setState({});
     setRoleForm({ ...existingRole });
   }, [isCreate, existingRole]);
 

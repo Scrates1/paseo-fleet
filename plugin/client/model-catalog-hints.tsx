@@ -9,7 +9,6 @@ import { ActionButton, QuietTag } from "./ui-primitives.tsx";
 
 export interface CatalogRefreshState {
   serverId?: string;
-  provider: string;
   refreshing: boolean;
   summary: ModelRefreshSummary | null;
 }
@@ -18,9 +17,27 @@ export interface HostCatalogProps {
   fleetCatalog?: FleetCatalogAggregate;
   onRefreshHostModels?: (serverId: string, provider: string) => Promise<ModelRefreshSummary>;
   refresh?: {
-    state: CatalogRefreshState | null;
-    setState: Dispatch<SetStateAction<CatalogRefreshState | null>>;
+    state: Record<string, CatalogRefreshState>;
+    setState: Dispatch<SetStateAction<Record<string, CatalogRefreshState>>>;
   };
+}
+
+function refreshKey(provider: string, serverId?: string) {
+  return JSON.stringify([serverId, provider.trim()]);
+}
+
+export function clearCatalogRefresh(
+  refresh: HostCatalogProps["refresh"],
+  provider: string,
+  serverId?: string,
+) {
+  const key = refreshKey(provider, serverId);
+  refresh?.setState((prev) => {
+    if (!prev[key]) return prev;
+    const next = { ...prev };
+    delete next[key];
+    return next;
+  });
 }
 
 interface HintProps {
@@ -59,32 +76,41 @@ function freshness(catalog: ModelProviderCatalog, provider: string, t: Translate
 
 function refreshFeedback(summary: ModelRefreshSummary | null, t: TranslateFn) {
   if (!summary) return t("modelForm.refreshError");
-  const { refreshed, failed, timedOut, snapshotOnly } = summary;
-  if (!failed && !timedOut && !snapshotOnly) return null;
+  const { total, refreshed, failed, timedOut, snapshotOnly, offlineCount } = summary;
+  if (!failed && !timedOut && !snapshotOnly && !offlineCount) return null;
+  if (total === 0 && offlineCount > 0) {
+    return t("modelForm.allDevicesOffline", { count: offlineCount });
+  }
   const parts = [];
   if (refreshed) parts.push(t("modelForm.checkedDevices", { count: refreshed }));
   if (failed) parts.push(t("modelForm.refreshFailed", { count: failed }));
   if (timedOut) parts.push(t("modelForm.refreshTimeout", { count: timedOut }));
   if (snapshotOnly) parts.push(t("modelForm.snapshotOnly", { count: snapshotOnly }));
-  return t("modelForm.previousResults", { details: parts.join(t("common.dotSeparator")) });
+  if (offlineCount) parts.push(t("modelForm.offlineDevices", { count: offlineCount }));
+  const details = parts.join(t("common.dotSeparator"));
+  return failed || timedOut ? t("modelForm.previousResults", { details }) : details;
 }
 
-export function ModelCatalogHeaderBar({
+export function ModelCatalogHeaderBar(props: HeaderProps) {
+  return renderCatalogHeader(props);
+}
+
+function renderCatalogHeader({
   t, colors, catalog, provider, serverId, refresh, onRefresh,
 }: HeaderProps) {
   const id = provider.trim();
   if (!id) return null;
   const checked = freshness(catalog, id, t);
-  const state = refresh?.state;
-  const current = state?.provider === id && state.serverId === serverId ? state : null;
+  const key = refreshKey(id, serverId);
+  const current = refresh?.state[key];
   const feedback = current && !current.refreshing ? refreshFeedback(current.summary, t) : null;
   if (!checked && !onRefresh && !feedback) return null;
 
   async function checkModels() {
     if (!onRefresh || current?.refreshing) return;
-    const pending = { serverId, provider: id, refreshing: true, summary: null };
+    const pending = { serverId, refreshing: true, summary: null };
     const setState = refresh?.setState;
-    setState?.(pending);
+    setState?.((prev) => ({ ...prev, [key]: pending }));
     let summary: ModelRefreshSummary | null = null;
     try {
       summary = await onRefresh(id);
@@ -93,7 +119,10 @@ export function ModelCatalogHeaderBar({
       summary = null;
     }
     // Discard late replies after changing provider or starting a newer check.
-    setState?.((prev) => prev === pending ? { ...pending, refreshing: false, summary } : prev);
+    setState?.((prev) => {
+      if (prev[key] !== pending) return prev;
+      return { ...prev, [key]: { serverId, refreshing: false, summary } };
+    });
   }
 
   return (
@@ -159,18 +188,14 @@ export function OtherDevicesModelsHint({
     if (count === 0) continue;
     others.push({ id: model.id, count });
   }
-  // Keep the same refresh action available even when this device has no ready providers.
+  const header = renderCatalogHeader({
+    t, colors, catalog, provider: id, serverId, refresh,
+    onRefresh: onRefreshHostModels && serverId ? (pid) => onRefreshHostModels(serverId, pid) : undefined,
+  });
+  if (!header && !others.length) return null;
   return (
     <View style={{ paddingHorizontal: 12, gap: 4 }}>
-      <ModelCatalogHeaderBar
-        t={t}
-        colors={colors}
-        catalog={catalog}
-        provider={id}
-        serverId={serverId}
-        refresh={refresh}
-        onRefresh={onRefreshHostModels && serverId ? (pid) => onRefreshHostModels(serverId, pid) : undefined}
-      />
+      {header}
       {others.length > 0 && (
         <>
           <Text style={{ ...caption, color: colors.foregroundMuted }}>{t("modelForm.otherDevices")}</Text>

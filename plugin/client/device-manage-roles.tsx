@@ -7,7 +7,7 @@ import { describeDeviceRole, resolveDeviceRoleConfig } from "./device-manage-mod
 import type { DeviceManageViewProps } from "./device-manage-view.tsx";
 import type { HostViewModel } from "./fleet-model.ts";
 import type { TranslateFn } from "./i18n.ts";
-import { OtherDevicesModelsHint, type HostCatalogProps } from "./model-catalog-hints.tsx";
+import { clearCatalogRefresh, OtherDevicesModelsHint, type HostCatalogProps } from "./model-catalog-hints.tsx";
 import type { ModelProviderCatalog } from "./model-config-form.tsx";
 import { ModelConfigForm, type ModelConfigValue } from "./model-config-form.tsx";
 import {
@@ -150,7 +150,9 @@ function DeviceRoleFields({
           colors={colors}
           fieldPrefix={role.name}
           onChange={(next) => {
-            if (next.provider !== effectiveProvider) refresh?.setState(null);
+            if (next.provider !== effectiveProvider) {
+              clearCatalogRefresh(refresh, effectiveProvider, serverId);
+            }
             handleModelFormChange(next);
           }}
         />

@@ -12,11 +12,13 @@ import type {
 } from "./fleet-model.ts";
 import {
   readHostInspection,
+  mergeInspectionPreservingCatalog,
   buildHubHosts,
   compareIsoTime,
   mergeObservationRecord,
 } from "./fleet-model.ts";
 import {
+  getSharedPolicy,
   publishHubDirectoryUpdate,
   publishObservationUpdate,
   resolveObserverRpcIdentity,
@@ -25,7 +27,7 @@ import {
 } from "./observer-state.ts";
 import { localizeServerMessage, type TranslateFn } from "./i18n-resources.ts";
 import { caughtMessage } from "./kit-error.ts";
-import { hubHostsListRpc, hubInspectRpc, observationListRpc } from "../shared/contracts.ts";
+import { hubHostsAddRpc, hubHostsListRpc, hubInspectRpc, observationListRpc } from "../shared/contracts.ts";
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 
@@ -44,6 +46,7 @@ export function observationSyncFingerprint(row: ObservationRecord | undefined): 
 }
 
 interface ReadContext {
+  aux: { latestInspections: Record<string, LiveHostInspection | undefined> };
   activeRpcRef: RefObject<Rpc>;
   rpc: Rpc;
   tr: () => TranslateFn;
@@ -87,6 +90,7 @@ export async function readDirectory(
       publishHubDirectoryUpdate(next);
       if (!next.supported) {
         ctx.setCache({});
+        ctx.aux.latestInspections = {};
         ctx.setInspection({});
         ctx.setInspectStatus({});
         ctx.setObsSettledState(true);
@@ -178,6 +182,7 @@ export async function readInspection(
       return null;
     }
     const enriched = readHostInspection(raw, startedAt);
+    ctx.aux.latestInspections[serverId] = enriched;
     ctx.setInspection((old) => ({ ...old, [serverId]: enriched }));
     ctx.setInspectStatus((old) => ({ ...old, [serverId]: { state: "ready" } }));
     publishSharedInspection(
@@ -186,20 +191,7 @@ export async function readInspection(
       ctx.hubDirectoryRef.current.hubSource?.sourceRevision ?? null,
     );
     if (!silent) ctx.clearHostNote(serverId);
-    const observation = raw?.observation;
-    if (observation) {
-      if (
-        !observation.lastSyncAt ||
-        compareIsoTime(enriched.inspectedAt, observation.lastSyncAt) >= 0
-      ) {
-        ctx.lastRevSeen[serverId] = observationSyncFingerprint(observation);
-      }
-      ctx.setCache((old) => ({
-        ...old,
-        [serverId]: mergeObservationRecord(old[serverId], observation),
-      }));
-      publishObservationUpdate(observation);
-    }
+    if (raw?.observation) recordInspectionObservation(ctx, serverId, enriched, raw.observation);
     return enriched;
   } catch (e) {
     if (
@@ -262,14 +254,9 @@ export async function refreshFleet(ctx: RefreshContext, refreshKitFn: () => Prom
           .filter((h) => h.status === "online" && h.serverId)
           .map((h) => ({ serverId: h.serverId!, label: h.label || h.serverId! }))
       : [];
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(4, targets.length) }, async () => {
-      while (cursor < targets.length) {
-        const next = targets[cursor++];
-        await ctx.inspectHostRef.current(next.serverId, next.label, true);
-      }
-    });
-    await Promise.allSettled(workers);
+    await runHostWorkers(targets, (host) =>
+      ctx.inspectHostRef.current(host.serverId, host.label, true),
+    );
     if (latestDir?.hubSource?.error) {
       ctx.optionsRef.current.toast.error(
         translate("errors.fleet.readRepoFailed", {
@@ -310,4 +297,212 @@ export async function pollFleet(ctx: RefreshContext, isCancelled: () => boolean)
   } finally {
     ctx.pollInFlightRef.current = false;
   }
+}
+
+async function runHostWorkers<T>(targets: readonly T[], visit: (target: T) => Promise<unknown>) {
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(4, targets.length) }, async () => {
+    while (cursor < targets.length) await visit(targets[cursor++]);
+  });
+  await Promise.allSettled(workers);
+}
+
+export function inspectAllOnlineHosts(hosts: HubHost[], inspectHostRef: RefreshContext["inspectHostRef"]) {
+  const targets = hosts.filter((h) => h.status === "online" && h.hasRealServerId && !h.autoAligning);
+  return runHostWorkers(targets, (host) => inspectHostRef.current(host.serverId, host.label, true));
+}
+
+interface AddHostContext extends Pick<ReadContext, "tr" | "rpc" | "optionsRef"> {
+  addHostConnection: string;
+  addHostLabel: string;
+  setAddHostError: Setter<string | null>;
+  setAddHostSaving: Setter<boolean>;
+  closeAddHostModal: () => void;
+  refreshHubDirectory: RefreshContext["refreshHubDirectory"];
+  refreshObservations: RefreshContext["refreshObservations"];
+}
+
+export async function submitAddHostOp(ctx: AddHostContext, hubAutoPush: boolean) {
+  const {
+    tr, rpc, optionsRef, addHostConnection, addHostLabel, setAddHostError, setAddHostSaving,
+    closeAddHostModal, refreshHubDirectory, refreshObservations,
+  } = ctx;
+  const translate = tr();
+  const conn = addHostConnection.trim();
+  if (!conn) {
+    setAddHostError(translate("devices.addDeviceEmptyError"));
+    return;
+  }
+  setAddHostSaving(true);
+  setAddHostError(null);
+  try {
+    const added = await rpc(hubHostsAddRpc, {
+      connection: conn,
+      ...(addHostLabel.trim() ? { label: addHostLabel.trim() } : {}),
+    });
+    const addedName = added?.label || addHostLabel.trim() || translate("devices.addDeviceDefaultName");
+    closeAddHostModal();
+    optionsRef.current.toast.show(
+      hubAutoPush
+        ? translate("devices.addDeviceSuccessAuto", { name: addedName })
+        : translate("devices.addDeviceSuccess", { name: addedName }),
+    );
+    await refreshHubDirectory(false);
+    await refreshObservations(true);
+  } catch (e) {
+    setAddHostError(localizeServerMessage(caughtMessage(e), "devices.addDeviceFailed", translate));
+  } finally {
+    setAddHostSaving(false);
+  }
+}
+
+export interface ModelRefreshSummary {
+  providerId: string;
+  total: number;
+  refreshed: number;
+  snapshotOnly: number;
+  timedOut: number;
+  failed: number;
+  offlineCount: number;
+}
+
+type ModelRefreshContext = Pick<ReadContext,
+  "aux" | "activeRpcRef" | "rpc" | "hubHostsRef" | "hubDirectoryRef" | "inspectSeq" |
+  "lastRevSeen" | "setCache" | "setInspection" | "setInspectStatus"
+>;
+
+function recordInspectionObservation(
+  ctx: Pick<ReadContext, "lastRevSeen" | "setCache">,
+  serverId: string,
+  live: LiveHostInspection,
+  observation: ObservationRecord,
+) {
+  if (!observation.lastSyncAt || compareIsoTime(live.inspectedAt, observation.lastSyncAt) >= 0) {
+    ctx.lastRevSeen[serverId] = observationSyncFingerprint(observation);
+  }
+  ctx.setCache((old) => ({
+    ...old,
+    [serverId]: mergeObservationRecord(old[serverId], observation),
+  }));
+  publishObservationUpdate(observation);
+}
+
+export function catalogExcludedServerIds(policy: UseFleetControllerOptions["policy"]) {
+  return policy.status === "ready" ? policy.values.excludedServerIds : getSharedPolicy()?.excludedServerIds;
+}
+
+function catalogTargets(hosts: HubHost[], excludedServerIds?: readonly string[]) {
+  const excluded = new Set(excludedServerIds);
+  const online: HubHost[] = [];
+  let offlineCount = 0;
+  for (const host of hosts) {
+    if (excluded.has(host.serverId)) continue;
+    if (host.hasRealServerId && host.status === "online") online.push(host);
+    else offlineCount++;
+  }
+  return { online, offlineCount };
+}
+
+export function computeEligibleCatalogServerIds(
+  directory: HubDirectoryState,
+  excludedServerIds?: readonly string[],
+): ReadonlySet<string> | undefined {
+  if (!directory.hosts.length) return undefined;
+  const { online } = catalogTargets(buildHubHosts(directory), excludedServerIds);
+  return new Set(online.map((host) => host.serverId));
+}
+
+function emptySummary(providerId: string): ModelRefreshSummary {
+  return { providerId, total: 0, refreshed: 0, snapshotOnly: 0, timedOut: 0, failed: 0, offlineCount: 0 };
+}
+
+function hostPresent(ctx: ModelRefreshContext, serverId: string): boolean {
+  const dir = ctx.hubDirectoryRef.current;
+  return dir.supported && dir.hosts.some((host) => host.serverId === serverId) &&
+    ctx.hubHostsRef.current.some((host) => host.serverId === serverId && host.hasRealServerId);
+}
+
+function newerInspection(existing: LiveHostInspection | undefined, next: LiveHostInspection) {
+  return existing && Date.parse(existing.inspectedAt) > Date.parse(next.inspectedAt);
+}
+
+export async function refreshHostModelsOp(
+  ctx: ModelRefreshContext,
+  serverId: string,
+  providerId: string,
+  label?: string,
+): Promise<ModelRefreshSummary> {
+  const pid = providerId.trim();
+  const summary = emptySummary(pid);
+  if (!pid) return summary;
+  summary.total = 1;
+  const failed = { ...summary, failed: 1 };
+  const reqRpcId = resolveObserverRpcIdentity(ctx.rpc);
+  if (resolveObserverRpcIdentity(ctx.activeRpcRef.current) !== reqRpcId || !hostPresent(ctx, serverId)) {
+    return failed;
+  }
+  const revision = ctx.hubDirectoryRef.current.hubSource?.sourceRevision ?? null;
+  const seq = (ctx.inspectSeq[serverId] = (ctx.inspectSeq[serverId] ?? 0) + 1);
+  const isCurrent = () =>
+    ctx.inspectSeq[serverId] === seq &&
+    resolveObserverRpcIdentity(ctx.activeRpcRef.current) === reqRpcId &&
+    (ctx.hubDirectoryRef.current.hubSource?.sourceRevision ?? null) === revision &&
+    hostPresent(ctx, serverId);
+  const startedAt = new Date().toISOString();
+  try {
+    const raw = await ctx.rpc(hubInspectRpc, {
+      targetServerId: serverId,
+      ...(label ? { label } : {}),
+      refreshProviders: [pid],
+    });
+    if (!isCurrent()) return failed;
+    const prev = ctx.aux.latestInspections[serverId];
+    const merged = mergeInspectionPreservingCatalog(prev, readHostInspection(raw, startedAt), [pid]);
+    if (!newerInspection(prev, merged)) {
+      ctx.aux.latestInspections[serverId] = merged;
+      ctx.setInspection((old) =>
+        newerInspection(old[serverId], merged) ? old : { ...old, [serverId]: merged },
+      );
+      publishSharedInspection(serverId, merged, revision);
+    }
+    ctx.setInspectStatus((old) => ({ ...old, [serverId]: { state: "ready" } }));
+    if (merged.refreshOutcome === "provider_error") return failed;
+    if (merged.refreshOutcome === "timeout") return { ...summary, timedOut: 1 };
+    if (raw.observation) recordInspectionObservation(ctx, serverId, merged, raw.observation);
+    return merged.refreshOutcome === "refreshed"
+      ? { ...summary, refreshed: 1 }
+      : { ...summary, snapshotOnly: 1 };
+  } catch {
+    // A superseded normal inspection can no longer clear its loading indicator.
+    if (isCurrent()) {
+      ctx.setInspectStatus((old) => {
+        if (old[serverId]?.state !== "loading") return old;
+        const next = { ...old };
+        delete next[serverId];
+        return next;
+      });
+    }
+    return failed;
+  }
+}
+
+export async function refreshFleetModelsOp(
+  ctx: ModelRefreshContext & { optionsRef: RefObject<Pick<UseFleetControllerOptions, "policy">> },
+  providerId: string,
+): Promise<ModelRefreshSummary> {
+  const summary = emptySummary(providerId.trim());
+  if (!summary.providerId) return summary;
+  const { policy } = ctx.optionsRef.current;
+  const excluded = catalogExcludedServerIds(policy);
+  const { online, offlineCount } = catalogTargets(ctx.hubHostsRef.current, excluded);
+  summary.offlineCount = offlineCount;
+  summary.total = online.length;
+  await runHostWorkers(online, async ({ serverId, label }) => {
+    const result = await refreshHostModelsOp(ctx, serverId, summary.providerId, label);
+    summary.refreshed += result.refreshed;
+    summary.snapshotOnly += result.snapshotOnly;
+    summary.timedOut += result.timedOut;
+    summary.failed += result.failed;
+  });
+  return summary;
 }

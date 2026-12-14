@@ -5,6 +5,7 @@ import type { ExtendsConfig, Operation, UpstreamLayerInfo } from "../shared/cont
 import { isRepositoryConfigured, type EnrollmentPolicy } from "../shared/settings.ts";
 import type {
   AutoModelMatch,
+  CatalogRefreshOutcome,
   SuggestedModelMatch,
   ModelCandidate,
   ProviderCatalogEntry,
@@ -34,6 +35,7 @@ interface InspectionBlocker {
 
 export interface LiveHostInspection {
   inspectedAt: string;
+  refreshOutcome?: CatalogRefreshOutcome;
   paseoHome?: string;
   installedDigest?: string;
   skillMounted: boolean;
@@ -116,6 +118,7 @@ function readBlocker(value: unknown): InspectionBlocker | null {
 export function readHostInspection(raw: InspectionPayload, startedAt: string): LiveHostInspection {
   return {
     inspectedAt: raw?.inspectedAt ?? startedAt,
+    ...(raw?.refreshOutcome ? { refreshOutcome: raw.refreshOutcome } : {}),
     paseoHome: raw?.paseoHome,
     installedDigest: raw?.installedDigest,
     skillMounted: Boolean(raw?.skillMounted ?? raw?.installedDigest),
@@ -128,6 +131,55 @@ export function readHostInspection(raw: InspectionPayload, startedAt: string): L
       Object.entries(raw?.catalog ?? {}).map(([provider, list]) => [provider, readModels(list)]),
     ),
     ...(Array.isArray(raw?.providers) ? { providers: raw.providers } : {}),
+  };
+}
+
+function haveSameExpectedRoles(prev: RoleInspection[], next: RoleInspection[]): boolean {
+  if (prev.length !== next.length) return false;
+  const byId = new Map(prev.map((role) => [role.id, role]));
+  return next.every((role) => {
+    const old = byId.get(role.id);
+    byId.delete(role.id);
+    return old !== undefined &&
+      old.expectedProvider === role.expectedProvider &&
+      old.expectedModel === role.expectedModel &&
+      (old.expectedModeId ?? null) === (role.expectedModeId ?? null) &&
+      (old.expectedThinking ?? null) === (role.expectedThinking ?? null);
+  });
+}
+
+export function mergeInspectionPreservingCatalog(
+  prev: LiveHostInspection | undefined,
+  next: LiveHostInspection,
+  refreshedProviders?: readonly string[],
+): LiveHostInspection {
+  if (!prev || (next.refreshOutcome !== "provider_error" && next.refreshOutcome !== "timeout")) {
+    return next;
+  }
+  const catalog = { ...next.catalog };
+  const providers = [...(next.providers ?? [])];
+  let preservedAny = false;
+  for (const pid of refreshedProviders?.length ? refreshedProviders : Object.keys(prev.catalog)) {
+    if (catalog[pid]?.length || !prev.catalog[pid]?.length) continue;
+    if (providers.some((p) => p.id === pid && p.enabled === false)) continue;
+    catalog[pid] = prev.catalog[pid];
+    preservedAny = true;
+    const previous = prev.providers?.find((p) => p.id === pid);
+    if (previous) {
+      const index = providers.findIndex((p) => p.id === pid);
+      if (index === -1) providers.push(previous);
+      else providers[index] = previous;
+    }
+  }
+  if (!preservedAny) return next;
+  const merged = { ...next, catalog, ...(providers.length ? { providers } : {}) };
+  if (!haveSameExpectedRoles(prev.roleStatuses, next.roleStatuses)) return merged;
+  return {
+    ...merged,
+    roleStatuses: prev.roleStatuses,
+    blockers: prev.blockers,
+    detectedOverrides: prev.detectedOverrides,
+    autoMatchedOverrides: prev.autoMatchedOverrides,
   };
 }
 

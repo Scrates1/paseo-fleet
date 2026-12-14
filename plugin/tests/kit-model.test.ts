@@ -316,7 +316,13 @@ test('aggregateFleetCatalog merges providers, deduplicates models & thinking opt
     { id: 'high', label: 'High' },
     { id: 'xhigh', label: 'Extra High' },
   ]);
-  assert.deepEqual(agg.modelsByProvider.anthropic, [{ id: 'claude-sonnet', thinkingOptions: [] }]);
+  assert.deepEqual(agg.modelsByProvider.anthropic, [{
+    id: 'claude-sonnet',
+    thinkingOptions: [],
+    availableHostCount: 1,
+    observedHostCount: 1,
+    availableHostIds: ['hostB'],
+  }]);
 });
 
 test('aggregateFleetCatalog aggregates providerDetails (host counts, labels, modes, defaultModeId) and readable model metadata', () => {

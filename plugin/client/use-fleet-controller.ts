@@ -1,11 +1,25 @@
-import { computeHubSourceSignature, observationSyncFingerprint, readDirectory, readObservations, readInspection, refreshFleet, pollFleet } from "./fleet-controller-model.ts";
+import {
+  catalogExcludedServerIds,
+  computeEligibleCatalogServerIds,
+  computeHubSourceSignature,
+  inspectAllOnlineHosts,
+  observationSyncFingerprint,
+  pollFleet,
+  readDirectory,
+  readInspection,
+  readObservations,
+  refreshFleet,
+  refreshFleetModelsOp,
+  refreshHostModelsOp,
+  submitAddHostOp,
+} from "./fleet-controller-model.ts";
 import { getFleetAux, makeHostPush, batchPush } from "./fleet-host-push.ts";
 import type { KitProfileOverride } from "../shared/kit-profile.ts";
 import type { ObservationRecord } from "../shared/contracts.ts";
 import { caughtMessage } from "./kit-error.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SettingsState } from "@getpaseo/plugin/client";
-import { hubHostsAddRpc, hubHostsRemoveRpc } from "../shared/contracts.ts";
+import { hubHostsRemoveRpc } from "../shared/contracts.ts";
 import type { PolicySchema } from "../shared/settings.ts";
 import type { Rpc } from "../shared/remote-ops.ts";
 import {
@@ -58,6 +72,10 @@ export interface UseFleetControllerOptions {
   toast: { show: (message: string) => void; error: (message: string) => void };
   t?: TranslateFn;
   locale?: string;
+}
+
+function initialDirectory(shared: HubDirectoryState | null): HubDirectoryState {
+  return shared?.supported ? shared : { supported: false, self: null, hosts: [], hubSource: null };
 }
 
 /**
@@ -116,14 +134,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     () => initialSharedObs.loaded || Boolean(initialSharedDir && !initialSharedDir.supported),
   );
   const [hubDirectory, setHubDirectory] = useState<HubDirectoryState>(() =>
-    initialSharedDir?.supported
-      ? initialSharedDir
-      : {
-          supported: false,
-          self: null,
-          hosts: [],
-          hubSource: null,
-        },
+    initialDirectory(initialSharedDir),
   );
   const [hubLoaded, setHubLoaded] = useState(() => Boolean(initialSharedDir));
   const [hubLoadError, setHubLoadError] = useState<string | null>(null);
@@ -146,6 +157,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
   const policyMutationRef = useRef(false);
   const publishInFlightRef = useRef(false);
   const busyTokensRef = useRef<Record<string, number>>({});
+  const aux = getFleetAux(busyTokensRef, inspection);
   const nextBusyTokenRef = useRef(1);
   const prevOnlineIdsRef = useRef<Set<string>>(new Set());
   const prevAutoAlignIdsRef = useRef<Set<string>>(new Set());
@@ -192,6 +204,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     hydratedFreshIdsRef.current.clear();
     lastInspectedSourceSigRef.current = "";
     clearSharedInspections();
+    aux.latestInspections = {};
     setInspection({});
     setInspectStatus({});
     setHubDirectory((prev) => {
@@ -216,14 +229,10 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     prevAutoAlignIdsRef.current.clear();
     lastInspectedSourceSigRef.current = "";
     busyTokensRef.current = {};
-    const emptyDir: HubDirectoryState = {
-      supported: false,
-      self: null,
-      hosts: [],
-      hubSource: null,
-    };
+    const emptyDir = initialDirectory(null);
     hubDirectoryRef.current = emptyDir;
     setCache({});
+    aux.latestInspections = {};
     setInspection({});
     setInspectStatus({});
     updateConfirmedAnchors({});
@@ -246,21 +255,6 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
 
   const hubHosts = buildHubHosts(hubDirectory);
   hubHostsRef.current = hubHosts;
-
-  async function inspectAllOnlineHosts(silent = true): Promise<void> {
-    const targets = hubHostsRef.current
-      .filter((h) => h.status === "online" && h.hasRealServerId && !h.autoAligning)
-      .map((h) => ({ serverId: h.serverId, label: h.label }));
-    if (targets.length === 0) return;
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(4, targets.length) }, async () => {
-      while (cursor < targets.length) {
-        const next = targets[cursor++];
-        await inspectHostRef.current(next.serverId, next.label, silent);
-      }
-    });
-    await Promise.allSettled(workers);
-  }
 
   const handleHubSourceFromKit = useCallback((nextHubSource: HubSourceInfo) => {
     const prevSig = computeHubSourceSignature(hubDirectoryRef.current.hubSource);
@@ -285,7 +279,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
       // Defer to a microtask so any Save & Sync host push acquires busyTokensRef first.
       void Promise.resolve().then(() => {
         if (hubDirectoryRef.current.supported) {
-          void inspectAllOnlineHosts(true);
+          void inspectAllOnlineHosts(hubHostsRef.current, inspectHostRef);
         }
       });
     }
@@ -331,6 +325,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
   }
 
   const readContext = {
+    aux,
     activeRpcRef,
     rpc,
     tr,
@@ -361,16 +356,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
   useEffect(() => {
     const shared = getSharedHubDirectory();
     if (shared) {
-      setHubDirectory(
-        shared.supported
-          ? shared
-          : {
-              supported: false,
-              self: null,
-              hosts: [],
-              hubSource: null,
-            },
-      );
+      setHubDirectory(initialDirectory(shared));
       setHubLoaded(true);
       if (!shared.supported) {
         setObsSettledState(true);
@@ -419,10 +405,12 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
       });
     });
     const unsubHub = subscribeHubDirectoryUpdates((dir) => {
+      hubDirectoryRef.current = dir;
       setHubDirectory(dir);
       setHubLoaded(true);
       if (!dir.supported) {
         setCache({});
+        aux.latestInspections = {};
         setInspection({});
         setInspectStatus({});
         setObsSettledState(true);
@@ -507,7 +495,10 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     }
   }, [managedHost, hostSignature]);
 
-  const fleetCatalog = useMemo(() => aggregateFleetCatalog(inspection), [inspection]);
+  const excludedServerIds = catalogExcludedServerIds(policy);
+  const fleetCatalog = useMemo(() => aggregateFleetCatalog(inspection, {
+    eligibleServerIds: computeEligibleCatalogServerIds(hubDirectory, excludedServerIds),
+  }), [inspection, hubDirectory, excludedServerIds]);
 
   function clearHostRoleOverride(serverId: string, profileId: string) {
     updateOverrides((old) => {
@@ -596,35 +587,16 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     setAddHostError(null);
   }
 
-  async function submitAddHost(hubAutoPush: boolean) {
-    const translate = tr();
-    const conn = addHostConnection.trim();
-    if (!conn) {
-      setAddHostError(translate("devices.addDeviceEmptyError"));
-      return;
-    }
-    setAddHostSaving(true);
-    setAddHostError(null);
-    try {
-      const added = await rpc(hubHostsAddRpc, {
-        connection: conn,
-        ...(addHostLabel.trim() ? { label: addHostLabel.trim() } : {}),
-      });
-      const addedName = added?.label || addHostLabel.trim() || translate("devices.addDeviceDefaultName");
-      closeAddHostModal();
-      optionsRef.current.toast.show(
-        hubAutoPush
-          ? translate("devices.addDeviceSuccessAuto", { name: addedName })
-          : translate("devices.addDeviceSuccess", { name: addedName }),
-      );
-      await refreshHubDirectory(false);
-      await refreshObservations(true);
-    } catch (e) {
-      setAddHostError(localizeServerMessage(caughtMessage(e), "devices.addDeviceFailed", translate));
-    } finally {
-      setAddHostSaving(false);
-    }
-  }
+  const submitAddHost = (hubAutoPush: boolean) => submitAddHostOp({
+    ...readContext,
+    addHostConnection,
+    addHostLabel,
+    setAddHostError,
+    setAddHostSaving,
+    closeAddHostModal,
+    refreshHubDirectory,
+    refreshObservations,
+  }, hubAutoPush);
 
   async function removeHubHost(registrationId: string, label: string, serverId?: string) {
     const translate = tr();
@@ -644,6 +616,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
       for (const key of keysToClean) {
         inspectSeq[key] = (inspectSeq[key] ?? 0) + 1;
         delete lastRevSeen[key];
+        delete aux.latestInspections[key];
         hydratedFreshIdsRef.current.delete(key);
         clearSharedInspections(key);
       }
@@ -807,6 +780,8 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     initialObsFetching,
     hubHosts,
     fleetCatalog,
+    refreshHostModels: refreshHostModelsOp.bind(null, readContext),
+    refreshFleetModels: refreshFleetModelsOp.bind(null, readContext),
     addHostOpen,
     setAddHostOpen,
     addHostLabel,
@@ -820,7 +795,7 @@ export function useFleetController({ rpc, policy, toast, t, locale }: UseFleetCo
     publishInFlightRef,
     inspectHostRef,
     setAnchorPromptChecker: (fn: ((serverId: string) => boolean) | null) => {
-      getFleetAux(busyTokensRef).canShowInteractiveAnchor = fn;
+      aux.canShowInteractiveAnchor = fn;
     },
     handleHubSourceFromKit,
     resetInspectionsForSourceChange,

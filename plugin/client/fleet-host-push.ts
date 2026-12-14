@@ -39,16 +39,24 @@ import { observationSyncFingerprint } from "./fleet-controller-model.ts";
 type Setter<T> = Dispatch<SetStateAction<T>>;
 
 interface FleetRuntimeAux {
+  latestInspections: Record<string, LiveHostInspection | undefined>;
   inFlightPushes: Record<string, Promise<HostPushResult> | undefined>;
   canShowInteractiveAnchor: ((serverId: string) => boolean) | null;
 }
 
 const FLEET_RUNTIME_AUX = new WeakMap<object, FleetRuntimeAux>();
 
-export function getFleetAux(key: object): FleetRuntimeAux {
+export function getFleetAux(
+  key: object,
+  initialInspections: Record<string, LiveHostInspection> = {},
+): FleetRuntimeAux {
   let aux = FLEET_RUNTIME_AUX.get(key);
   if (!aux) {
-    aux = { inFlightPushes: {}, canShowInteractiveAnchor: null };
+    aux = {
+      latestInspections: { ...initialInspections },
+      inFlightPushes: {},
+      canShowInteractiveAnchor: null,
+    };
     FLEET_RUNTIME_AUX.set(key, aux);
   }
   return aux;
@@ -550,6 +558,7 @@ async function executePush(ctx: PushContext, request: StartedPush): Promise<Host
     pushed?.inspection && readHostInspection(pushed.inspection, pushed.inspection.inspectedAt);
   if (inspection) {
     ctx.inspectSeq[serverId] = (ctx.inspectSeq[serverId] ?? 0) + 1;
+    getFleetAux(ctx.busyTokensRef).latestInspections[serverId] = inspection;
     ctx.setInspection((old) => ({ ...old, [serverId]: inspection }));
     ctx.setInspectStatus((old) => ({ ...old, [serverId]: { state: "ready" } }));
     publishSharedInspection(

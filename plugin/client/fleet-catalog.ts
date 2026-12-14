@@ -10,6 +10,9 @@ import type { KitProfile } from './kit-model.ts';
 const defaultZhTranslator = createStaticTranslator('zh-CN');
 
 export interface FleetCatalogModel {
+  availableHostCount?: number;
+  observedHostCount?: number;
+  availableHostIds?: readonly string[];
   id: string;
   label?: string;
   description?: string;
@@ -19,6 +22,8 @@ export interface FleetCatalogModel {
 }
 
 export interface FleetProviderMeta {
+  latestFetchedAt?: string | null;
+  latestInspectedAt?: string | null;
   id: string;
   label: string;
   availableHostCount: number;
@@ -36,6 +41,7 @@ export interface FleetCatalogAggregate {
 }
 
 type ModelAcc = {
+  hostIds: Set<string>;
   label?: string;
   description?: string;
   isDefault?: boolean;
@@ -50,15 +56,18 @@ type ProviderAcc = {
   defaultModeId: string | null;
   defaultModeFromAvailable: boolean;
   modeMap: Map<string, ProviderModeOption>;
-  hasCatalogEntry: boolean;
+  models?: Map<string, ModelAcc>;
+  latestFetchedAt: string | null;
+  latestInspectedAt: string | null;
 };
 
-function mergeModel(modelMap: Map<string, ModelAcc>, m: ModelCandidate) {
+function mergeModel(modelMap: Map<string, ModelAcc>, m: ModelCandidate, serverId: string) {
   let acc = modelMap.get(m.id);
   if (!acc) {
-    acc = { thinkMap: new Map() };
+    acc = { thinkMap: new Map(), hostIds: new Set() };
     modelMap.set(m.id, acc);
   }
+  acc.hostIds.add(serverId);
   if (!acc.label && typeof m.label === 'string' && m.label.trim()) {
     acc.label = m.label.trim();
   }
@@ -82,115 +91,117 @@ function mergeModel(modelMap: Map<string, ModelAcc>, m: ModelCandidate) {
   }
 }
 
-export function aggregateFleetCatalog(
-  inspections: Record<string, LiveHostInspection | undefined>,
-): FleetCatalogAggregate {
-  const providerModelMap = new Map<string, Map<string, ModelAcc>>();
-  const providerMetaMap = new Map<string, ProviderAcc>();
-  let inspectedHostCount = 0;
+function latestTime(current: string | null, candidate?: string | null): string | null {
+  if (!candidate) return current;
+  const time = Date.parse(candidate);
+  return time > (current ? Date.parse(current) : -Infinity) ? candidate : current;
+}
 
-  const ensureProviderMeta = (providerId: string, explicitLabel?: string): ProviderAcc => {
-    let acc = providerMetaMap.get(providerId);
-    if (!acc) {
-      acc = {
-        id: providerId,
-        label: formatProviderLabel(providerId, explicitLabel),
-        availableHostCount: 0,
-        totalHostCount: 0,
-        defaultModeId: null,
-        defaultModeFromAvailable: false,
-        modeMap: new Map(),
-        hasCatalogEntry: false,
-      };
-      providerMetaMap.set(providerId, acc);
-    } else if (
-      explicitLabel &&
-      explicitLabel.trim() &&
-      explicitLabel.trim() !== providerId &&
-      acc.label === providerId
-    ) {
-      acc.label = explicitLabel.trim();
-    }
-    return acc;
-  };
+function ensureProviderMeta(
+  providers: Map<string, ProviderAcc>,
+  id: string,
+  inspectedAt: string,
+  label?: string,
+): ProviderAcc {
+  let acc = providers.get(id);
+  if (!acc) {
+    acc = {
+      id,
+      label: formatProviderLabel(id, label),
+      availableHostCount: 0,
+      totalHostCount: 0,
+      defaultModeId: null,
+      defaultModeFromAvailable: false,
+      modeMap: new Map(),
+      latestFetchedAt: null,
+      latestInspectedAt: null,
+    };
+    providers.set(id, acc);
+  } else if (label?.trim() && acc.label === id) {
+    acc.label = label.trim();
+  }
+  acc.latestInspectedAt = latestTime(acc.latestInspectedAt, inspectedAt);
+  return acc;
+}
 
-  for (const live of Object.values(inspections)) {
-    if (!live) continue;
-    inspectedHostCount++;
-    const hostSeenProviders = new Set<string>();
-
-    for (const p of live.providers ?? []) {
-      if (!p?.id) continue;
-      hostSeenProviders.add(p.id);
-      const acc = ensureProviderMeta(p.id, p.label);
+function ingestHostProviders(providers: Map<string, ProviderAcc>, live: LiveHostInspection) {
+  const seen = new Set<string>();
+  for (const p of live.providers ?? []) {
+    if (!p?.id) continue;
+    const acc = ensureProviderMeta(providers, p.id, live.inspectedAt, p.label);
+    acc.latestFetchedAt = latestTime(acc.latestFetchedAt, p.fetchedAt);
+    if (!seen.has(p.id)) {
+      seen.add(p.id);
       acc.totalHostCount++;
-      if (p.available) {
-        acc.availableHostCount++;
-      }
-      if (p.defaultModeId) {
-        if (!acc.defaultModeId || (p.available && !acc.defaultModeFromAvailable)) {
-          acc.defaultModeId = p.defaultModeId;
-          acc.defaultModeFromAvailable = Boolean(p.available);
-        }
-      }
-      for (const mode of p.modes ?? []) {
-        if (mode?.id && !acc.modeMap.has(mode.id)) {
-          acc.modeMap.set(mode.id, {
-            id: mode.id,
-            label: mode.label || mode.id,
-            ...(mode.description ? { description: mode.description } : {}),
-          });
-        }
-      }
+      if (p.available) acc.availableHostCount++;
     }
-
-    if (live.catalog) {
-      for (const [provider, models] of Object.entries(live.catalog)) {
-        if (!provider || !Array.isArray(models)) continue;
-        const meta = ensureProviderMeta(provider);
-        meta.hasCatalogEntry = true;
-        if (!hostSeenProviders.has(provider)) {
-          meta.totalHostCount++;
-          meta.availableHostCount++;
-        }
-        let modelMap = providerModelMap.get(provider);
-        if (!modelMap) {
-          modelMap = new Map();
-          providerModelMap.set(provider, modelMap);
-        }
-        for (const m of models) {
-          if (m?.id) mergeModel(modelMap, m);
-        }
+    if (p.defaultModeId && (!acc.defaultModeId || (p.available && !acc.defaultModeFromAvailable))) {
+      acc.defaultModeId = p.defaultModeId;
+      acc.defaultModeFromAvailable = Boolean(p.available);
+    }
+    for (const mode of p.modes ?? []) {
+      if (mode?.id && !acc.modeMap.has(mode.id)) {
+        acc.modeMap.set(mode.id, {
+          id: mode.id,
+          label: mode.label || mode.id,
+          ...(mode.description ? { description: mode.description } : {}),
+        });
       }
     }
   }
+  return seen;
+}
 
-  const providers = [...providerMetaMap.values()]
-    .filter((p) => p.availableHostCount > 0 || p.hasCatalogEntry)
+function ingestHostCatalog(
+  providers: Map<string, ProviderAcc>,
+  live: LiveHostInspection,
+  serverId: string,
+  seen: ReadonlySet<string>,
+) {
+  for (const [provider, models] of Object.entries(live.catalog ?? {})) {
+    if (!provider || !Array.isArray(models)) continue;
+    const meta = ensureProviderMeta(providers, provider, live.inspectedAt);
+    if (!seen.has(provider)) {
+      meta.totalHostCount++;
+      meta.availableHostCount++;
+    }
+    meta.models ??= new Map();
+    for (const m of models) {
+      if (m?.id) mergeModel(meta.models, m, serverId);
+    }
+  }
+}
+
+function buildAggregatedCatalog(
+  providerMap: Map<string, ProviderAcc>,
+  inspectedHostCount: number,
+): FleetCatalogAggregate {
+  const providers = [...providerMap.values()]
+    .filter((p) => p.availableHostCount > 0 || p.models)
     .map((p) => p.id)
     .sort();
-
   const modelsByProvider: Record<string, FleetCatalogModel[]> = {};
   for (const provider of providers) {
-    const modelMap = providerModelMap.get(provider);
-    modelsByProvider[provider] = modelMap
-      ? [...modelMap.entries()]
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([id, acc]) => ({
-            id,
-            ...(acc.label ? { label: acc.label } : {}),
-            ...(acc.description ? { description: acc.description } : {}),
-            ...(acc.isDefault ? { isDefault: true } : {}),
-            ...(acc.defaultThinkingOptionId
-              ? { defaultThinkingOptionId: acc.defaultThinkingOptionId }
-              : {}),
-            thinkingOptions: [...acc.thinkMap.values()],
-          }))
-      : [];
+    const meta = providerMap.get(provider)!;
+    modelsByProvider[provider] = [...(meta.models ?? [])]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([id, acc]) => ({
+        id,
+        ...(acc.label ? { label: acc.label } : {}),
+        ...(acc.description ? { description: acc.description } : {}),
+        ...(acc.isDefault ? { isDefault: true } : {}),
+        ...(acc.defaultThinkingOptionId
+          ? { defaultThinkingOptionId: acc.defaultThinkingOptionId }
+          : {}),
+        thinkingOptions: [...acc.thinkMap.values()],
+        availableHostCount: acc.hostIds.size,
+        observedHostCount: Math.max(meta.availableHostCount, acc.hostIds.size),
+        availableHostIds: [...acc.hostIds],
+      }));
   }
 
   const providerDetails: Record<string, FleetProviderMeta> = {};
-  for (const [pid, acc] of providerMetaMap.entries()) {
+  for (const [pid, acc] of providerMap) {
     providerDetails[pid] = {
       id: pid,
       label: acc.label,
@@ -198,11 +209,27 @@ export function aggregateFleetCatalog(
       totalHostCount: acc.totalHostCount,
       defaultModeId: acc.defaultModeId,
       modes: [...acc.modeMap.values()],
-      modelCount: modelsByProvider[pid]?.length ?? 0,
+      modelCount: acc.models?.size ?? 0,
+      latestFetchedAt: acc.latestFetchedAt,
+      latestInspectedAt: acc.latestInspectedAt,
     };
   }
-
   return { providers, providerDetails, inspectedHostCount, modelsByProvider };
+}
+
+export function aggregateFleetCatalog(
+  inspections: Record<string, LiveHostInspection | undefined>,
+  options?: { eligibleServerIds?: ReadonlySet<string> },
+): FleetCatalogAggregate {
+  const providers = new Map<string, ProviderAcc>();
+  let inspectedHostCount = 0;
+  for (const [serverId, live] of Object.entries(inspections)) {
+    if (!live || (options?.eligibleServerIds && !options.eligibleServerIds.has(serverId))) continue;
+    inspectedHostCount++;
+    const seen = ingestHostProviders(providers, live);
+    ingestHostCatalog(providers, live, serverId, seen);
+  }
+  return buildAggregatedCatalog(providers, inspectedHostCount);
 }
 
 export function isModelConfigAvailableOnHost(

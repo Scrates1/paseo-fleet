@@ -13,10 +13,11 @@ interface ProviderQuery {
 }
 
 interface RemoteProviders {
+  refresh?(options?: ProviderQuery & { providers?: string[] }): Promise<unknown>;
   snapshot?(options?: ProviderQuery): Promise<unknown>;
   waitForReady?(options?: ProviderQuery & { timeoutMs?: number }): Promise<unknown>;
   listAvailable(options?: { requestId?: string }): Promise<{ providers?: unknown[]; error?: unknown }>;
-  listModels(provider: string, options?: ProviderQuery): Promise<{ models?: unknown; error?: unknown }>;
+  listModels(provider: string, options?: ProviderQuery): Promise<{ models?: unknown; error?: unknown; fetchedAt?: unknown }>;
   listModes?(provider: string, options?: ProviderQuery): Promise<unknown>;
 }
 

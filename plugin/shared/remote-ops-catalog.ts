@@ -1,5 +1,12 @@
 import type { RemoteApi } from "./remote-api.ts";
-import type { InspectHostOptions, ProviderCatalogEntry, ModelCandidate, ModelThinkingOption, ProviderModeOption } from "./remote-ops-types.ts";
+import type {
+  CatalogRefreshOutcome,
+  InspectHostOptions,
+  ProviderCatalogEntry,
+  ModelCandidate,
+  ModelThinkingOption,
+  ProviderModeOption,
+} from "./remote-ops-types.ts";
 import { formatProviderLabel, normalizeOptionalModeId } from "./remote-ops-models.ts";
 
 type ProviderFields = Record<string, unknown>;
@@ -167,12 +174,31 @@ function sortProviders(entries: ProviderCatalogEntry[]): ProviderCatalogEntry[] 
   });
 }
 
+function normalizeFetchedAt(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  return typeof value === "string" ? value.trim() || undefined : undefined;
+}
+
+function fetchedAtField(value: unknown, fallback?: unknown) {
+  const primary = normalizeFetchedAt(value);
+  const fetchedAt = primary === undefined ? normalizeFetchedAt(fallback) : primary;
+  return fetchedAt === undefined ? {} : { fetchedAt };
+}
+
+interface ProviderProbe {
+  ok: boolean;
+  models: ModelCandidate[];
+  modes: ProviderModeOption[];
+  error: string | null;
+  fetchedAt?: string | null;
+}
+
 async function querySingleProviderModelsAndModes(
   api: RemoteApi,
   providerId: string,
   timeoutMs: number,
   fallbackModes: ProviderModeOption[],
-): Promise<{ ok: boolean; models: ModelCandidate[]; modes: ProviderModeOption[]; error: string | null }> {
+): Promise<ProviderProbe> {
   const modesPromise =
     typeof api.providers.listModes === "function"
       ? withTimeout(
@@ -208,11 +234,13 @@ async function querySingleProviderModelsAndModes(
       ok: false,
       models: [],
       modes,
+      ...fetchedAtField(value?.fetchedAt),
       error: sanitizeProviderError(value?.error) ?? "Provider unavailable",
     };
   }
   return {
     ok: true,
+    ...fetchedAtField(value.fetchedAt),
     models: normalizeModelList(value.models),
     modes,
     error: null,
@@ -226,18 +254,29 @@ function extractSnapshotEntries(payload: unknown): ProviderFields[] | null {
   return null;
 }
 
-type SnapshotDiscoveryLimits = Required<
+type DiscoveryLimits = Required<
   Pick<InspectHostOptions, "snapshotTimeoutMs" | "loadingWaitMs" | "perProviderTimeoutMs" | "concurrency">
->;
+> & { deadline?: number; shortRead?: boolean };
+
+// Recompute for every RPC, including each new batch of provider probes. A zero
+// timeout disables withTimeout, so never start a request on an expired budget.
+function boundedMs(ms: number, deadline?: number): number {
+  if (deadline === undefined) return ms;
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw Error("Provider discovery timed out");
+  return Math.min(remaining, Number.isFinite(ms) && ms > 0 ? ms : remaining);
+}
 
 async function snapshotCatalog(
   api: RemoteApi,
   neededProviders: ReadonlySet<string>,
-  { snapshotTimeoutMs, loadingWaitMs, perProviderTimeoutMs, concurrency }: SnapshotDiscoveryLimits,
+  limits: DiscoveryLimits,
 ) {
+  const { snapshotTimeoutMs, loadingWaitMs, deadline } = limits;
+  const initialTimeout = boundedMs(snapshotTimeoutMs, deadline);
   const initialSnap = await withTimeout(
     Promise.resolve().then(() => api.providers.snapshot!()),
-    snapshotTimeoutMs,
+    initialTimeout,
     "providers.snapshot",
   );
   let rawEntries = extractSnapshotEntries(initialSnap);
@@ -245,28 +284,45 @@ async function snapshotCatalog(
   const hasLoading = (list: ProviderFields[]) =>
     list.some((e) => e && e.enabled !== false && e.status === "loading");
   let usedWaitForReady = false;
-  if (hasLoading(rawEntries) && typeof api.providers.waitForReady === "function") {
+  if (!limits.shortRead && hasLoading(rawEntries) && typeof api.providers.waitForReady === "function") {
     usedWaitForReady = true;
     try {
+      const waitMs = loadingWaitMs === 0 ? 0 : boundedMs(loadingWaitMs, deadline);
+      const waitTimeout = boundedMs(waitMs + 500, deadline);
       const readySnap = await withTimeout(
-        Promise.resolve().then(() => api.providers.waitForReady!({ timeoutMs: loadingWaitMs })),
-        loadingWaitMs + 500,
+        Promise.resolve().then(() => api.providers.waitForReady!({ timeoutMs: waitMs })),
+        waitTimeout,
         "providers.waitForReady",
       );
       const readyEntries = extractSnapshotEntries(readySnap);
       if (readyEntries) rawEntries = readyEntries;
     } catch {
       // Harvest any providers that finished warming up during the wait window.
+      const retryTimeout = boundedMs(Math.min(3_000, snapshotTimeoutMs), deadline);
       const refreshed = await withTimeout(
         Promise.resolve().then(() => api.providers.snapshot!()),
-        Math.min(3_000, snapshotTimeoutMs),
+        retryTimeout,
         "providers.snapshot(refresh)",
       ).catch(() => null);
       const refreshedEntries = extractSnapshotEntries(refreshed);
       if (refreshedEntries) rawEntries = refreshedEntries;
     }
   }
-  return catalogFromEntries(api, rawEntries, neededProviders, usedWaitForReady, { concurrency, perProviderTimeoutMs });
+  return catalogFromEntries(api, rawEntries, neededProviders, usedWaitForReady, limits);
+}
+
+function needsProbe(raw: ProviderFields, probeLoading: boolean, refreshing: boolean): boolean {
+  if (raw.enabled === false) return false;
+  const status = normalizeProviderStatus(raw.status, false, Boolean(raw.error));
+  if (status === "loading") return probeLoading;
+  if (refreshing && raw.error) return false;
+  return status === "ready" && !Array.isArray(raw.models);
+}
+
+// A probe can resolve a warming provider, but an empty list or timed-out
+// query during refresh does not establish that the provider is ready.
+function stillWarming(raw: ProviderFields, probe: ProviderProbe): boolean {
+  return raw.status === "loading" && (probe.ok ? probe.models.length === 0 : timedOut(probe.error));
 }
 
 async function catalogFromEntries(
@@ -274,7 +330,7 @@ async function catalogFromEntries(
   rawEntries: ProviderFields[],
   neededProviders: ReadonlySet<string>,
   usedWaitForReady: boolean,
-  { concurrency, perProviderTimeoutMs }: Pick<SnapshotDiscoveryLimits, "concurrency" | "perProviderTimeoutMs">,
+  { concurrency, perProviderTimeoutMs, deadline }: DiscoveryLimits,
 ) {
   const deduped = new Map<string, ProviderFields>();
   for (const entry of rawEntries) {
@@ -284,34 +340,26 @@ async function catalogFromEntries(
 
   const entriesToQuery: Array<{ pid: string; raw: ProviderFields }> = [];
   for (const [pid, raw] of deduped.entries()) {
-    const enabled = raw.enabled !== false;
-    if (!enabled) continue;
-    const status = normalizeProviderStatus(raw.status, false, Boolean(raw.error));
-    const missingModelsOnReady = status === "ready" && !Array.isArray(raw.models);
-    const stillLoadingToProbe =
-      status === "loading" && (!usedWaitForReady || neededProviders.has(pid));
-    if (missingModelsOnReady || stillLoadingToProbe) {
+    if (needsProbe(raw, !usedWaitForReady || neededProviders.has(pid), deadline !== undefined)) {
       entriesToQuery.push({ pid, raw });
     }
   }
 
-  const probedMap = new Map<
-    string,
-    { ok: boolean; models: ModelCandidate[]; modes: ProviderModeOption[]; error: string | null }
-  >();
+  const probedMap = new Map<string, ProviderProbe>();
   if (entriesToQuery.length > 0) {
     const probedResults = await runWithConcurrency(entriesToQuery, concurrency, async ({ pid, raw }) => {
       const fallbackModes = normalizeModesList(raw.modes);
       const res = await querySingleProviderModelsAndModes(
         api,
         pid,
-        Math.min(perProviderTimeoutMs, 6_000),
+        boundedMs(Math.min(perProviderTimeoutMs, 6_000), deadline),
         fallbackModes,
       );
+      if (deadline !== undefined && stillWarming(raw, res)) return { pid, res: undefined };
       return { pid, res };
     });
     for (const item of probedResults) {
-      probedMap.set(item.pid, item.res);
+      if (item.res) probedMap.set(item.pid, item.res);
     }
   }
 
@@ -354,6 +402,7 @@ async function catalogFromEntries(
     }
     providers.push({
       id: pid,
+      ...fetchedAtField(raw.fetchedAt),
       label,
       available: isAvailable,
       status,
@@ -368,30 +417,9 @@ async function catalogFromEntries(
   return { catalog, providers: sortProviders(providers) };
 }
 
-export async function discoverProvidersAndCatalog(
-  api: RemoteApi,
-  neededProviders: ReadonlySet<string>,
-  options?: InspectHostOptions,
-): Promise<{ catalog: Record<string, ModelCandidate[]>; providers: ProviderCatalogEntry[] }> {
-  if (options?.cachedCatalog) {
-    return options.cachedCatalog;
-  }
-  const snapshotTimeoutMs = options?.snapshotTimeoutMs ?? 10_000;
-  const loadingWaitMs = options?.loadingWaitMs ?? 4_000;
-  const perProviderTimeoutMs = options?.perProviderTimeoutMs ?? 8_000;
-  const concurrency = options?.concurrency ?? 4;
-
-  if (api.providers.snapshot) {
-    try {
-      const snapshot = await snapshotCatalog(api, neededProviders, {
-        snapshotTimeoutMs, loadingWaitMs, perProviderTimeoutMs, concurrency,
-      });
-      if (snapshot) return snapshot;
-    } catch {
-      // Older daemons may expose snapshot without implementing it.
-    }
-  }
-  // Path B: Fallback to listAvailable() + concurrent listModels()/listModes() across ALL available providers
+async function fallbackCatalog(api: RemoteApi, limits: DiscoveryLimits) {
+  const { concurrency, perProviderTimeoutMs, deadline } = limits;
+  const snapshotTimeoutMs = boundedMs(limits.snapshotTimeoutMs, deadline);
   const availability = await withTimeout(
     Promise.resolve().then(() => api.providers.listAvailable()),
     snapshotTimeoutMs,
@@ -419,6 +447,7 @@ export async function discoverProvidersAndCatalog(
       const status = normalizeProviderStatus(raw.status, false, Boolean(error));
       providers.push({
         id: pid,
+        ...fetchedAtField(raw.fetchedAt),
         label: formatProviderLabel(pid, raw.label ?? raw.displayName),
         available: false,
         status,
@@ -434,7 +463,8 @@ export async function discoverProvidersAndCatalog(
 
   const queried = await runWithConcurrency(availableItems, concurrency, async ({ pid, raw }) => {
     const fallbackModes = normalizeModesList(raw.modes);
-    const res = await querySingleProviderModelsAndModes(api, pid, perProviderTimeoutMs, fallbackModes);
+    const timeoutMs = boundedMs(perProviderTimeoutMs, deadline);
+    const res = await querySingleProviderModelsAndModes(api, pid, timeoutMs, fallbackModes);
     return { pid, raw, res };
   });
 
@@ -442,34 +472,131 @@ export async function discoverProvidersAndCatalog(
     const label = formatProviderLabel(pid, raw.label ?? raw.displayName);
     const defaultModeId = normalizeOptionalModeId(raw.defaultModeId ?? raw.defaultMode);
     const source = raw.source === "builtin" || raw.source === "custom" ? raw.source : undefined;
-    if (res.ok) {
-      catalog[pid] = res.models;
-      providers.push({
-        id: pid,
-        label,
-        available: true,
-        status: "ready",
-        enabled: true,
-        ...(source ? { source } : {}),
-        defaultModeId,
-        modes: res.modes,
-        modelCount: res.models.length,
-      });
-    } else {
-      providers.push({
-        id: pid,
-        label,
-        available: false,
-        status: "error",
-        enabled: true,
-        ...(source ? { source } : {}),
-        defaultModeId,
-        modes: res.modes,
-        modelCount: 0,
-        ...(res.error ? { error: res.error } : {}),
-      });
-    }
+    if (res.ok) catalog[pid] = res.models;
+    providers.push({
+      id: pid,
+      ...fetchedAtField(res.fetchedAt, raw.fetchedAt),
+      label,
+      available: res.ok,
+      status: res.ok ? "ready" : "error",
+      enabled: true,
+      ...(source ? { source } : {}),
+      defaultModeId,
+      modes: res.modes,
+      modelCount: res.models.length,
+      ...(res.error ? { error: res.error } : {}),
+    });
   }
 
   return { catalog, providers: sortProviders(providers) };
+}
+
+type CatalogResult = NonNullable<InspectHostOptions["cachedCatalog"]> & {
+  refreshOutcome?: CatalogRefreshOutcome;
+};
+
+async function discoverCatalogWithLimits(
+  api: RemoteApi,
+  neededProviders: ReadonlySet<string>,
+  limits: DiscoveryLimits,
+): Promise<CatalogResult> {
+  if (api.providers.snapshot) {
+    try {
+      const snapshot = await snapshotCatalog(api, neededProviders, limits);
+      if (snapshot) return snapshot;
+    } catch (error) {
+      if (limits.shortRead) throw error;
+      // Older daemons may expose snapshot without implementing it.
+    }
+    if (limits.shortRead) return { catalog: {}, providers: [] };
+  }
+  return fallbackCatalog(api, limits);
+}
+
+export function normalizeRefreshProviders(providers?: string[]): string[] {
+  return [...new Set(providers?.map((id) => id.trim()).filter(Boolean))];
+}
+
+function errorMessage(error: unknown): string {
+  return isRecord(error) && typeof error.message === "string" ? error.message : String(error);
+}
+
+function timedOut(error: unknown): boolean {
+  return /timed out/i.test(errorMessage(error));
+}
+
+function unsupportedRefresh(error: unknown): boolean {
+  const code = isRecord(error) ? error.code : undefined;
+  if (code === -32601 || code === "METHOD_NOT_FOUND") return true;
+  const message = errorMessage(error);
+  return /unsupported|not supported|not implemented|unknown (?:rpc|method)/i.test(message) ||
+    /(?:rpc|method|providers\.refresh).*(?:not found|unavailable|not available|not a function)/i.test(message);
+}
+
+async function invokeProviderRefresh(
+  api: RemoteApi,
+  providers: string[],
+  timeoutMs: number,
+): Promise<CatalogRefreshOutcome> {
+  if (typeof api.providers.refresh !== "function") return "snapshot_only";
+  try {
+    const result = await withTimeout(
+      Promise.resolve().then(() => api.providers.refresh!({ providers })),
+      timeoutMs,
+      "providers.refresh",
+    );
+    return isRecord(result) && result.acknowledged === false ? "snapshot_only" : "refreshed";
+  } catch (error) {
+    if (timedOut(error)) return "timeout";
+    return unsupportedRefresh(error) ? "snapshot_only" : "provider_error";
+  }
+}
+
+function classifyRefreshedOutcome(ids: string[], providers: ProviderCatalogEntry[]): CatalogRefreshOutcome {
+  const requested = ids.map((id) => providers.find((entry) => entry.id === id));
+  if (requested.some((entry) => entry?.status === "loading")) return "timeout";
+  if (requested.some((entry) => !entry || entry.status === "error" || entry.error)) return "provider_error";
+  // Disabled and unconfigured providers are valid results on heterogeneous hosts.
+  return "refreshed";
+}
+
+export async function discoverProvidersAndCatalog(
+  api: RemoteApi,
+  neededProviders: ReadonlySet<string>,
+  options: InspectHostOptions = {},
+): Promise<CatalogResult> {
+  const ids = normalizeRefreshProviders(options.refreshProviders);
+  const limits: DiscoveryLimits = {
+    snapshotTimeoutMs: options.snapshotTimeoutMs ?? 10_000,
+    loadingWaitMs: options.loadingWaitMs ?? 4_000,
+    perProviderTimeoutMs: options.perProviderTimeoutMs ?? 8_000,
+    concurrency: options.concurrency ?? 4,
+  };
+  if (!ids.length) {
+    return options.cachedCatalog ?? discoverCatalogWithLimits(api, neededProviders, limits);
+  }
+
+  const totalBudgetMs = 22_000;
+  const deadline = Date.now() + totalBudgetMs;
+  const refreshTimeoutMs = Math.min(options.refreshTimeoutMs ?? 12_000, totalBudgetMs - 4_000);
+  const outcome = await invokeProviderRefresh(api, ids, Math.max(1, refreshTimeoutMs) || 1);
+  const shortRead = outcome === "timeout" || outcome === "provider_error";
+  const remainingMs = Math.max(1_000, deadline - Date.now());
+  const readLimit = shortRead ? Math.min(1_500, remainingMs) : remainingMs;
+  const needed = new Set([...neededProviders, ...ids]);
+  try {
+    const result = await discoverCatalogWithLimits(api, needed, {
+      ...limits,
+      deadline,
+      shortRead,
+      snapshotTimeoutMs: Math.min(limits.snapshotTimeoutMs, readLimit),
+      loadingWaitMs: shortRead ? 0 : Math.min(limits.loadingWaitMs, remainingMs),
+      perProviderTimeoutMs: shortRead ? readLimit : Math.min(limits.perProviderTimeoutMs, remainingMs),
+    });
+    const refreshOutcome = outcome === "refreshed" ? classifyRefreshedOutcome(ids, result.providers) : outcome;
+    return { ...result, refreshOutcome };
+  } catch (error) {
+    const refreshOutcome = shortRead ? outcome : timedOut(error) ? "timeout" : "provider_error";
+    return { catalog: {}, providers: [], refreshOutcome };
+  }
 }

@@ -642,7 +642,11 @@ export const hubHostsRemoveRpc = defineRpc({
 });
 export const hubInspectRpc = defineRpc({
   name: "paseoshared.hub.inspect",
-  input: z.object({ targetServerId: id, label: z.string().max(128).optional() }),
+  input: z.object({
+    targetServerId: id,
+    label: z.string().max(128).optional(),
+    refreshProviders: z.array(z.string().trim().min(1).max(128)).min(1).max(16).optional(),
+  }),
   output: HubInspectOutputSchema,
 });
 export const hubPushRpc = defineRpc({

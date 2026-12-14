@@ -1285,3 +1285,170 @@ test("P7 safe terminal.refresh() throttle caps poll refresh calls, preserves i=0
     coordinator.clear();
   }
 });
+
+test("provider timestamps come only from the snapshot or fallback RPCs, including explicit null", async (t) => {
+  const { api, coordinator } = pushFixture();
+  t.after(() => coordinator.clear());
+  const fetchedAt = "2025-02-01T08:00:00Z";
+  const entries = [
+    { provider: "codex", fetchedAt: " " + fetchedAt + " " },
+    { provider: "fresh", fetchedAt: null },
+    { provider: "blank", fetchedAt: "  " },
+    { provider: "invalid", fetchedAt: 123 },
+    { provider: "absent" },
+  ];
+  api.providers.snapshot = async () => ({
+    entries: entries.map((p) => ({ ...p, status: "ready", models: [] })),
+  });
+  const snap = await inspectHostViaRpc(api, []);
+  const byId = new Map(snap.providers.map((p) => [p.id, p]));
+  assert.equal(byId.get("codex")?.fetchedAt, fetchedAt);
+  assert.equal(byId.get("fresh")?.fetchedAt, null);
+  for (const id of ["blank", "invalid", "absent"]) assert.equal(Object.hasOwn(byId.get(id)!, "fetchedAt"), false);
+
+  delete api.providers.snapshot;
+  api.providers.listAvailable = async () => ({
+    providers: entries.map((p) => ({ ...p, available: p.provider !== "fresh" })),
+  });
+  api.providers.listModels = async (id: string) =>
+    id === "blank" ? { models: [], fetchedAt: " " + fetchedAt } : { models: [] };
+  const fallback = await inspectHostViaRpc(api, []);
+  const legacy = new Map(fallback.providers.map((p) => [p.id, p]));
+  assert.equal(legacy.get("codex")?.fetchedAt, fetchedAt);
+  assert.equal(legacy.get("fresh")?.fetchedAt, null);
+  assert.equal(legacy.get("blank")?.fetchedAt, fetchedAt);
+  assert.equal(Object.hasOwn(legacy.get("absent")!, "fetchedAt"), false);
+});
+
+test("manual refresh bypasses the cache and probes unsaved providers after waitForReady", async (t) => {
+  const { api, coordinator } = pushFixture();
+  t.after(() => coordinator.clear());
+  const refreshes: unknown[] = [];
+  const queries: string[] = [];
+  api.providers.refresh = async (options: unknown) => {
+    refreshes.push(options);
+    return { acknowledged: true };
+  };
+  api.providers.snapshot = api.providers.waitForReady = async () => ({
+    entries: ["codex", "other"].map((provider) => ({ provider, status: "loading" })),
+  });
+  api.providers.listModels = async (id: string) => {
+    queries.push(id);
+    return { models: [{ id: "new-model" }] };
+  };
+  const cachedCatalog = { catalog: {}, providers: [] };
+  for (const refreshProviders of [undefined, [], [" ", ""]]) {
+    const normal = await inspectHostViaRpc(api, [], [], { refreshProviders, cachedCatalog });
+    assert.equal(normal.catalog, cachedCatalog.catalog);
+    assert.equal(Object.hasOwn(normal, "refreshOutcome"), false);
+  }
+  const inspected = await inspectHostViaRpc(api, [], [], {
+    refreshProviders: [" codex ", "", "codex"],
+    cachedCatalog,
+  });
+  assert.deepEqual(refreshes, [{ providers: ["codex"] }]);
+  assert.deepEqual(queries, ["codex"]);
+  assert.equal(inspected.refreshOutcome, "refreshed");
+  assert.equal(inspected.catalog.codex[0].id, "new-model");
+});
+
+test("old or declining daemons return snapshot_only and ordinary provider failures stay distinct", async (t) => {
+  const { api, coordinator } = pushFixture();
+  t.after(() => coordinator.clear());
+  api.providers.snapshot = async () => ({ entries: [{ provider: "codex", status: "ready", models: [] }] });
+  const inspect = () => inspectHostViaRpc(api, [], [], { refreshProviders: ["codex"] });
+  for (const refresh of [
+    undefined,
+    async () => ({ acknowledged: false }),
+    () => { throw Error("Unsupported RPC providers.refresh"); },
+    async () => { throw Error("Method unavailable"); },
+    async () => { throw Error("Unknown RPC method"); },
+  ]) {
+    api.providers.refresh = refresh;
+    const result = await inspect();
+    assert.equal(result.refreshOutcome, "snapshot_only");
+    assert.deepEqual(result.catalog.codex, []);
+  }
+  api.providers.refresh = async () => { throw Error("remote provider failed"); };
+  const failed = await inspect();
+  assert.equal(failed.refreshOutcome, "provider_error");
+  assert.deepEqual(failed.catalog.codex, []);
+});
+
+test("acknowledged refresh classifies only the requested providers, with loading taking precedence", async (t) => {
+  const { api, coordinator } = pushFixture();
+  t.after(() => coordinator.clear());
+  api.providers.refresh = async () => ({});
+  api.providers.listModels = async () => ({ models: [] });
+  const cases = [
+    [{ status: "loading" }, "timeout"],
+    [{ status: "error" }, "provider_error"],
+    [{ status: "ready", models: [], error: "failed" }, "provider_error"],
+    [{ status: "unavailable", error: "failed" }, "provider_error"],
+    [null, "provider_error"],
+    [{ enabled: false }, "refreshed"],
+    [{ status: "unavailable" }, "refreshed"],
+    [{ status: "ready", models: [] }, "refreshed"],
+  ] as const;
+  for (const [entry, expected] of cases) {
+    api.providers.snapshot = async () => ({
+      entries: [{ provider: "other", status: "error" }, ...(entry ? [{ provider: "codex", ...entry }] : [])],
+    });
+    const result = await inspectHostViaRpc(api, [], [], { refreshProviders: ["codex"] });
+    assert.equal(result.refreshOutcome, expected, JSON.stringify(entry));
+  }
+  api.providers.snapshot = async () => ({ entries: [{ provider: "codex", status: "loading" }] });
+  const mixed = await inspectHostViaRpc(api, [], [], { refreshProviders: ["absent", "codex"] });
+  assert.equal(mixed.refreshOutcome, "timeout");
+});
+
+test("refresh timeout and error take a short snapshot without falling through to a second discovery", async (t) => {
+  const { api, coordinator } = pushFixture();
+  t.after(() => coordinator.clear());
+  let fallbacks = 0;
+  let waits = 0;
+  const hang = () => new Promise<never>(() => {});
+  api.providers.listAvailable = async () => { fallbacks++; return { providers: [] }; };
+  api.providers.waitForReady = async () => { waits++; return {}; };
+  const options = { refreshProviders: ["codex"], refreshTimeoutMs: 10, snapshotTimeoutMs: 10 };
+  const start = Date.now();
+  api.providers.refresh = api.providers.snapshot = hang;
+  const timed = await inspectHostViaRpc(api, [], [], options);
+  assert.equal(timed.refreshOutcome, "timeout");
+  api.providers.refresh = () => { throw Error("refresh failed"); };
+  const failed = await inspectHostViaRpc(api, [], [], options);
+  assert.equal(failed.refreshOutcome, "provider_error");
+  api.providers.snapshot = async () => ({ entries: [{ provider: "codex", status: "loading" }] });
+  const partial = await inspectHostViaRpc(api, [], [], options);
+  assert.equal(partial.refreshOutcome, "provider_error");
+  assert.equal(fallbacks, 0);
+  assert.equal(waits, 0);
+  assert.ok(Date.now() - start < 2_000);
+});
+
+test("the refresh deadline is shared by snapshot, readiness and successive provider batches", async (t) => {
+  const { api, coordinator } = pushFixture();
+  t.after(() => coordinator.clear());
+  let elapsed = 0;
+  t.mock.method(Date, "now", () => elapsed);
+  const queries: string[] = [];
+  const waits: number[] = [];
+  api.providers.refresh = async () => { elapsed += 11_000; };
+  const entries = ["codex", "other"].map((provider) => ({ provider, status: "loading" }));
+  api.providers.snapshot = async () => { elapsed += 9_000; return { entries }; };
+  api.providers.waitForReady = async ({ timeoutMs }: { timeoutMs: number }) => {
+    waits.push(timeoutMs);
+    elapsed += 1_000;
+    return { entries };
+  };
+  api.providers.listModels = async (id: string) => {
+    queries.push(id);
+    elapsed += 1_000;
+    return { models: [{ id: "model" }] };
+  };
+  api.providers.listAvailable = async () => { queries.push("fallback"); return { providers: [] }; };
+  const result = await inspectHostViaRpc(api, [], [], { refreshProviders: ["codex", "other"], concurrency: 1 });
+  assert.deepEqual(waits, [2_000]);
+  assert.deepEqual(queries, ["codex"]);
+  assert.equal(result.refreshOutcome, "timeout");
+});

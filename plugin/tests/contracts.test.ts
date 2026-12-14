@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './setup.ts';
+const { CatalogRefreshOutcomeSchema, HubInspectOutputSchema } = await import('../shared/contracts-push-shared.ts');
 const { sanitizeObservationRecord, ObservationRecordSchema, OperationSchema, ...rpcs } =
   await import('../shared/contracts.ts');
 const {
@@ -500,6 +501,17 @@ test('hubKitGetRpc and hubKitPublishRpc output schemas validate both success and
   assert.equal(rpcs.hubKitPublishRpc.output.safeParse({ ok: false, newRevision: rev2 }).success, false);
 });
 
+test('hubInspectRpc accepts optional scoped refresh, bounds IDs and keeps stripping unknown keys', () => {
+  const { input } = rpcs.hubInspectRpc;
+  const host = { targetServerId: 'srv_test' };
+  assert.deepEqual(input.parse({ ...host, future: true }), host);
+  assert.deepEqual(input.parse({ ...host, refreshProviders: [' codex '] }).refreshProviders, ['codex']);
+  for (const refreshProviders of [[], [' '], ['x'.repeat(129)], Array(17).fill('x')]) {
+    assert.equal(input.safeParse({ ...host, refreshProviders }).success, false);
+  }
+  assert.equal(input.safeParse({ ...host, refreshProviders: Array(16).fill('x'.repeat(128)) }).success, true);
+});
+
 test('hubInspectRpc output schema accepts both legacy payloads and rich multi-provider payloads with providers & modeId', () => {
   const legacyPayload = {
     inspectedAt: '2026-12-03T10:00:00Z',
@@ -572,6 +584,19 @@ test('hubInspectRpc output schema accepts both legacy payloads and rich multi-pr
     ],
   };
   assert.equal(rpcs.hubInspectRpc.output.safeParse(multiProviderPayload).success, true);
+  const providers = multiProviderPayload.providers.map((entry, index) => ({
+    ...entry, fetchedAt: index === 0 ? '2026-12-01T10:00:00Z' : null,
+  }));
+  for (const refreshOutcome of ['refreshed', 'snapshot_only', 'timeout', 'provider_error']) {
+    assert.equal(CatalogRefreshOutcomeSchema.parse(refreshOutcome), refreshOutcome);
+    const result = HubInspectOutputSchema.parse({ ...multiProviderPayload, providers, refreshOutcome });
+    assert.deepEqual(result.providers, providers);
+    assert.equal(result.refreshOutcome, refreshOutcome);
+  }
+  assert.equal(HubInspectOutputSchema.safeParse({ ...legacyPayload, refreshOutcome: 'unknown' }).success, false);
+  assert.equal(HubInspectOutputSchema.safeParse({
+    ...legacyPayload, providers: [{ ...providers[0], fetchedAt: 123 }],
+  }).success, false);
 });
 
 test('hubKitGetRpc accepts mode cache_first/refresh and validates writableStatus & fromCache output fields', () => {

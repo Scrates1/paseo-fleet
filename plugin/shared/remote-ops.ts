@@ -22,6 +22,7 @@ export type {
   ModelCandidate,
   ProviderModeOption,
   ProviderCatalogEntry,
+  CatalogRefreshOutcome,
   ModelBlocker,
   HostInspectionResult,
   InspectHostOptions,
@@ -96,7 +97,7 @@ export async function inspectHostViaRpc(
     ].filter((x): x is string => typeof x === "string" && x.length > 0),
   );
 
-  const { catalog, providers } = await discoverProvidersAndCatalog(api, needed, options);
+  const { catalog, providers, refreshOutcome } = await discoverProvidersAndCatalog(api, needed, options);
   const providerMetaById = new Map(providers.map((entry) => [entry.id, entry]));
 
   const available = (p: KitProfileOverride & { provider: string }) => {
@@ -209,5 +210,6 @@ export async function inspectHostViaRpc(
     blockers,
     catalog,
     providers,
+    ...(refreshOutcome ? { refreshOutcome } : {}),
   };
 }

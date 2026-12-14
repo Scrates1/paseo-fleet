@@ -54,6 +54,7 @@ export const ProviderCatalogEntrySchema = z
     defaultModeId: z.string().nullable(),
     modes: z.array(ProviderModeOptionSchema),
     modelCount: z.number().int().nonnegative(),
+    fetchedAt: z.string().nullable().optional(),
     error: z.string().nullable().optional(),
   })
   .passthrough();
@@ -129,9 +130,12 @@ export const HubSourceSchema = z
   })
   .passthrough();
 
+export const CatalogRefreshOutcomeSchema = z.enum(["refreshed", "snapshot_only", "timeout", "provider_error"]);
+
 export const HubInspectOutputSchema = z
   .object({
     inspectedAt: z.string(),
+    refreshOutcome: CatalogRefreshOutcomeSchema.optional(),
     paseoHome: z.string().optional(),
     installedDigest: z.string().optional(),
     skillMounted: z.boolean(),

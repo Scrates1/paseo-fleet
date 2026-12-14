@@ -40,6 +40,7 @@ type Setter<T> = Dispatch<SetStateAction<T>>;
 
 interface FleetRuntimeAux {
   latestInspections: Record<string, LiveHostInspection | undefined>;
+  inFlightModelRefreshes: Record<string, number>;
   inFlightPushes: Record<string, Promise<HostPushResult> | undefined>;
   canShowInteractiveAnchor: ((serverId: string) => boolean) | null;
 }
@@ -54,6 +55,7 @@ export function getFleetAux(
   if (!aux) {
     aux = {
       latestInspections: { ...initialInspections },
+      inFlightModelRefreshes: {},
       inFlightPushes: {},
       canShowInteractiveAnchor: null,
     };

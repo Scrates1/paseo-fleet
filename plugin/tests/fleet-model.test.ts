@@ -610,6 +610,7 @@ const { aggregateFleetCatalog } = await import("../client/fleet-catalog.ts");
 const {
   catalogExcludedServerIds,
   computeEligibleCatalogServerIds,
+  readInspection,
   refreshFleetModelsOp,
   refreshHostModelsOp,
 } = await import("../client/fleet-controller-model.ts");
@@ -793,11 +794,16 @@ function refreshHarness(
   const policy = {
     status: "ready", values: PolicySchema.parse({ excludedServerIds }),
   } as UseFleetControllerOptions["policy"];
+  const unexpected = (): never => assert.fail("Unexpected side effect during inspection");
   const ctx = {
-    rpc, activeRpcRef: { current: rpc }, optionsRef: { current: { policy } },
+    rpc, activeRpcRef: { current: rpc },
+    optionsRef: { current: { policy, toast: { show: unexpected, error: unexpected } } },
+    busyTokensRef: { current: {} }, tr: unexpected,
+    setHubDirectory: unexpected, setHubLoadError: unexpected, setHubLoaded: unexpected,
+    setObsSettledState: unexpected, clearHostNote: unexpected, clearStaleNoteIfNewer: unexpected,
     hubHostsRef: { current: hosts }, hubDirectoryRef: { current: directory },
     inspectSeq: {} as Record<string, number>, lastRevSeen: {} as Record<string, string | null>,
-    aux: { latestInspections: { ...inspection.current } },
+    aux: { latestInspections: { ...inspection.current }, inFlightModelRefreshes: {} as Record<string, number> },
     setInspection: inspection.set, setCache: cache.set, setInspectStatus: status.set,
   };
   const refreshHostModels = refreshHostModelsOp.bind(null, ctx);
@@ -808,6 +814,41 @@ function refreshHarness(
 const noRefresh: ModelRefreshSummary = {
   providerId: "", total: 0, refreshed: 0, snapshotOnly: 0, timedOut: 0, failed: 0, offlineCount: 0,
 };
+
+test("a passive inspection cannot supersede a manual model refresh on the same host", async () => {
+  const h = refreshHarness(async () => live({ inspectedAt: later, refreshOutcome: "refreshed" }));
+  const pending = h.refreshHostModels("srv_1", "codex");
+  assert.equal(await readInspection(h.ctx, "srv_1", "Host 1", true), null);
+  assert.equal(h.ctx.inspectSeq.srv_1, 1);
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(await pending, { ...noRefresh, providerId: "codex", total: 1, refreshed: 1 });
+  assert.equal(h.inspection.current.srv_1.inspectedAt, later);
+  assert.equal(getFreshSharedInspections().srv_1, h.inspection.current.srv_1);
+  assert.deepEqual(h.ctx.aux.inFlightModelRefreshes, {});
+});
+
+test("overlapping refreshes block passive reads only on their host until the last request settles", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let calls = 0;
+  const h = refreshHarness(async (id) => {
+    if (id === "srv_1" && ++calls === 2) await gate;
+    return live({ inspectedAt: later, refreshOutcome: "refreshed" });
+  }, [makeHost(), makeHost({ serverId: "srv_2" })]);
+  const first = h.refreshHostModels("srv_1", "codex");
+  const second = h.refreshHostModels("srv_1", "codex");
+  assert.equal(h.ctx.aux.inFlightModelRefreshes.srv_1, 2);
+  assert.equal((await first).failed, 1);
+  assert.equal(h.ctx.aux.inFlightModelRefreshes.srv_1, 1);
+  assert.ok(await readInspection(h.ctx, "srv_2", "Host 2", true));
+  assert.equal(await readInspection(h.ctx, "srv_1", "Host 1", true), null);
+  assert.equal(h.ctx.inspectSeq.srv_1, 2);
+  release();
+  assert.equal((await second).refreshed, 1);
+  assert.deepEqual(h.ctx.aux.inFlightModelRefreshes, {});
+  assert.ok(await readInspection(h.ctx, "srv_1", "Host 1", true));
+  assert.equal(h.ctx.inspectSeq.srv_1, 3);
+});
 
 test("blank refresh is a no-op and an older Hub snapshot updates both inspection and observation caches", async () => {
   const observation = { serverId: "srv_1", lastObservedAt: later };
@@ -865,6 +906,7 @@ test("thrown RPC and stale requests leave previous inspections intact and publis
       repository: TEST_REPO, branch: "main", sourceRevision: "v2", fetchedAt: later, error: null,
     };
     assert.deepEqual(await pending, { ...noRefresh, providerId: "codex", total: 1, failed: 1 });
+    assert.deepEqual(h.ctx.aux.inFlightModelRefreshes, {});
     assert.equal(h.inspection.current.srv_1, h.previous);
     assert.equal(h.ctx.aux.latestInspections.srv_1, h.previous);
     assert.deepEqual(getFreshSharedInspections(), {});
@@ -881,6 +923,10 @@ test("a late response with an older inspection time cannot regress the local or 
   await h.refreshHostModels("srv_1", "codex");
   const newest = h.inspection.current.srv_1;
   await h.refreshHostModels("srv_1", "codex");
+  assert.equal(h.inspection.current.srv_1, newest);
+  await readInspection(h.ctx, "srv_1", "Host 1", true);
+  assert.equal(h.calls.length, 3);
+  assert.equal(h.status.current.srv_1.state, "ready");
   assert.equal(h.inspection.current.srv_1, newest);
   assert.equal(h.ctx.aux.latestInspections.srv_1, newest);
   assert.equal(getFreshSharedInspections().srv_1, newest);

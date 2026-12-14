@@ -46,7 +46,10 @@ export function observationSyncFingerprint(row: ObservationRecord | undefined): 
 }
 
 interface ReadContext {
-  aux: { latestInspections: Record<string, LiveHostInspection | undefined> };
+  aux: {
+    latestInspections: Record<string, LiveHostInspection | undefined>;
+    inFlightModelRefreshes: Record<string, number>;
+  };
   activeRpcRef: RefObject<Rpc>;
   rpc: Rpc;
   tr: () => TranslateFn;
@@ -168,6 +171,8 @@ export async function readInspection(
   const hostInfo = ctx.hubHostsRef.current.find((x) => x.serverId === serverId);
   if (hostInfo && !hostInfo.hasRealServerId) return null;
   if (silent && (ctx.busyTokensRef.current[serverId] || hostInfo?.autoAligning)) return null;
+  // A passive read must not invalidate the sequence of a pending model refresh.
+  if (silent && (ctx.aux.inFlightModelRefreshes[serverId] ?? 0) > 0) return null;
   const seq = (ctx.inspectSeq[serverId] = (ctx.inspectSeq[serverId] ?? 0) + 1);
   const callRpc = ctx.rpc;
   const reqRpcId = resolveObserverRpcIdentity(callRpc);
@@ -182,14 +187,13 @@ export async function readInspection(
       return null;
     }
     const enriched = readHostInspection(raw, startedAt);
-    ctx.aux.latestInspections[serverId] = enriched;
-    ctx.setInspection((old) => ({ ...old, [serverId]: enriched }));
-    ctx.setInspectStatus((old) => ({ ...old, [serverId]: { state: "ready" } }));
-    publishSharedInspection(
+    storeInspection(
+      ctx,
       serverId,
       enriched,
       ctx.hubDirectoryRef.current.hubSource?.sourceRevision ?? null,
     );
+    ctx.setInspectStatus((old) => ({ ...old, [serverId]: { state: "ready" } }));
     if (!silent) ctx.clearHostNote(serverId);
     if (raw?.observation) recordInspectionObservation(ctx, serverId, enriched, raw.observation);
     return enriched;
@@ -426,6 +430,20 @@ function newerInspection(existing: LiveHostInspection | undefined, next: LiveHos
   return existing && Date.parse(existing.inspectedAt) > Date.parse(next.inspectedAt);
 }
 
+function storeInspection(
+  ctx: Pick<ReadContext, "aux" | "setInspection">,
+  serverId: string,
+  next: LiveHostInspection,
+  revision: string | null,
+) {
+  if (newerInspection(ctx.aux.latestInspections[serverId], next)) return;
+  ctx.aux.latestInspections[serverId] = next;
+  ctx.setInspection((old) =>
+    newerInspection(old[serverId], next) ? old : { ...old, [serverId]: next },
+  );
+  publishSharedInspection(serverId, next, revision);
+}
+
 export async function refreshHostModelsOp(
   ctx: ModelRefreshContext,
   serverId: string,
@@ -449,6 +467,8 @@ export async function refreshHostModelsOp(
     (ctx.hubDirectoryRef.current.hubSource?.sourceRevision ?? null) === revision &&
     hostPresent(ctx, serverId);
   const startedAt = new Date().toISOString();
+  const inFlight = ctx.aux.inFlightModelRefreshes;
+  inFlight[serverId] = (inFlight[serverId] ?? 0) + 1;
   try {
     const raw = await ctx.rpc(hubInspectRpc, {
       targetServerId: serverId,
@@ -458,13 +478,7 @@ export async function refreshHostModelsOp(
     if (!isCurrent()) return failed;
     const prev = ctx.aux.latestInspections[serverId];
     const merged = mergeInspectionPreservingCatalog(prev, readHostInspection(raw, startedAt), [pid]);
-    if (!newerInspection(prev, merged)) {
-      ctx.aux.latestInspections[serverId] = merged;
-      ctx.setInspection((old) =>
-        newerInspection(old[serverId], merged) ? old : { ...old, [serverId]: merged },
-      );
-      publishSharedInspection(serverId, merged, revision);
-    }
+    storeInspection(ctx, serverId, merged, revision);
     ctx.setInspectStatus((old) => ({ ...old, [serverId]: { state: "ready" } }));
     if (merged.refreshOutcome === "provider_error") return failed;
     if (merged.refreshOutcome === "timeout") return { ...summary, timedOut: 1 };
@@ -483,6 +497,8 @@ export async function refreshHostModelsOp(
       });
     }
     return failed;
+  } finally {
+    if (--inFlight[serverId] === 0) delete inFlight[serverId];
   }
 }
 

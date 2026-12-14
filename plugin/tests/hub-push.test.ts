@@ -775,7 +775,9 @@ test('ObservationStore backs up corrupt JSON on startup and cleanly records hub_
 test('plugin/index.server.ts wires all 16 pure-Hub RPC handlers, lifecycle hooks, and clean disposal', async () => {
   const isolatedHome = mkdtempSync(join(tmpdir(), 'qa-index-server-home-'));
   const prevHome = process.env.HOME;
+  const prevUserProfile = process.env.USERPROFILE;
   process.env.HOME = isolatedHome;
+  process.env.USERPROFILE = isolatedHome;
   try {
     const { default: contribute } = await import('../index.server.ts');
     const handlers = new Map<string, any>();
@@ -809,6 +811,8 @@ test('plugin/index.server.ts wires all 16 pure-Hub RPC handlers, lifecycle hooks
   } finally {
     if (prevHome === undefined) delete process.env.HOME;
     else process.env.HOME = prevHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevUserProfile;
     rmSync(isolatedHome, { recursive: true, force: true });
   }
 });

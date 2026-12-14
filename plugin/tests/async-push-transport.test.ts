@@ -18,6 +18,7 @@ import {
   ObservationStore,
 } from "../server/coordinator.ts";
 import { HubManager } from "../server/hub-manager.ts";
+import { PushJobManager } from "../server/hub-push-jobs.ts";
 import type { HubSnapshot } from "../server/hub-sync.ts";
 import type { PaseoApi } from "../server/hub-manager-types.ts";
 import type { Rpc } from "../shared/remote-ops.ts";
@@ -362,7 +363,7 @@ function createServerFixture(opts: MockServerFixtureOptions) {
   };
 }
 
-function createClientPushHarness(rpcImpl: Rpc) {
+function createClientPushHarness(rpcImpl: Rpc, options?: { pushDeadlineMs?: number }) {
   let cache: Record<string, contracts.ObservationRecord> = {};
   let inspectionMap: Record<string, LiveHostInspection> = {};
   const toasts: Array<{ kind: "show" | "error"; msg: string }> = [];
@@ -452,6 +453,7 @@ function createClientPushHarness(rpcImpl: Rpc) {
       inspectFallbackCalls += 1;
       return null;
     },
+    ...(options?.pushDeadlineMs !== undefined ? { pushDeadlineMs: options.pushDeadlineMs } : {}),
   });
 
   return {
@@ -462,6 +464,7 @@ function createClientPushHarness(rpcImpl: Rpc) {
     getInspections: () => inspectionMap,
     getToasts: () => toasts,
     getNotes: () => notes,
+    getBusyTokens: () => ({ ...busyTokens }),
     getInspectFallbackCalls: () => inspectFallbackCalls,
   };
 }
@@ -537,6 +540,15 @@ test("contracts-push exports async push RPCs without circular imports while cont
   assert.equal(
     HubPushStatusOutputSchema.safeParse({ found: false, targetServerId: "srv_1" }).success,
     true,
+  );
+  // Lens B #4: found:false branch is strict and rejects unexpected result field
+  assert.equal(
+    HubPushStatusOutputSchema.safeParse({
+      found: false,
+      targetServerId: "srv_1",
+      result: makeSuccessPushOutput("srv_1"),
+    }).success,
+    false,
   );
 });
 
@@ -812,6 +824,7 @@ test("P4 idempotency dedupes same client+key, rejects keyless overlap, and isola
       jobId: first.jobId,
     });
     assert.equal(doneB.found, false);
+    assert.equal((doneB as Record<string, unknown>).result, undefined);
 
     // Lens B #1: Post-completion replay with same idempotencyKey returns same jobId and triggers ZERO new executions after settling
     const dedupedAfterDone = await f.hub.startPushHost(f.mockPaseo, {
@@ -840,7 +853,7 @@ test("P5 waitMs long-poll honors cap tightly, wakes promptly on completion, and 
     });
     await f.waitForPushInFlight();
 
-    // Lens B #2: Tight upper bound (< 200ms) for waitMs: 50
+    // Lens B #1: Both lower (>= 30ms) and upper (< 200ms) bounds for waitMs: 50
     const t0 = Date.now();
     const keepAlive = setTimeout(() => {}, 1000);
     let stillRunning;
@@ -857,7 +870,10 @@ test("P5 waitMs long-poll honors cap tightly, wakes promptly on completion, and 
     const elapsedShort = Date.now() - t0;
     assert.equal(stillRunning.found, true);
     assert.equal(stillRunning.status, "running");
-    assert.ok(elapsedShort < 200, `expected waitMs: 50 to return in < 200ms, got ${elapsedShort}ms`);
+    assert.ok(
+      elapsedShort >= 30 && elapsedShort < 200,
+      `expected waitMs: 50 to return in [30ms, 200ms), got ${elapsedShort}ms`,
+    );
 
     // 2. Long waitMs wakes immediately upon completion
     const t1 = Date.now();
@@ -1229,5 +1245,151 @@ test("Lens A #4/#5/#6: registration-only removeHost fallback, pre-microtask canc
   } finally {
     f6.releasePush();
     f6.hub.dispose();
+  }
+});
+
+test("Final surgical fixes (A#1/#2): narrow unsupported-RPC regex and exact Zod v4 parseAsync start classification", async () => {
+  // A#1: "Unknown RPC transport error" MUST NOT trigger legacy hubPushRpc fallback
+  let legacyTransport = 0;
+  const hTransport = createClientPushHarness((async (contract) => {
+    if (contract.name === hubPushStartRpc.name) {
+      throw Error("Unknown RPC transport error");
+    }
+    if (contract.name === contracts.hubPushRpc.name) {
+      legacyTransport += 1;
+      return makeSuccessPushOutput("srv_1");
+    }
+    return {};
+  }) as Rpc);
+  assert.equal((await hTransport.pushHost("srv_1", false, true)).ok, false);
+  assert.equal(legacyTransport, 0);
+
+  // A#2: Real HubPushStartOutputSchema.parseAsync(...) classification (matching SDK rpc.js)
+  const runZodCase = async (rawStart: unknown) => {
+    let legacyCalls = 0;
+    const h = createClientPushHarness((async (contract, input) => {
+      if (contract.name === hubPushStartRpc.name) {
+        return HubPushStartOutputSchema.parseAsync(rawStart);
+      }
+      if (contract.name === contracts.hubPushRpc.name) {
+        legacyCalls += 1;
+        return makeSuccessPushOutput((input as { targetServerId: string }).targetServerId);
+      }
+      return {};
+    }) as Rpc);
+    const res = await h.pushHost("srv_1", false, true);
+    return { ok: res.ok, legacyCalls };
+  };
+  assert.deepEqual(await runZodCase(null), { ok: true, legacyCalls: 1 });
+  assert.deepEqual(await runZodCase({}), { ok: true, legacyCalls: 1 });
+  assert.deepEqual(
+    await runZodCase({
+      jobId: "job/1",
+      targetServerId: "srv_1",
+      status: "running",
+      startedAt: "2026-12-14T00:00:00Z",
+    }),
+    { ok: false, legacyCalls: 0 },
+  );
+  assert.deepEqual(await runZodCase({ jobId: "pushjob_1" }), { ok: false, legacyCalls: 0 });
+});
+
+test("Final surgical fixes (A#5/#7): deadline race interrupts hung poll/fallback and 201-job eviction protects queried job", async () => {
+  // A#5a: Hung status RPC is interrupted at deadline and releases busy token
+  const tHang = Date.now();
+  const hHung = createClientPushHarness(
+    (async (contract) => {
+      if (contract.name === hubPushStartRpc.name) {
+        return {
+          jobId: "pushjob_hung",
+          targetServerId: "srv_1",
+          status: "running",
+          startedAt: "2026-12-14T00:00:00Z",
+        };
+      }
+      if (contract.name === hubPushStatusRpc.name) {
+        return new Promise(() => {});
+      }
+      return {};
+    }) as Rpc,
+    { pushDeadlineMs: 80 },
+  );
+  const keepAlive = setTimeout(() => {}, 500);
+  let hungRes;
+  try {
+    hungRes = await hHung.pushHost("srv_1", false, true);
+  } finally {
+    clearTimeout(keepAlive);
+  }
+  assert.equal(hungRes.ok, false);
+  assert.ok(Date.now() - tHang < 500, "hung status RPC must be interrupted at deadline");
+  assert.deepEqual(hHung.getBusyTokens(), {});
+
+  // A#5b: Unsupported start error arriving past deadline MUST NOT launch legacy hubPushRpc
+  let legacyExpired = 0;
+  const hExpired = createClientPushHarness(
+    (async (contract) => {
+      if (contract.name === hubPushStartRpc.name) {
+        await new Promise((r) => setTimeout(r, 40));
+        throw Error("Plugin paseo-fleet does not contribute RPC paseoshared.hub.push.start");
+      }
+      if (contract.name === contracts.hubPushRpc.name) {
+        legacyExpired += 1;
+        return makeSuccessPushOutput("srv_1");
+      }
+      return {};
+    }) as Rpc,
+    { pushDeadlineMs: 15 },
+  );
+  assert.equal((await hExpired.pushHost("srv_1", false, true)).ok, false);
+  assert.equal(legacyExpired, 0);
+
+  // A#7: 201 jobs on distinct hosts -> completing 1st job must NOT be evicted before its status read or idempotent retry
+  const mgr = new PushJobManager();
+  const resolvers: Array<() => void> = [];
+  let job0Runs = 0;
+  try {
+    let firstJobId = "";
+    for (let i = 0; i < 201; i++) {
+      const sid = `srv_cap_${i}`;
+      const started = mgr.start(
+        { targetServerId: sid, clientInstanceId: "client_cap", idempotencyKey: `idem_cap_${i}` },
+        async () => {
+          if (i === 0) job0Runs += 1;
+          await new Promise<void>((resolve) => {
+            resolvers[i] = resolve;
+          });
+          return makeSuccessPushOutput(sid);
+        },
+        () => 0,
+      );
+      if (i === 0) firstJobId = started.jobId;
+    }
+    await new Promise((r) => setTimeout(r, 15));
+    resolvers[0]?.();
+    await new Promise((r) => setTimeout(r, 15));
+
+    const firstStatus = await mgr.getStatus({
+      targetServerId: "srv_cap_0",
+      clientInstanceId: "client_cap",
+      jobId: firstJobId,
+    });
+    assert.equal(firstStatus.found, true);
+    assert.equal(firstStatus.status, "succeeded");
+
+    const retryStart = mgr.start(
+      { targetServerId: "srv_cap_0", clientInstanceId: "client_cap", idempotencyKey: "idem_cap_0" },
+      async () => {
+        job0Runs += 1;
+        return makeSuccessPushOutput("srv_cap_0");
+      },
+      () => 0,
+    );
+    assert.equal(retryStart.jobId, firstJobId);
+    assert.equal(retryStart.status, "succeeded");
+    assert.equal(job0Runs, 1);
+  } finally {
+    for (const r of resolvers) r?.();
+    mgr.dispose();
   }
 });

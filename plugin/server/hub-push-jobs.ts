@@ -58,19 +58,19 @@ export class PushJobManager {
     if (this.disposed) {
       throw Error("Hub push job manager disposed");
     }
-    this.pruneExpired();
 
     const { targetServerId, clientInstanceId, idempotencyKey } = input;
-    if (idempotencyKey) {
-      const deduped = this.jobsByIdemKey.get(makeIdemKey(targetServerId, clientInstanceId, idempotencyKey));
-      if (deduped) {
-        return {
-          jobId: deduped.jobId,
-          targetServerId: deduped.targetServerId,
-          status: deduped.status,
-          startedAt: deduped.startedAt,
-        };
-      }
+    const deduped = idempotencyKey
+      ? this.jobsByIdemKey.get(makeIdemKey(targetServerId, clientInstanceId, idempotencyKey))
+      : undefined;
+    this.pruneExpired(deduped?.jobId);
+    if (deduped && this.jobsById.has(deduped.jobId)) {
+      return {
+        jobId: deduped.jobId,
+        targetServerId: deduped.targetServerId,
+        status: deduped.status,
+        startedAt: deduped.startedAt,
+      };
     }
 
     const active = this.activeByServer.get(targetServerId);
@@ -116,10 +116,10 @@ export class PushJobManager {
     if (this.disposed) {
       return { found: false, targetServerId: input.targetServerId };
     }
-    this.pruneExpired();
 
     const job = this.lookupJob(input);
-    if (!job) {
+    this.pruneExpired(job?.jobId);
+    if (!job || !this.jobsById.has(job.jobId)) {
       return { found: false, targetServerId: input.targetServerId };
     }
 
@@ -274,9 +274,10 @@ export class PushJobManager {
     });
   }
 
-  private pruneExpired(): void {
+  private pruneExpired(protectedJobId?: string): void {
     const cutoff = Date.now() - FINISHED_JOB_TTL_MS;
     for (const [id, job] of this.jobsById.entries()) {
+      if (id === protectedJobId) continue;
       if (job.settled && job.finishedAt !== undefined && job.finishedAt < cutoff) {
         this.deleteJobIndexEntries(id, job);
       }
@@ -284,6 +285,7 @@ export class PushJobManager {
     if (this.jobsById.size <= MAX_STORED_JOBS) return;
     for (const [id, job] of this.jobsById.entries()) {
       if (this.jobsById.size <= MAX_STORED_JOBS) break;
+      if (id === protectedJobId) continue;
       if (job.settled) {
         this.deleteJobIndexEntries(id, job);
       }

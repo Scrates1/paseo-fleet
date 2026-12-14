@@ -109,6 +109,7 @@ interface PushContext {
     label: string,
     silent?: boolean,
   ) => Promise<LiveHostInspection | null>;
+  pushDeadlineMs?: number;
 }
 
 function reportPush(
@@ -270,11 +271,30 @@ const ASYNC_PUSH_STATUS_WAIT_MS = 6_000;
 const ASYNC_PUSH_DEADLINE_MS = 240_000;
 const ASYNC_PUSH_MAX_POLL_ERRORS = 6;
 const UNSUPPORTED_PUSH_START_RE =
-  /does not contribute rpc|unknown.*(?:rpc|method)|method.*not found|unregistered.*rpc|unsupported.*(?:rpc|method)/i;
+  /(?:does not contribute rpc|unknown (?:rpc )?method|rpc method .* not found|method not found|unregistered (?:rpc|method)|unsupported (?:rpc|method))/i;
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
+  });
+}
+
+function raceWithDeadline<T>(promise: Promise<T>, remainingMs: number): Promise<T> {
+  if (remainingMs <= 0) {
+    return Promise.reject(Error("Remote push result timeout"));
+  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(Error("Remote push result timeout")), remainingMs);
+    if (timer && typeof timer === "object" && "unref" in timer && typeof timer.unref === "function") {
+      timer.unref();
+    }
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
   });
 }
 
@@ -290,22 +310,29 @@ function extractPushStartJobId(raw: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function isMissingJobIdIssue(issue: unknown): boolean {
+  if (!issue || typeof issue !== "object") return false;
+  const item = issue as { code?: unknown; path?: unknown; message?: unknown };
+  if (item.code !== "invalid_type" || !Array.isArray(item.path)) return false;
+  if (item.path.length === 0) return true;
+  if (item.path.length === 1 && item.path[0] === "jobId") {
+    const msg = typeof item.message === "string" ? item.message : "";
+    return /received\s+(?:undefined|null)\b/i.test(msg) || /\brequired\b/i.test(msg);
+  }
+  return false;
+}
+
 function isEmptyStartOutputValidationError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const errObj = error as { name?: unknown; issues?: unknown };
-  const msg = String(caughtMessage(error) ?? error);
-  const isZodLike =
-    errObj.name === "ZodError" ||
-    Array.isArray(errObj.issues) ||
-    /invalid_type|expected string.*received undefined/i.test(msg);
-  if (!isZodLike) return false;
   if (Array.isArray(errObj.issues)) {
-    return errObj.issues.some((issue) => {
-      const path = (issue as { path?: unknown }).path;
-      return Array.isArray(path) && path[0] === "jobId";
-    });
+    return errObj.issues.some(isMissingJobIdIssue);
   }
-  return /\bjobId\b/i.test(msg);
+  const msg = String(caughtMessage(error) ?? error);
+  return (
+    errObj.name === "ZodError" &&
+    /expected object,\s*received\s+(?:undefined|null)|jobId.*received\s+(?:undefined|null)/i.test(msg)
+  );
 }
 
 function isPushAborted(
@@ -344,18 +371,23 @@ async function pollPushJobUntilSettled(
     const waitMs = Math.min(ASYNC_PUSH_STATUS_WAIT_MS, Math.max(0, remainingMs));
     let statusRaw: unknown;
     try {
-      statusRaw = await currentRpc(hubPushStatusRpc, {
-        targetServerId: serverId,
-        clientInstanceId,
-        jobId,
-        idempotencyKey,
-        waitMs,
-      });
+      statusRaw = await raceWithDeadline(
+        currentRpc(hubPushStatusRpc, {
+          targetServerId: serverId,
+          clientInstanceId,
+          jobId,
+          idempotencyKey,
+          waitMs,
+        }),
+        remainingMs,
+      );
     } catch (error) {
       if (isPushAborted(ctx, serverId, reqRpcId, wasInDirectory)) return null;
+      if (Date.now() >= deadlineAt) throw Error("Remote push result timeout");
       consecutiveErrors += 1;
       if (consecutiveErrors >= ASYNC_PUSH_MAX_POLL_ERRORS) throw error;
-      await sleepMs(Math.min(1_500, 150 * consecutiveErrors));
+      const backoffMs = Math.min(1_500, 150 * consecutiveErrors, Math.max(0, deadlineAt - Date.now()));
+      if (backoffMs > 0) await sleepMs(backoffMs);
       continue;
     }
     if (isPushAborted(ctx, serverId, reqRpcId, wasInDirectory)) return null;
@@ -368,7 +400,8 @@ async function pollPushJobUntilSettled(
       if (consecutiveErrors >= ASYNC_PUSH_MAX_POLL_ERRORS) {
         throw Error("Invalid push job status response");
       }
-      await sleepMs(Math.min(1_500, 150 * consecutiveErrors));
+      const backoffMs = Math.min(1_500, 150 * consecutiveErrors, Math.max(0, deadlineAt - Date.now()));
+      if (backoffMs > 0) await sleepMs(backoffMs);
       continue;
     }
     consecutiveErrors = 0;
@@ -393,10 +426,13 @@ async function runLegacyPushFallback(
   ctx: PushContext,
   currentRpc: Rpc,
   pushInput: HubPushInput,
-  guard: { reqRpcId: unknown; wasInDirectory: boolean },
+  guard: { reqRpcId: unknown; wasInDirectory: boolean; deadlineAt: number },
 ): Promise<{ aborted: true } | { aborted: false; pushed: HubPushOutput }> {
   if (isPushAborted(ctx, pushInput.targetServerId, guard.reqRpcId, guard.wasInDirectory)) {
     return { aborted: true };
+  }
+  if (Date.now() > guard.deadlineAt) {
+    throw Error("Remote push result timeout");
   }
   const legacyPushed = await currentRpc(hubPushRpc, pushInput);
   return { aborted: false, pushed: legacyPushed };
@@ -408,7 +444,8 @@ async function invokeHubPush(
   pushInput: HubPushInput,
   guard: { reqRpcId: unknown; wasInDirectory: boolean },
 ): Promise<{ aborted: true } | { aborted: false; pushed: HubPushOutput }> {
-  const deadlineAt = Date.now() + ASYNC_PUSH_DEADLINE_MS;
+  const deadlineAt = Date.now() + (ctx.pushDeadlineMs ?? ASYNC_PUSH_DEADLINE_MS);
+  const fullGuard = { ...guard, deadlineAt };
   const idempotencyKey = `push_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   let startRaw: unknown;
   try {
@@ -421,7 +458,7 @@ async function invokeHubPush(
       return { aborted: true };
     }
     if (isUnsupportedPushStartError(error) || isEmptyStartOutputValidationError(error)) {
-      return runLegacyPushFallback(ctx, currentRpc, pushInput, guard);
+      return runLegacyPushFallback(ctx, currentRpc, pushInput, fullGuard);
     }
     throw error;
   }
@@ -431,7 +468,7 @@ async function invokeHubPush(
   const parsedStart = hubPushStartRpc.output.safeParse(startRaw);
   const jobId = parsedStart.success ? parsedStart.data.jobId : extractPushStartJobId(startRaw);
   if (!jobId) {
-    return runLegacyPushFallback(ctx, currentRpc, pushInput, guard);
+    return runLegacyPushFallback(ctx, currentRpc, pushInput, fullGuard);
   }
   const result = await pollPushJobUntilSettled(ctx, currentRpc, {
     serverId: pushInput.targetServerId,

@@ -43,7 +43,7 @@ export const HubPushStatusOutputSchema = z.discriminatedUnion("found", [
       found: z.literal(false),
       targetServerId: contractIdSchema,
     })
-    .passthrough(),
+    .strict(),
   z
     .object({
       found: z.literal(true),

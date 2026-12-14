@@ -1183,9 +1183,10 @@ test("P7 safe terminal.refresh() throttle caps poll refresh calls, preserves i=0
     );
     assert.equal(exitAtZeroRefreshes, 1);
 
-    // Lens A #10: result-loop !alive final capture also surfaces PYTHON_MISSING
+    // Lens A #10 & Lens B #2: result-loop i=0 exit detection only emits PYTHON_MISSING AFTER refresh() is called
     let sentResultExit = false;
-    let resultExitCaptures = 0;
+    let resultRefreshCalls = 0;
+    let resultCapturesBeforeRefresh = 0;
     const resultPyMissingApi = {
       workspaces: {
         list: async () => ({
@@ -1197,10 +1198,17 @@ test("P7 safe terminal.refresh() throttle caps poll refresh calls, preserves i=0
         create: async () => ({
           capture: async () => {
             if (!sentResultExit) return { lines: [`@@PASEO_PUSH_READY:${requestId}@@`] };
-            resultExitCaptures += 1;
-            return { lines: resultExitCaptures === 1 ? [] : ["PYTHON_MISSING"] };
+            if (resultRefreshCalls === 0) {
+              resultCapturesBeforeRefresh += 1;
+              return { lines: [] };
+            }
+            return { lines: ["PYTHON_MISSING"] };
           },
-          refresh: async () => !sentResultExit,
+          refresh: async () => {
+            if (!sentResultExit) return true;
+            resultRefreshCalls += 1;
+            return false;
+          },
           write: async (chunk: string) => {
             if (chunk.includes("@@PASEO_PUSH_END:")) sentResultExit = true;
             return chunk.length;
@@ -1213,10 +1221,12 @@ test("P7 safe terminal.refresh() throttle caps poll refresh calls, preserves i=0
       executeHubSnapshotPush(
         resultPyMissingApi as unknown as Parameters<typeof executeHubSnapshotPush>[0],
         rpc as unknown as Parameters<typeof executeHubSnapshotPush>[1],
-        { ...pushInput, readyAttempts: 4, pollAttempts: 4 },
+        { ...pushInput, readyAttempts: 4, pollAttempts: 3 },
       ),
       /Python 3\.10\+/,
     );
+    assert.equal(resultRefreshCalls, 1);
+    assert.equal(resultCapturesBeforeRefresh, 1);
 
     // Lens B #6: ready-loop refresh bound when READY arrives on attempt 10
     const readyRounds = 10;

@@ -5,7 +5,9 @@ import type { Rpc } from "../shared/remote-ops.ts";
 import { DetailPageLayout } from "./detail-page-layout.tsx";
 import type { HostViewModel, HubSourceInfo } from "./fleet-model.ts";
 import type { UpstreamLocale } from "./i18n.ts";
-import type { FleetCatalogAggregate, KitProfile } from "./kit-model.ts";
+import type { HostCatalogProps } from "./model-catalog-hints.tsx";
+import type { ModelRefreshSummary } from "./fleet-controller-model.ts";
+import type { KitProfile } from "./kit-model.ts";
 import type { HostPushExecutor } from "./kit-publish-runner.ts";
 import { PublishProgressPanel } from "./publish-progress-panel.tsx";
 import { RoleReadOnlyBanner, RoleResetBanner } from "./role-edit-banners.tsx";
@@ -20,7 +22,7 @@ import {
 import { renderRoleSections } from "./role-edit-layout.tsx";
 import { ActionButton, InlineBanner } from "./ui-primitives.tsx";
 
-export interface RoleEditViewProps {
+export interface RoleEditViewProps extends Pick<HostCatalogProps, "fleetCatalog" | "onRefreshHostModels"> {
   open?: boolean;
   roleId: string | null; // null = create new role
   initialDraft?: Partial<KitProfile> | null;
@@ -29,7 +31,7 @@ export interface RoleEditViewProps {
   isCheckingWritable: boolean;
   hubAutoPush?: boolean;
   hostModels: readonly HostViewModel[];
-  fleetCatalog: FleetCatalogAggregate;
+  onRefreshFleetModels?: (provider: string) => Promise<ModelRefreshSummary>;
   rpc: Rpc;
   compact: boolean;
   canvasWidth?: number;

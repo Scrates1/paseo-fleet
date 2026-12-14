@@ -7,6 +7,7 @@ import { describeDeviceRole, resolveDeviceRoleConfig } from "./device-manage-mod
 import type { DeviceManageViewProps } from "./device-manage-view.tsx";
 import type { HostViewModel } from "./fleet-model.ts";
 import type { TranslateFn } from "./i18n.ts";
+import { OtherDevicesModelsHint, type HostCatalogProps } from "./model-catalog-hints.tsx";
 import type { ModelProviderCatalog } from "./model-config-form.tsx";
 import { ModelConfigForm, type ModelConfigValue } from "./model-config-form.tsx";
 import {
@@ -16,7 +17,8 @@ import {
 } from "./role-override-badges.tsx";
 import { ActionButton, HairlineList, StatusIndicator } from "./ui-primitives.tsx";
 
-interface DeviceRoleFieldsProps {
+interface DeviceRoleFieldsProps extends HostCatalogProps {
+  serverId?: string;
   colors: DeviceManageViewProps["colors"];
   compact: DeviceManageViewProps["compact"];
   t: TranslateFn;
@@ -36,6 +38,10 @@ interface DeviceRoleFieldsProps {
 }
 
 function DeviceRoleFields({
+  serverId,
+  fleetCatalog,
+  onRefreshHostModels,
+  refresh,
   colors,
   compact,
   t,
@@ -97,6 +103,16 @@ function DeviceRoleFields({
 
       <SuspendedPinNotice role={role} compact={compact} t={t} colors={colors} />
 
+      <OtherDevicesModelsHint
+        t={t}
+        colors={colors}
+        catalog={hostCatalog}
+        provider={effectiveProvider}
+        serverId={serverId}
+        fleetCatalog={fleetCatalog}
+        onRefreshHostModels={online ? onRefreshHostModels : undefined}
+        refresh={refresh}
+      />
       {hostCatalog.providers.length === 0 ? (
         <Text
           style={{
@@ -133,7 +149,10 @@ function DeviceRoleFields({
           compact={compact}
           colors={colors}
           fieldPrefix={role.name}
-          onChange={handleModelFormChange}
+          onChange={(next) => {
+            if (next.provider !== effectiveProvider) refresh?.setState(null);
+            handleModelFormChange(next);
+          }}
         />
       )}
     </View>
@@ -212,55 +231,20 @@ function DeviceRoleToggle({
   );
 }
 
-interface DeviceRoleRowProps {
-  role: RoleInspection;
+interface DeviceRoleRowProps extends DeviceRoleToggleProps, DeviceRoleFieldsProps {
   idx: number;
-  colors: DeviceManageViewProps["colors"];
-  t: TranslateFn;
-  setExpandedRoles: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
-  expanded: boolean;
-  compact: DeviceManageViewProps["compact"];
-  rowSummaryLine: string;
-  stateLabel: string;
-  stateTone: "accent" | "danger" | "warning" | "success";
-  expectedModelDisplay: string;
-  canRestoreDefault: boolean | undefined;
-  hostLocked: boolean;
-  onStageRestoreRoleDefault: DeviceManageViewProps["onStageRestoreRoleDefault"];
-  hostCatalog: ModelProviderCatalog;
-  effectiveProvider: string;
-  effectiveModel: string;
-  effectiveModeId: string;
-  effectiveThinking: string;
-  showHostModeField: boolean;
-  online: boolean;
-  handleModelFormChange: (nextCfg: ModelConfigValue) => void;
 }
 
 function DeviceRoleRow({
-  role,
   idx,
-  colors,
-  t,
   setExpandedRoles,
   expanded,
-  compact,
   rowSummaryLine,
   stateLabel,
   stateTone,
-  expectedModelDisplay,
-  canRestoreDefault,
-  hostLocked,
-  onStageRestoreRoleDefault,
-  hostCatalog,
-  effectiveProvider,
-  effectiveModel,
-  effectiveModeId,
-  effectiveThinking,
-  showHostModeField,
-  online,
-  handleModelFormChange,
+  ...fields
 }: DeviceRoleRowProps) {
+  const { role, colors, t, compact, canRestoreDefault, hostLocked, onStageRestoreRoleDefault } = fields;
   return (
     <View
       style={{
@@ -293,28 +277,7 @@ function DeviceRoleRow({
         onFollowDefault={() => onStageRestoreRoleDefault(role.id)}
       />
 
-      {expanded && (
-        <DeviceRoleFields
-          {...{
-            colors,
-            compact,
-            t,
-            role,
-            expectedModelDisplay,
-            canRestoreDefault,
-            hostLocked,
-            onStageRestoreRoleDefault,
-            hostCatalog,
-            effectiveProvider,
-            effectiveModel,
-            effectiveModeId,
-            effectiveThinking,
-            showHostModeField,
-            online,
-            handleModelFormChange,
-          }}
-        />
-      )}
+      {expanded && <DeviceRoleFields {...fields} />}
     </View>
   );
 }
@@ -435,6 +398,10 @@ export function DeviceRoleList({ draft, catalog, live }: DeviceRoleListProps) {
         return (
           <DeviceRoleRow
             key={role.id}
+            serverId={draft.h.serverId}
+            fleetCatalog={draft.fleetCatalog}
+            onRefreshHostModels={draft.onRefreshHostModels}
+            refresh={draft.refresh}
             {...{
               role,
               idx,

@@ -217,7 +217,7 @@ registerHooks({
 const toasts: Array<[string, string]> = [];
 const copiedTexts: string[] = [];
 
-(globalThis as any).__uiHook = {
+const uiHook = {
   locale: 'zh-CN',
   resolveTranslation: (messages: any, key: string, options: any, locale?: string) =>
     resolveFromResources(messages?.resources ?? {}, key, options, locale),
@@ -248,6 +248,8 @@ const copiedTexts: string[] = [];
     return rpcHandler ? rpcHandler(c.name, parsed.data) : parsed.data;
   },
 };
+
+(globalThis as any).__uiHook = uiHook;
 
 const { SettingsScreen } = await import('../client/settings-screen.tsx');
 const { Dashboard } = await import('../client/dashboard.tsx');
@@ -2095,7 +2097,7 @@ test('QA Pass-2 regressions: SkillEditorBody guards ← 返回技能列表 after
   assert.equal(hostForm.props.value.model, 'claude-opus-4-6', 'clicking active custom toggle must NOT overwrite model');
 });
 
-test('Full-canvas inline workspace: Dashboard opens RoleEditBody, DeviceManageBody, and Add-Host card inline with ZERO cramped Modal and guards dirty rail navigation', () => {
+test('Full-canvas inline workspace: Dashboard opens RoleEditBody, DeviceManageBody, and Add-Host card inline with ZERO cramped Modal and guards dirty rail navigation', async () => {
   clearKitClientCache();
   settingsState = {
     status: 'ready',
@@ -2150,6 +2152,20 @@ test('Full-canvas inline workspace: Dashboard opens RoleEditBody, DeviceManageBo
   tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
   const roleBody = collect(tree, (el) => el.type === RoleEditBody)[0];
   assert.ok(roleBody, 'expected RoleEditBody mounted inline on right workspace canvas');
+  const beforeRefresh = rpcCalls.length;
+  const oldHandler = rpcHandler;
+  try {
+    rpcHandler = () => { throw Error('Device unreachable'); };
+    await roleBody.props.onRefreshFleetModels('codex');
+    const calls = rpcCalls.slice(beforeRefresh);
+    assert.deepEqual(calls.map(([, data]) => data.targetServerId).sort(), ['srv_hub', 'srv_win']);
+    for (const [name, data] of calls) {
+      assert.equal(name, 'paseoshared.hub.inspect');
+      assert.deepEqual(data.refreshProviders, ['codex']);
+    }
+  } finally {
+    rpcHandler = oldHandler;
+  }
   // Only AnchorPromptModal (closed) should exist as a Modal in Dashboard!
   const openModals = collect(tree, (el) => el.type?.displayName === 'Modal' && el.props.open);
   assert.equal(openModals.length, 0, 'role editing must NOT open a popup Modal');
@@ -2194,6 +2210,8 @@ test('Full-canvas inline workspace: Dashboard opens RoleEditBody, DeviceManageBo
   tree = render(Dashboard, { layout: { compact: false, platform: 'web' } });
   const devBody = collect(tree, (el) => el.type === DeviceManageBody)[0];
   assert.ok(devBody, 'expected DeviceManageBody mounted inline on right workspace canvas');
+  assert.equal(typeof devBody.props.onRefreshHostModels, 'function');
+  assert.ok(devBody.props.fleetCatalog);
   assert.equal(collect(tree, (el) => el.type?.displayName === 'Modal' && el.props.open).length, 0);
 });
 
@@ -8275,4 +8293,254 @@ test('Override provenance UI: isRoleFollowingDefault, auto-heal baseline draft, 
   assert.ok(hostFollowBtn);
   hostFollowBtn.props.onPress();
   assert.equal(hostUnpinned, true);
+});
+
+const catalogCjk = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/;
+
+function catalogButton(tree: unknown, label: string) {
+  const buttons = collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === label);
+  assert.equal(buttons.length, 1, label);
+  return buttons[0].props;
+}
+
+function catalogRoleProps() {
+  const profile = { id: 'reviewer', name: 'Reviewer', provider: 'codex', model: 'gpt-5.4-mini' };
+  return {
+    roleId: profile.id,
+    kit: makeSampleKit({ profiles: [profile] }),
+    writable: true,
+    isCheckingWritable: false,
+    hostModels: [],
+    fleetCatalog: makeSampleFleetCatalog(),
+    rpc: uiHook.rpc,
+    compact: false,
+    colors: FALLBACK_COLORS,
+    closeHandlerRef: { current: null },
+    onClose: () => {},
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async () => ({ ok: true, message: 'Synced' }),
+    onClearHostRoleOverride: () => {},
+    onReloadKit: async () => true,
+    toast: { show: () => {}, error: () => {} },
+  };
+}
+
+test('Catalog picker keeps the shared draft and open search through refresh, then saves an unlisted model', async (ctx) => {
+  const previous = uiHook.locale;
+  const oldHandler = rpcHandler;
+  ctx.after(() => {
+    uiHook.locale = previous;
+    rpcHandler = oldHandler;
+    expectedHookOrder = null;
+  });
+  uiHook.locale = 'en';
+  states = [];
+  expectedHookOrder = null;
+  const calls: string[] = [];
+  const props = {
+    ...catalogRoleProps(),
+    onRefreshFleetModels: async (providerId: string) => {
+      calls.push(providerId);
+      return { providerId, total: 5, refreshed: 2, failed: 1, timedOut: 1, snapshotOnly: 1, offlineCount: 0 };
+    },
+  };
+  const fleet = props.fleetCatalog;
+  fleet.providerDetails.codex.latestFetchedAt = new Date(Date.now() - 125000).toISOString();
+  fleet.providerDetails.codex.latestInspectedAt = new Date().toISOString();
+  Object.assign(fleet.modelsByProvider.codex[0], { availableHostCount: 1, observedHostCount: 3 });
+  render(RoleEditBody, props);
+  expectedHookOrder = [...hookOrderLog];
+  const draw = () => expandCustomTree(render(RoleEditBody, props), new Set(['FormSelectRow']));
+  const modelRow = (tree: unknown) => collect(tree, (el) => el.type === FormSelectRow && el.props.label === 'Model')[0].props;
+  let tree = draw();
+  assert.match(textOf(tree), /Checked 2 min ago/);
+  assert.match(textOf(tree), /Listed on 1 of 3 devices/);
+  assert.equal(modelRow(tree).searchThreshold, 0);
+  assert.equal(modelRow(tree).allowCustom, true);
+  assert.match(modelRow(tree).options[0].sublabel, /1\/3/);
+  const originalOptions = modelRow(tree).options;
+  collect(tree, (el) => el.type === 'TextInput' && el.props.value === 'Reviewer')[0].props.onChangeText('Draft name');
+  modelRow(tree).onToggle();
+  tree = draw();
+  const pending = catalogButton(tree, 'Refresh models').onPress();
+  assert.deepEqual(calls, ['codex']);
+  tree = draw();
+  assert.equal(catalogButton(tree, 'Checking models…').disabled, true);
+  assert.equal(modelRow(tree).open, true);
+  await pending;
+  tree = draw();
+  assert.equal(modelRow(tree).open, true);
+  assert.deepEqual(modelRow(tree).options, originalOptions);
+  assert.match(textOf(tree), /Checked 2 devices · 1 failed · 1 timed out · 1 snapshot only\. Showing previous results\./);
+  assert.doesNotMatch(textOf(tree), catalogCjk);
+
+  const retry = catalogButton(tree, 'Refresh models').onPress();
+  assert.doesNotMatch(textOf(draw()), /Showing previous results/);
+  const providerRow = (node: unknown) => collect(node, (el) => el.type === FormSelectRow && el.props.label === 'AI Provider')[0].props;
+  providerRow(draw()).onSelect('claude');
+  assert.equal(modelRow(draw()).options.length, 0);
+  providerRow(draw()).onSelect('codex');
+  await retry;
+  tree = draw();
+  assert.doesNotMatch(textOf(tree), /Showing previous results|Checking models/);
+  modelRow(tree).onSelect('custom-exact-id');
+  tree = draw();
+  assert.match(textOf(tree), /Unverified/);
+  assert.match(textOf(tree), /You can save this model now\. Device compatibility is unverified\./);
+  assert.doesNotMatch(textOf(tree), catalogCjk);
+  const save = catalogButton(tree, 'Save and sync role');
+  assert.equal(save.disabled, false);
+  const beforeSave = rpcCalls.length;
+  rpcHandler = () => ({ ok: true, kit: props.kit, hubSource: {}, unchanged: false });
+  save.onPress();
+  await new Promise((resolve) => setImmediate(resolve));
+  const publish = rpcCalls.slice(beforeSave).find(([name]) => name === 'paseoshared.hub.kit.publish');
+  assert.ok(publish);
+  assert.equal(publish[1].upsertedProfiles[0].model, 'custom-exact-id');
+  assert.equal(publish[1].upsertedProfiles[0].name, 'Draft name');
+});
+
+test('Catalog picker exposes one-tap exact ID search for a small list and only manual entry for zero models', (ctx) => {
+  const previous = uiHook.locale;
+  ctx.after(() => { uiHook.locale = previous; });
+  uiHook.locale = 'en';
+  states = [];
+  expectedHookOrder = null;
+  const props = {
+    value: { provider: 'codex', model: '', modeId: '', thinkingOptionId: '' },
+    catalog: buildFleetProviderCatalog(makeSampleFleetCatalog(), createStaticTranslator('en')),
+    allowCustom: true,
+    compact: false,
+    colors: FALLBACK_COLORS,
+    onChange: (next: import('../client/model-config-form.tsx').ModelConfigValue) => { props.value = next; },
+  };
+  const draw = () => render(ModelConfigForm, props, new Set());
+  catalogButton(draw(), 'Select model').onPress();
+  let tree = draw();
+  assert.doesNotMatch(textOf(tree), catalogCjk);
+  collect(tree, (el) => el.type === 'TextInput' && el.props.placeholder === 'Search 2 models…')[0].props.onChangeText('exact-id');
+  tree = draw();
+  collect(tree, (el) => el.type === 'Pressable' && /Use custom "exact-id"/.test(textOf(el)))[0].props.onPress();
+  assert.equal(props.value.model, 'exact-id');
+
+  states = [];
+  props.value = { ...props.value, provider: 'claude', model: '' };
+  catalogButton(draw(), 'Select model').onPress();
+  tree = draw();
+  assert.equal(collect(tree, (el) => el.type === 'TextInput').length, 0);
+  assert.doesNotMatch(textOf(tree), /Search 0 models/);
+  assert.match(textOf(tree), /Enter custom model ID…/);
+});
+
+test('Catalog picker keeps models seen elsewhere read-only in both host override editors', async (ctx) => {
+  const previous = uiHook.locale;
+  ctx.after(() => { uiHook.locale = previous; });
+  uiHook.locale = 'en';
+  expectedHookOrder = null;
+  const model = makeHostModel({
+    serverId: 'srv_local',
+    label: 'Local',
+    catalog: { codex: [{ id: 'local-id', thinkingOptions: [] }] },
+    providers: [{ id: 'codex', available: true, label: 'Codex', modes: [], modelCount: 1 }],
+    roleStatuses: [{
+      id: 'reviewer', name: 'Reviewer', state: 'blocked', installed: false,
+      expectedProvider: 'codex', expectedModel: 'remote-1', defaultAvailable: false,
+    }],
+  });
+  const fleetCatalog = makeSampleFleetCatalog();
+  fleetCatalog.modelsByProvider.codex = [
+    { id: 'local-id', thinkingOptions: [] },
+    { id: 'stale-local', availableHostIds: ['srv_local'], thinkingOptions: [] },
+    ...Array.from({ length: 6 }, (_, i) => ({
+      id: 'remote-' + (i + 1), availableHostIds: ['srv_a', 'srv_b'], thinkingOptions: [],
+    })),
+  ];
+  const calls: string[][] = [];
+  const shared = {
+    fleetCatalog,
+    onRefreshHostModels: async (sid: string, providerId: string) => {
+      calls.push([sid, providerId]);
+      return { providerId, total: 1, refreshed: 0, failed: 0, timedOut: 1, snapshotOnly: 0, offlineCount: 0 };
+    },
+  };
+  const roleProps = { ...catalogRoleProps(), hostModels: [model], ...shared };
+  const deviceProps = {
+    ...shared, model, initialTab: 'models', kitSkills: [], expectedMcpEnabled: true,
+    policy: PolicySchema.parse({}), policySaving: false, batchBusy: false, hostOverrides: {},
+    closeHandlerRef: { current: null }, compact: false, colors: FALLBACK_COLORS,
+    onClose: () => {}, onPush: () => {}, onInspect: () => {}, onToggleHubPush: () => {},
+    onToggleExclude: () => {}, onRemoveHubHost: () => {}, onSetRoleOverride: () => {},
+    onStageRestoreRoleDefault: () => {}, onClearRoleOverride: () => {}, onApplyModelOverrides: () => {},
+    onDiscardModelOverrides: () => {}, onConfirmAnchor: () => {}, onCancelAnchor: () => {},
+    toast: { show: () => {}, error: () => {} },
+  };
+  for (const draw of [() => render(RoleEditBody, roleProps), () => render(DeviceManageBody, deviceProps)]) {
+    states = [];
+    const tree = draw();
+    const txt = textOf(tree);
+    assert.match(txt, /Seen on other devices/);
+    assert.match(txt, /remote-1 · 2 devices/);
+    assert.match(txt, /remote-4 · 2 devices/);
+    assert.match(txt, /\+2/);
+    assert.doesNotMatch(txt, /stale-local|remote-5|Update required/i);
+    assert.match(txt, /This device hasn't reported this model yet\. Check CLI version, sign-in, or account access—or enter the exact model ID in the shared role\./);
+    assert.doesNotMatch(txt, catalogCjk);
+    assert.equal(collect(tree, (el) => el.type === 'Pressable' && /remote-2/.test(textOf(el))).length, 0);
+    await catalogButton(tree, 'Refresh this device').onPress();
+    assert.match(textOf(draw()), /1 timed out\. Showing previous results\./);
+    const hostForm = collect(tree, (el) => el.type === ModelConfigForm && el.props.allowCustom === false)[0];
+    assert.ok(hostForm);
+    states = [];
+    const picker = render(ModelConfigForm, hostForm.props);
+    const row = collect(picker, (el) => el.type === FormSelectRow && el.props.label === 'Model')[0].props;
+    assert.equal(row.allowCustom, false);
+    assert.equal(row.searchThreshold, 8);
+    assert.deepEqual(row.options.map((m: { value: string }) => m.value), ['local-id']);
+  }
+  assert.deepEqual(calls, [['srv_local', 'codex'], ['srv_local', 'codex']]);
+});
+
+test('Catalog hints stay hook-free and localize empty catalog freshness and coverage', async () => {
+  const { ModelCatalogHeaderBar, SelectedModelCoverageHint, OtherDevicesModelsHint } =
+    await import('../client/model-catalog-hints.tsx');
+  states = [];
+  expectedHookOrder = null;
+  const t = createStaticTranslator('zh-CN');
+  const ago = new Date(Date.now() - 125000).toISOString();
+  const host = makeHostModel({
+    serverId: 'srv_empty', label: 'Empty', catalog: { codex: [] },
+    providers: [{ id: 'codex', available: true, fetchedAt: ago }],
+  });
+  const catalog = buildHostProviderCatalog(host.live, t);
+  assert.equal(catalog.providers.length, 0);
+  const props = { catalog, provider: 'codex', colors: FALLBACK_COLORS, t };
+  const hints = render(OtherDevicesModelsHint, {
+    ...props, fleetCatalog: makeSampleFleetCatalog(), serverId: 'srv_empty', onRefreshHostModels: () => {},
+  });
+  assert.deepEqual(hookOrderLog, []);
+  assert.match(textOf(hints), /2 分钟前检查/);
+  assert.match(textOf(hints), /其他设备已列出/);
+  assert.match(textOf(hints), /刷新此设备/);
+  assert.match(textOf(hints), /此设备尚未返回该模型。请检查 CLI 版本、登录状态或账号权限，或在共享角色中直接输入完整模型 ID。/);
+
+  const empty = { providers: [], inspectedHostCount: 0 };
+  assert.equal(render(ModelCatalogHeaderBar, { ...props, catalog: empty }), null);
+  const fallback = render(ModelCatalogHeaderBar, { ...props, catalog: { ...empty, inspectedAt: ago } });
+  assert.match(textOf(fallback), /2 分钟前检查/);
+  assert.deepEqual(hookOrderLog, []);
+  const selection = { ...props, model: 'custom', catalog: empty };
+  assert.equal(render(SelectedModelCoverageHint, selection), null);
+  const fleet = makeSampleFleetCatalog();
+  const selected = { ...selection, catalog: buildFleetProviderCatalog(fleet, t) };
+  assert.match(textOf(render(SelectedModelCoverageHint, selected)), /待验证.*可先保存此模型/);
+  assert.deepEqual(hookOrderLog, []);
+  const entry = fleet.modelsByProvider.codex[0];
+  const coverage = () => render(SelectedModelCoverageHint, { ...selected, model: entry.id });
+  Object.assign(entry, { availableHostCount: 0, observedHostCount: 2 });
+  assert.match(textOf(coverage()), /待验证/);
+  entry.availableHostCount = 1;
+  assert.match(textOf(coverage()), /2 台设备中有 1 台已列出/);
+  entry.availableHostCount = 2;
+  assert.equal(coverage(), null);
 });

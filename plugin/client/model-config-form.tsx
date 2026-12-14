@@ -31,7 +31,12 @@ export interface ModelConfigValue {
   thinkingOptionId: string;
 }
 
-export interface CatalogProviderEntry {
+interface CatalogTimes {
+  fetchedAt?: string | null;
+  inspectedAt?: string | null;
+}
+
+export interface CatalogProviderEntry extends CatalogTimes {
   id: string;
   label: string;
   available: boolean;
@@ -41,7 +46,9 @@ export interface CatalogProviderEntry {
   models: readonly FleetCatalogModel[];
 }
 
-export interface ModelProviderCatalog {
+export interface ModelProviderCatalog extends CatalogTimes {
+  // Keep freshness for hosts with no selectable models for this provider.
+  fetchedAtByProvider?: ReadonlyMap<string, string | null>;
   providers: readonly CatalogProviderEntry[];
   inspectedHostCount?: number;
 }
@@ -91,6 +98,8 @@ export function buildFleetProviderCatalog(
     providers.push({
       id,
       label: formatProviderLabel(id, meta?.label),
+      fetchedAt: meta?.latestFetchedAt,
+      inspectedAt: meta?.latestInspectedAt,
       available: true,
       badge: availCount > 0 ? tr("modelForm.hostsAvailable", { count: availCount }) : undefined,
       defaultModeId: meta?.defaultModeId ?? fallback?.defaultModeId ?? null,
@@ -104,6 +113,8 @@ export function buildFleetProviderCatalog(
     providers.push({
       id,
       label: formatProviderLabel(id, meta?.label),
+      fetchedAt: meta?.latestFetchedAt,
+      inspectedAt: meta?.latestInspectedAt,
       available: false,
       defaultModeId: meta?.defaultModeId ?? fallback?.defaultModeId ?? null,
       modes: meta && meta.modes.length > 0 ? meta.modes : (fallback?.modes ?? []),
@@ -121,6 +132,7 @@ export function buildHostProviderCatalog(
   const tr = t ?? defaultZhTranslator;
   const providers: CatalogProviderEntry[] = [];
   const seen = new Set<string>();
+  const fetchedAtByProvider = new Map<string, string | null>();
 
   const toFleetModels = (list: readonly ModelCandidate[] | undefined): FleetCatalogModel[] =>
     (list ?? []).map((m) => ({
@@ -136,12 +148,15 @@ export function buildHostProviderCatalog(
 
   for (const p of live.providers ?? []) {
     if (!p?.id || seen.has(p.id)) continue;
+    fetchedAtByProvider.set(p.id, p.fetchedAt ?? null);
     const models = toFleetModels(live.catalog?.[p.id]);
     if (!p.available || models.length === 0) continue;
     seen.add(p.id);
     const fallback = KNOWN_PROVIDER_FALLBACK_MODES[p.id];
     providers.push({
       id: p.id,
+      fetchedAt: p.fetchedAt,
+      inspectedAt: live.inspectedAt,
       label: formatProviderLabel(p.id, p.label),
       available: true,
       badge: tr("modelForm.modelsCount", { count: models.length }),
@@ -158,6 +173,8 @@ export function buildHostProviderCatalog(
     const fallback = KNOWN_PROVIDER_FALLBACK_MODES[pid];
     providers.push({
       id: pid,
+      fetchedAt: fetchedAtByProvider.get(pid),
+      inspectedAt: live.inspectedAt,
       label: formatProviderLabel(pid),
       available: true,
       badge: tr("modelForm.modelsCount", { count: models.length }),
@@ -168,7 +185,7 @@ export function buildHostProviderCatalog(
   }
 
   providers.sort((a, b) => a.label.localeCompare(b.label));
-  return { providers };
+  return { providers, inspectedAt: live.inspectedAt, fetchedAtByProvider };
 }
 
 export function cascadeModelConfigChange(
@@ -281,6 +298,88 @@ export interface ModelConfigFormProps {
 
 type ActiveField = "provider" | "model" | "mode" | "thinking" | null;
 
+function buildProviderOptions(catalog: ModelProviderCatalog, colors: PluginTheme["colors"], t: TranslateFn) {
+  const readyCount = catalog.providers.filter((p) => p.available).length;
+  const unreadyCount = catalog.providers.filter((p) => !p.available).length;
+  const useProviderGroups = readyCount > 0 && unreadyCount > 0;
+  return catalog.providers.map((p) => ({
+    value: p.id,
+    label: p.label,
+    badge: p.badge,
+    dotColor: p.available ? colors.statusSuccess : colors.foregroundMuted,
+    group: useProviderGroups
+      ? p.available
+        ? t("modelForm.groupReady")
+        : t("modelForm.groupNotEnabled")
+      : undefined,
+  }));
+}
+
+function buildModelOptions(currentModels: readonly FleetCatalogModel[], t: TranslateFn): FormSelectOption[] {
+  const labelCounts = new Map<string, number>();
+  for (const m of currentModels) {
+    const lbl = (m.label?.trim() || m.id).toLowerCase();
+    labelCounts.set(lbl, (labelCounts.get(lbl) ?? 0) + 1);
+  }
+  const sortedModels = [...currentModels].sort((a, b) => {
+    if (a.isDefault && !b.isDefault) return -1;
+    if (!a.isDefault && b.isDefault) return 1;
+    return (a.label || a.id).localeCompare(b.label || b.id);
+  });
+  return sortedModels.map((m) => {
+    const baseLabel = m.label?.trim() || m.id;
+    const { availableHostCount: count, observedHostCount: total } = m;
+    const coverage = count != null && total != null && total > 1 && count < total
+      ? `${count}/${total}`
+      : undefined;
+    const dup = (labelCounts.get(baseLabel.toLowerCase()) ?? 0) > 1;
+    return {
+      value: m.id,
+      label: dup ? `${baseLabel} (${m.id})` : baseLabel,
+      sublabel: [coverage, baseLabel !== m.id ? m.id : undefined].filter(Boolean).join(" · ") || undefined,
+      badge: m.isDefault ? t("modelForm.defaultBadge") : undefined,
+      family: inferModelFamily(m, t),
+    };
+  });
+}
+
+function buildModeOptions(
+  modeMeta: ReturnType<typeof resolveProviderModeMetaFromCatalog>,
+  t: TranslateFn,
+): FormSelectOption[] {
+  return [
+    { value: "", label: t("modelForm.defaultFollowProvider") },
+    ...modeMeta.modes.map((m) => {
+      const formatted = formatModeOption(m.id, m.label, m.description, t);
+      return {
+        value: m.id,
+        label: formatted.label,
+        sublabel: formatted.sublabel,
+        badge: m.id === modeMeta.defaultModeId ? t("modelForm.defaultBadge") : undefined,
+      };
+    }),
+  ];
+}
+
+function buildThinkingOptions(matchedModel: FleetCatalogModel | undefined, t: TranslateFn) {
+  const thinkingUnsupported = Boolean(matchedModel && matchedModel.thinkingOptions.length === 0);
+  const rawThinkingList = matchedModel
+    ? matchedModel.thinkingOptions
+    : COMMON_THINKING_OPTIONS.map((id) => ({
+        id,
+        label: formatThinkingLabel(id, undefined, t),
+      }));
+  const thinkingOptions: FormSelectOption[] = [
+    { value: "", label: t("modelForm.defaultFollowModel") },
+    ...rawThinkingList.map((opt) => ({
+      value: opt.id,
+      label: formatThinkingLabel(opt.id, opt.label, t),
+      badge: matchedModel?.defaultThinkingOptionId === opt.id ? t("modelForm.defaultBadge") : undefined,
+    })),
+  ];
+  return { thinkingUnsupported, rawThinkingList, thinkingOptions };
+}
+
 export function ModelConfigForm({
   value,
   catalog,
@@ -319,75 +418,10 @@ export function ModelConfigForm({
     onChange(next);
   };
 
-  // Build provider options grouped cleanly: Ready vs Not Enabled
-  const readyCount = catalog.providers.filter((p) => p.available).length;
-  const unreadyCount = catalog.providers.filter((p) => !p.available).length;
-  const useProviderGroups = readyCount > 0 && unreadyCount > 0;
-  const providerOptions: FormSelectOption[] = catalog.providers.map((p) => ({
-    value: p.id,
-    label: p.label,
-    badge: p.badge,
-    dotColor: p.available ? colors.statusSuccess : colors.foregroundMuted,
-    group: useProviderGroups
-      ? p.available
-        ? t("modelForm.groupReady")
-        : t("modelForm.groupNotEnabled")
-      : undefined,
-  }));
-
-  // Build model options with disambiguation + family metadata
-  const labelCounts = new Map<string, number>();
-  for (const m of currentModels) {
-    const lbl = (m.label?.trim() || m.id).toLowerCase();
-    labelCounts.set(lbl, (labelCounts.get(lbl) ?? 0) + 1);
-  }
-  const sortedModels = [...currentModels].sort((a, b) => {
-    if (a.isDefault && !b.isDefault) return -1;
-    if (!a.isDefault && b.isDefault) return 1;
-    return (a.label || a.id).localeCompare(b.label || b.id);
-  });
-  const modelOptions: FormSelectOption[] = sortedModels.map((m) => {
-    const baseLabel = m.label?.trim() || m.id;
-    const dup = (labelCounts.get(baseLabel.toLowerCase()) ?? 0) > 1;
-    return {
-      value: m.id,
-      label: dup ? `${baseLabel} (${m.id})` : baseLabel,
-      sublabel: m.label && m.label.trim() !== m.id ? m.id : undefined,
-      badge: m.isDefault ? t("modelForm.defaultBadge") : undefined,
-      family: inferModelFamily(m, t),
-    };
-  });
-
-  // Build mode options with localized descriptions
-  const modeOptions: FormSelectOption[] = [
-    { value: "", label: t("modelForm.defaultFollowProvider") },
-    ...modeMeta.modes.map((m) => {
-      const formatted = formatModeOption(m.id, m.label, m.description, t);
-      return {
-        value: m.id,
-        label: formatted.label,
-        sublabel: formatted.sublabel,
-        badge: m.id === modeMeta.defaultModeId ? t("modelForm.defaultBadge") : undefined,
-      };
-    }),
-  ];
-
-  // Build thinking options with unified labels across live & fallback catalogs
-  const thinkingUnsupported = Boolean(matchedModel && matchedModel.thinkingOptions.length === 0);
-  const rawThinkingList = matchedModel
-    ? matchedModel.thinkingOptions
-    : COMMON_THINKING_OPTIONS.map((id) => ({
-        id,
-        label: formatThinkingLabel(id, undefined, t),
-      }));
-  const thinkingOptions: FormSelectOption[] = [
-    { value: "", label: t("modelForm.defaultFollowModel") },
-    ...rawThinkingList.map((opt) => ({
-      value: opt.id,
-      label: formatThinkingLabel(opt.id, opt.label, t),
-      badge: matchedModel?.defaultThinkingOptionId === opt.id ? t("modelForm.defaultBadge") : undefined,
-    })),
-  ];
+  const providerOptions = buildProviderOptions(catalog, colors, t);
+  const modelOptions = buildModelOptions(currentModels, t);
+  const modeOptions = buildModeOptions(modeMeta, t);
+  const { thinkingUnsupported, rawThinkingList, thinkingOptions } = buildThinkingOptions(matchedModel, t);
 
   const providerDisplayLabel = currentProvider?.label ?? (providerKey ? formatProviderLabel(providerKey) : undefined);
   const modelDisplayLabel = matchedModel?.label?.trim() || (modelKey || undefined);
@@ -451,6 +485,7 @@ export function ModelConfigForm({
             : t("modelForm.selectModelPlaceholder")
         }
         options={modelOptions}
+        searchThreshold={allowCustom ? 0 : 8}
         open={activeField === "model"}
         onToggle={() => toggleField("model")}
         onSelect={(val) => applyField("model", val)}

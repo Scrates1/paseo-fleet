@@ -15,9 +15,10 @@ import {
   translateBlockers,
 } from "./fleet-model.ts";
 import type { HostManageTab } from "./host-row.tsx";
+import type { HostCatalogProps } from "./model-catalog-hints.tsx";
 import { ActionButton, InlineBanner, QuietTag, StatusIndicator } from "./ui-primitives.tsx";
 
-export interface DeviceManageViewProps {
+export interface DeviceManageViewProps extends Pick<HostCatalogProps, "fleetCatalog" | "onRefreshHostModels"> {
   open?: boolean;
   initialTab: HostManageTab;
   model: HostViewModel;

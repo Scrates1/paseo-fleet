@@ -8,6 +8,7 @@ import {
   resolveModeIdForProvider,
   type RoleInspection,
 } from "../shared/remote-ops.ts";
+import { OtherDevicesModelsHint, type HostCatalogProps } from "./model-catalog-hints.tsx";
 import type { HostViewModel } from "./fleet-model.ts";
 import { useFleetTranslation } from "./i18n.ts";
 import { isModelConfigAvailableOnHost, type KitProfile } from "./kit-model.ts";
@@ -185,7 +186,25 @@ export function areHostDraftsEqual(a: HostOverrideDraft, b: HostOverrideDraft): 
   return false;
 }
 
-export interface RoleHostsSectionProps {
+function initialCustomConfig(
+  catalog: ReturnType<typeof buildHostProviderCatalog>,
+  value: ModelConfigValue,
+): ModelConfigValue {
+  const provider = catalog.providers.find((p) => p.id === value.provider.trim()) ?? catalog.providers[0];
+  const model = provider?.models.find((m) => m.id === value.model.trim()) ??
+    provider?.models.find((m) => m.isDefault) ?? provider?.models[0];
+  const modeMeta = resolveProviderModeMetaFromCatalog(catalog, provider?.id ?? "");
+  return {
+    provider: provider?.id ?? "",
+    model: model?.id ?? "",
+    modeId: resolveModeIdForProvider(value.modeId, modeMeta) ?? "",
+    thinkingOptionId: model && model.thinkingOptions.length === 0
+      ? ""
+      : (model?.defaultThinkingOptionId ?? ""),
+  };
+}
+
+export interface RoleHostsSectionProps extends HostCatalogProps {
   existingRole: KitProfile;
   modelValue: ModelConfigValue;
   defaultConfigChanged: boolean;
@@ -216,6 +235,9 @@ export interface RoleHostsSectionProps {
  * Surfaces live default-change impact, incompatible-host warnings, and offline auto-sync reassurance.
  */
 export function RoleHostsSection({
+  fleetCatalog,
+  onRefreshHostModels,
+  refresh,
   existingRole,
   modelValue,
   defaultConfigChanged,
@@ -547,30 +569,7 @@ export function RoleHostsSection({
                               if (opt.id === "default") {
                                 onSelectDefaultMode(sid);
                               } else {
-                                const firstProv =
-                                  hostCatalog.providers.find(
-                                    (p) => p.id === modelValue.provider.trim(),
-                                  ) ?? hostCatalog.providers[0];
-                                const firstModel =
-                                  firstProv?.models.find(
-                                    (x) => x.id === modelValue.model.trim(),
-                                  ) ??
-                                  firstProv?.models.find((x) => x.isDefault) ??
-                                  firstProv?.models[0];
-                                const modeMeta = resolveProviderModeMetaFromCatalog(
-                                  hostCatalog,
-                                  firstProv?.id ?? "",
-                                );
-                                onSelectCustomMode(sid, {
-                                  provider: firstProv?.id ?? "",
-                                  model: firstModel?.id ?? "",
-                                  modeId:
-                                    resolveModeIdForProvider(modelValue.modeId, modeMeta) ?? "",
-                                  thinkingOptionId:
-                                    firstModel && firstModel.thinkingOptions.length === 0
-                                      ? ""
-                                      : (firstModel?.defaultThinkingOptionId ?? ""),
-                                });
+                                onSelectCustomMode(sid, initialCustomConfig(hostCatalog, modelValue));
                               }
                             }}
                             style={{
@@ -618,6 +617,16 @@ export function RoleHostsSection({
                     </Text>
                   )}
 
+                  <OtherDevicesModelsHint
+                    t={t}
+                    colors={colors}
+                    catalog={hostCatalog}
+                    provider={draft.mode === "custom" ? draft.config.provider : modelValue.provider}
+                    serverId={sid}
+                    fleetCatalog={fleetCatalog}
+                    onRefreshHostModels={onRefreshHostModels}
+                    refresh={refresh}
+                  />
                   {hostCatalog.providers.length === 0 ? (
                     <Text
                       style={{
@@ -639,7 +648,10 @@ export function RoleHostsSection({
                         compact={compact}
                         colors={colors}
                         fieldPrefix={m.host.label}
-                        onChange={(nextCfg) => onChangeHostConfig(sid, nextCfg)}
+                        onChange={(nextCfg) => {
+                          if (nextCfg.provider !== draft.config.provider) refresh?.setState(null);
+                          onChangeHostConfig(sid, nextCfg);
+                        }}
                       />
                       {isBlockedOrDrifted && !isTouched && draft.config.model.trim() && (
                         <View

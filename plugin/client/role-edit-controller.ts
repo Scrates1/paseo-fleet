@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { KitItemOrigin } from "../shared/contracts.ts";
 import { type HostViewModel, shortRepo } from "./fleet-model.ts";
 import { type UpstreamLocale, resolveReadOnlyMessage, useFleetTranslation } from "./i18n.ts";
+import type { CatalogRefreshState } from "./model-catalog-hints.tsx";
 import {
   type KitProfile,
   areRolesEqual,
@@ -29,11 +30,13 @@ import {
 import { provenanceTagForOrigin } from "./ui-primitives.tsx";
 import { useKitPublishController } from "./use-kit-publish.ts";
 
+const emptyCatalog = { providers: [], modelsByProvider: {} };
+
 export function useRoleDraft({
   trialLocale,
   kit,
   roleId,
-  fleetCatalog,
+  fleetCatalog = emptyCatalog,
   initialDraft,
   rpc,
   onPublishBusyChange,
@@ -82,6 +85,7 @@ export function useRoleDraft({
       notes: "",
     };
   });
+  const [modelRefresh, setModelRefresh] = useState<CatalogRefreshState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [confirmAction, setConfirmAction] = useState<RoleConfirmAction>(null);
@@ -96,6 +100,7 @@ export function useRoleDraft({
     t,
   });
   return {
+    refresh: { state: modelRefresh, setState: setModelRefresh },
     existingRole,
     hydratedHostIdsRef,
     isCreate,
@@ -226,7 +231,7 @@ export function useRoleHostDrafts(
 
 export function useRoleNavigation(
   {
-    fleetCatalog,
+    fleetCatalog = emptyCatalog,
     kit,
     hostModels,
     onClose,
@@ -396,8 +401,8 @@ export function useRoleDetails(
       ? shortRepo(kit.upstream.repository)
       : t("surface.companionName");
 
-  const selectedProvMeta = fleetCatalog.providerDetails?.[modelValue.provider.trim()];
-  const inspectedCount = fleetCatalog.inspectedHostCount ?? 0;
+  const selectedProvMeta = fleetCatalog?.providerDetails?.[modelValue.provider.trim()];
+  const inspectedCount = fleetCatalog?.inspectedHostCount ?? 0;
   const selectedProvAvail = selectedProvMeta?.availableHostCount ?? 0;
   const showCoverageHint =
     Boolean(modelValue.provider.trim()) && inspectedCount > 0 && selectedProvAvail < inspectedCount;

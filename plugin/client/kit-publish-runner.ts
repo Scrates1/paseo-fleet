@@ -1,3 +1,5 @@
+import type { KitProfileOverride } from "../shared/kit-profile.ts";
+import { caughtMessage } from "./kit-error.ts";
 import {
   hubKitPublishRpc,
   type HubKitGetOutput,
@@ -71,7 +73,7 @@ export function normalizeKitPublishInput(input: KitPublishInputDraft): HubKitPub
 export interface PushTargetSpec {
   serverId: string;
   label: string;
-  overridePatch?: Record<string, any>;
+  overridePatch?: Record<string, KitProfileOverride | null>;
 }
 
 export interface HostPushResult {
@@ -84,7 +86,7 @@ export type HostPushExecutor = (
   serverId: string,
   options?: {
     allowHomeAnchor?: boolean;
-    overridePatch?: Record<string, any>;
+    overridePatch?: Record<string, KitProfileOverride | null>;
   },
 ) => Promise<HostPushResult>;
 
@@ -94,7 +96,7 @@ export interface HostPushProgressItem {
   status: "pending" | "running" | "ok" | "failed";
   message?: string;
   needsAnchor?: boolean;
-  overridePatch?: Record<string, any>;
+  overridePatch?: Record<string, KitProfileOverride | null>;
 }
 
 export interface PublishRunState {
@@ -210,10 +212,10 @@ export async function executeHostPushQueue(args: {
           if (res.ok) {
             onHostSucceeded?.(target.serverId);
           }
-        } catch (err: any) {
+        } catch (err) {
           updateItem(target.serverId, {
             status: "failed",
-            message: localizeServerMessage(err?.message, "publish.hostSyncFailedDefault", tr),
+            message: localizeServerMessage(caughtMessage(err), "publish.hostSyncFailedDefault", tr),
             needsAnchor: false,
           });
         }
@@ -272,7 +274,7 @@ export async function runKitPublishFlow(args: RunKitPublishFlowArgs): Promise<Pu
   let res: HubKitPublishOutput;
   try {
     res = await rpc(hubKitPublishRpc, normalizeKitPublishInput(publishInput));
-  } catch (err: any) {
+  } catch (err) {
     const failedState: PublishRunState = {
       phase: "error",
       withGit: true,
@@ -280,7 +282,7 @@ export async function runKitPublishFlow(args: RunKitPublishFlowArgs): Promise<Pu
       gitStatus: "error",
       gitError: {
         code: "PUSH_FAILED",
-        message: localizeServerMessage(err?.message, "publish.gitPublishFailedDefault", tr),
+        message: localizeServerMessage(caughtMessage(err), "publish.gitPublishFailedDefault", tr),
       },
       hostResults: [],
     };

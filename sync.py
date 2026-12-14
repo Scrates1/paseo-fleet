@@ -4,6 +4,7 @@
 import argparse
 import copy
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -83,6 +84,179 @@ def effective_profiles(bundle, host):
             ):
                 raise ValueError(f"Profile {opt_key} must be a nonempty string")
     return profiles
+
+
+OVERRIDE_CANONICAL_KEYS = ("provider", "model", "thinkingOptionId", "modeId")
+
+
+def override_fingerprint(row):
+    if not isinstance(row, dict):
+        return None
+    canonical = {k: row.get(k) for k in OVERRIDE_CANONICAL_KEYS}
+    raw = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _compact_override_view(row):
+    return {k: row[k] for k in OVERRIDE_CANONICAL_KEYS if k in row}
+
+
+def _row_matches_profile(row, profile):
+    if not isinstance(row, dict) or not isinstance(profile, dict):
+        return False
+    row_provider = row.get("provider") or profile.get("provider")
+    row_model = row.get("model") or profile.get("model")
+    row_thinking = row["thinkingOptionId"] if "thinkingOptionId" in row else profile.get("thinkingOptionId")
+    row_mode = row["modeId"] if "modeId" in row else profile.get("modeId")
+    return (row_provider, row_model, row_thinking or None, row_mode or None) == (
+        profile.get("provider"),
+        profile.get("model"),
+        profile.get("thinkingOptionId") or None,
+        profile.get("modeId") or None,
+    )
+
+
+def _apply_override_patch(patch, base_row):
+    row = dict(base_row) if isinstance(base_row, dict) else {}
+    has_provider = isinstance(patch.get("provider"), str) and bool(patch["provider"].strip())
+    has_model = isinstance(patch.get("model"), str) and bool(patch["model"].strip())
+    if has_provider and row.get("provider") and row["provider"] != patch["provider"] and "featureValues" not in patch:
+        row.pop("featureValues", None)
+    if has_provider and has_model:
+        for key in OVERRIDE_CANONICAL_KEYS:
+            row.pop(key, None)
+    for key, value in patch.items():
+        if key == "id":
+            continue
+        row[key] = None if value is None else value
+    return row
+
+
+def _classify_stored_override(rid, cur_ov, cur_meta):
+    existing = dict(cur_ov[rid]) if isinstance(cur_ov.get(rid), dict) else None
+    raw_meta = cur_meta.get(rid) if isinstance(cur_meta.get(rid), dict) else None
+    prev_suspended = dict(raw_meta["suspended"]) if raw_meta and isinstance(raw_meta.get("suspended"), dict) else None
+    prev_at = raw_meta.get("at") if raw_meta and isinstance(raw_meta.get("at"), str) else None
+    if existing is None:
+        return None, None, prev_suspended, prev_at
+    meta_source = raw_meta.get("source") if raw_meta else None
+    meta_fp = raw_meta.get("fp") if raw_meta else None
+    if meta_source in ("explicit", "auto") and isinstance(meta_fp, str) and meta_fp == override_fingerprint(existing):
+        return existing, meta_source, prev_suspended, prev_at
+    return existing, "legacy", prev_suspended, prev_at
+
+
+def _make_auto_entry(auto_row, now, suspended=None):
+    row = dict(auto_row)
+    meta = {"source": "auto", "fp": override_fingerprint(row), "at": now}
+    if isinstance(suspended, dict):
+        meta["suspended"] = dict(suspended)
+    return row, meta
+
+
+def _make_suspended_meta(suspended, at_val):
+    return {"source": "explicit", "suspended": dict(suspended), "at": at_val}
+
+
+def _resolve_implicit_override(rid, state, ctx):
+    existing, source, prev_suspended, prev_at = state
+    def_ok = ctx["default_ok"].get(rid)
+    cur_ok = ctx["current_ok"].get(rid)
+    auto_row = ctx["auto_map"].get(rid)
+    has_auto = isinstance(auto_row, dict)
+    now = ctx["now"]
+
+    if source == "explicit":
+        if cur_ok is not False:
+            return existing, {"source": "explicit", "fp": override_fingerprint(existing), "at": prev_at or now}
+        if def_ok is True:
+            return None, _make_suspended_meta(existing, now)
+        if has_auto:
+            return _make_auto_entry(auto_row, now, suspended=existing)
+        return None, _make_suspended_meta(existing, now)
+
+    if source == "auto":
+        if def_ok is True:
+            return None, (_make_suspended_meta(prev_suspended, prev_at or now) if prev_suspended else None)
+        if has_auto:
+            return _make_auto_entry(auto_row, now, suspended=prev_suspended)
+        meta = {"source": "auto", "fp": override_fingerprint(existing), "at": prev_at or now}
+        if prev_suspended:
+            meta["suspended"] = dict(prev_suspended)
+        return existing, meta
+
+    if source == "legacy":
+        prof = ctx["bundle_by_id"].get(rid)
+        if def_ok is True and (cur_ok is False or _row_matches_profile(existing, prof)):
+            return None, (_make_suspended_meta(prev_suspended, prev_at or now) if prev_suspended else None)
+        if def_ok is False and cur_ok is False and has_auto:
+            return _make_auto_entry(auto_row, now, suspended=prev_suspended)
+        return existing, (_make_suspended_meta(prev_suspended, prev_at or now) if prev_suspended else None)
+
+    if def_ok is False and has_auto:
+        return _make_auto_entry(auto_row, now, suspended=prev_suspended)
+    if prev_suspended:
+        return None, _make_suspended_meta(prev_suspended, prev_at or now)
+    return None, None
+
+
+def _resolve_role_override(rid, ctx):
+    explicit = ctx["explicit"]
+    if rid in explicit:
+        patch = explicit[rid]
+        if patch is None:
+            return None, None
+        if isinstance(patch, dict):
+            merge_base = ctx["cur_ov"].get(rid) or ctx["auto_map"].get(rid) or ctx["base_map"].get(rid)
+            row = _apply_override_patch(patch, merge_base)
+            return row, {"source": "explicit", "fp": override_fingerprint(row), "at": ctx["now"]}
+    state = _classify_stored_override(rid, ctx["cur_ov"], ctx["cur_meta"])
+    return _resolve_implicit_override(rid, state, ctx)
+
+
+def resolve_host_overrides(stored_host, payload, valid_ids):
+    stored = stored_host if isinstance(stored_host, dict) else {}
+    cur_ov = stored.get("profile_overrides") if isinstance(stored.get("profile_overrides"), dict) else {}
+    cur_meta = stored.get("profile_override_meta") if isinstance(stored.get("profile_override_meta"), dict) else {}
+    intents = payload.get("override_intents") if isinstance(payload, dict) else None
+    intents = intents if isinstance(intents, dict) else {}
+    bundle = payload.get("bundle") if isinstance(payload, dict) and isinstance(payload.get("bundle"), dict) else {}
+    bundle_by_id = {p["id"]: p for p in (bundle.get("profiles") or []) if isinstance(p, dict) and p.get("id")}
+    ctx = {
+        "cur_ov": cur_ov,
+        "cur_meta": cur_meta,
+        "explicit": intents.get("explicit") if isinstance(intents.get("explicit"), dict) else {},
+        "default_ok": intents.get("default_ok") if isinstance(intents.get("default_ok"), dict) else {},
+        "current_ok": intents.get("current_ok") if isinstance(intents.get("current_ok"), dict) else {},
+        "auto_map": intents.get("auto") if isinstance(intents.get("auto"), dict) else {},
+        "base_map": intents.get("base") if isinstance(intents.get("base"), dict) else {},
+        "bundle_by_id": bundle_by_id,
+        "now": datetime.now(timezone.utc).isoformat(),
+    }
+    next_overrides = {}
+    next_meta = {}
+    summary = {}
+    for rid in sorted({vid for vid in (valid_ids or ()) if isinstance(vid, str) and vid}):
+        row, meta = _resolve_role_override(rid, ctx)
+        if row is not None:
+            next_overrides[rid] = row
+        if isinstance(meta, dict) and (row is not None or isinstance(meta.get("suspended"), dict)):
+            next_meta[rid] = meta
+        if row is not None:
+            src = (
+                meta["source"]
+                if isinstance(meta, dict)
+                and meta.get("source") in ("explicit", "auto")
+                and meta.get("fp") == override_fingerprint(row)
+                else "legacy"
+            )
+            item = {"source": src, "override": _compact_override_view(row)}
+            if isinstance(meta, dict) and isinstance(meta.get("suspended"), dict):
+                item["suspended"] = _compact_override_view(meta["suspended"])
+            summary[rid] = item
+        elif isinstance(meta, dict) and isinstance(meta.get("suspended"), dict):
+            summary[rid] = {"source": "explicit", "suspended": _compact_override_view(meta["suspended"])}
+    return next_overrides, next_meta, summary
 
 
 def normalize_skill_targets(raw):
@@ -702,7 +876,13 @@ def set_field(cli, home, path, value):
     check_reload_result(result, [path])
 
 
-def resume_transaction(cli, home, host, rollback=False):
+def _resolve_transaction_runtime(cli, home, pinned_host, pending, *, rolling_back=False, verified_runtime=None):
+    if not rolling_back and verified_runtime is not None:
+        return verified_runtime
+    return check_runtime(cli, home, pinned_host, [] if rolling_back else pending["profiles"])
+
+
+def resume_transaction(cli, home, host, rollback=False, *, verified_runtime=None):
     state_dir = home / "shared-config"
     pending_path = state_dir / "pending.json"
     if not pending_path.exists():
@@ -714,7 +894,14 @@ def resume_transaction(cli, home, host, rollback=False):
     if host.get("expected_server_id") and host["expected_server_id"] != pending["server_id"]:
         raise RuntimeError("Pending transaction belongs to another server ID")
     rolling_back = rollback or pending.get("direction") == "rollback"
-    runtime = check_runtime(cli, home, pinned_host, [] if rolling_back else pending["profiles"])
+    runtime = _resolve_transaction_runtime(
+        cli,
+        home,
+        pinned_host,
+        pending,
+        rolling_back=rolling_back,
+        verified_runtime=verified_runtime,
+    )
     entries = pending["entries"]
     for entry in entries:
         if entry["path"] not in CONFIG_FIELDS:
@@ -836,7 +1023,7 @@ def install(bundle, host, apply=False):
                    "skill_hashes": {p: hashlib.sha256(s.encode("utf-8")).hexdigest()
                                    for p, s in bundle["files"].items()}}
         atomic_write(state / "pending.json", json_bytes(pending))
-        resume_transaction(cli, home, host)
+        resume_transaction(cli, home, host, verified_runtime=runtime)
         return report
 
 

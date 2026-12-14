@@ -947,6 +947,295 @@ sync.install(**p, apply=True)
         with self.assertRaisesRegex(ValueError, "Unsupported prompt_locale"):
             sync.plan_install({**en_default_bundle, "prompt_locale": "fr"}, self.host)
 
+    def _override_payload(self, profiles, intents):
+        return {
+            "bundle": {"profiles": profiles, "enable_paseo_tools": True, "files": {"s/SKILL.md": "# s\n"}},
+            "override_intents": {"protocol": 2, **intents},
+        }
+
+    def test_g1_ghost_pin_and_g2_explicit_pin_equal_to_default(self):
+        # G1: Kit default moves A -> B; host has no stored override -> converges to B with empty overrides/meta.
+        prof_b = [{"id": "r1", "name": "Worker", "provider": "antigravity", "model": "gemini-4-neon"}]
+        payload_g1 = self._override_payload(prof_b, {
+            "explicit": {},
+            "default_ok": {"r1": True},
+            "current_ok": {"r1": True},
+            "auto": {},
+            "base": {"r1": {"provider": "codex", "model": "gpt-6.1-sol"}},
+        })
+        ov, meta, summary = sync.resolve_host_overrides({}, payload_g1, ["r1"])
+        self.assertEqual(ov, {})
+        self.assertEqual(meta, {})
+        self.assertEqual(summary, {})
+
+        # G2: Explicit pin X equal to today's default keeps source=explicit across auto-push and survives default->Y.
+        prof_a = [{"id": "r1", "name": "Worker", "provider": "codex", "model": "gpt-6.1-sol"}]
+        pin_payload = self._override_payload(prof_a, {
+            "explicit": {"r1": {"provider": "codex", "model": "gpt-6.1-sol"}},
+            "default_ok": {"r1": True},
+            "current_ok": {"r1": True},
+            "auto": {},
+            "base": {},
+        })
+        ov1, meta1, sum1 = sync.resolve_host_overrides({}, pin_payload, ["r1"])
+        self.assertEqual(ov1["r1"]["model"], "gpt-6.1-sol")
+        self.assertEqual(meta1["r1"]["source"], "explicit")
+        self.assertEqual(sum1["r1"]["source"], "explicit")
+
+        stored = {"profile_overrides": ov1, "profile_override_meta": meta1}
+        ov2, meta2, sum2 = sync.resolve_host_overrides(stored, payload_g1, ["r1"])
+        self.assertEqual(ov2["r1"]["model"], "gpt-6.1-sol")
+        self.assertEqual(meta2["r1"]["source"], "explicit")
+        self.assertEqual(sum2["r1"]["source"], "explicit")
+
+        # Explicit null clears explicit pin completely.
+        clear_payload = self._override_payload(prof_b, {
+            "explicit": {"r1": None},
+            "default_ok": {"r1": True},
+            "current_ok": {"r1": True},
+            "auto": {},
+            "base": {},
+        })
+        ov3, meta3, sum3 = sync.resolve_host_overrides(
+            {"profile_overrides": ov2, "profile_override_meta": meta2}, clear_payload, ["r1"]
+        )
+        self.assertEqual(ov3, {})
+        self.assertEqual(meta3, {})
+        self.assertEqual(sum3, {})
+
+    def test_g3_legacy_preserved_synced_or_broken_cleared(self):
+        prof = [{"id": "r1", "name": "Worker", "provider": "antigravity", "model": "gemini-4-neon"}]
+        # Working untagged legacy row survives untouched and reports source=legacy.
+        stored_working = {"profile_overrides": {"r1": {"provider": "codex", "model": "gpt-5.4-mini"}}}
+        p_ok = self._override_payload(prof, {
+            "explicit": {}, "default_ok": {"r1": True}, "current_ok": {"r1": True}, "auto": {}, "base": {},
+        })
+        ov, meta, summary = sync.resolve_host_overrides(stored_working, p_ok, ["r1"])
+        self.assertEqual(ov, stored_working["profile_overrides"])
+        self.assertEqual(meta, {})
+        self.assertEqual(summary["r1"]["source"], "legacy")
+
+        # Synced legacy row matching Kit default clears cleanly.
+        stored_matching = {"profile_overrides": {"r1": {"provider": "antigravity", "model": "gemini-4-neon"}}}
+        ov_m, meta_m, sum_m = sync.resolve_host_overrides(stored_matching, p_ok, ["r1"])
+        self.assertEqual(ov_m, {})
+        self.assertEqual(meta_m, {})
+        self.assertEqual(sum_m, {})
+
+        # Broken legacy row (!current_ok && default_ok) clears instead of looping Model unavailable (Pre-A B1).
+        p_broken = self._override_payload(prof, {
+            "explicit": {}, "default_ok": {"r1": True}, "current_ok": {"r1": False}, "auto": {}, "base": {},
+        })
+        ov_b, meta_b, sum_b = sync.resolve_host_overrides(stored_working, p_broken, ["r1"])
+        self.assertEqual(ov_b, {})
+        self.assertEqual(meta_b, {})
+        self.assertEqual(sum_b, {})
+
+        # Broken legacy row with !default_ok && auto[rid] replaces with auto (Pre-A B2).
+        auto_row = {"provider": "codex", "model": "gpt-5.4"}
+        p_fallback = self._override_payload(prof, {
+            "explicit": {}, "default_ok": {"r1": False}, "current_ok": {"r1": False},
+            "auto": {"r1": auto_row}, "base": {},
+        })
+        ov_f, meta_f, sum_f = sync.resolve_host_overrides(stored_working, p_fallback, ["r1"])
+        self.assertEqual(ov_f["r1"], auto_row)
+        self.assertEqual(meta_f["r1"]["source"], "auto")
+        self.assertEqual(sum_f["r1"]["source"], "auto")
+
+    def test_g4_auto_heal_partial_explicit_patch_and_provider_feature_drop(self):
+        prof = [{"id": "r1", "name": "Worker", "provider": "antigravity", "model": "gemini-4-neon"}]
+        auto_row = {"provider": "codex", "model": "gpt-5.4-mini", "thinkingOptionId": "high"}
+        # Auto row created when default unavailable.
+        p_auto = self._override_payload(prof, {
+            "explicit": {}, "default_ok": {"r1": False}, "current_ok": {"r1": False},
+            "auto": {"r1": auto_row}, "base": {},
+        })
+        ov, meta, summary = sync.resolve_host_overrides({}, p_auto, ["r1"])
+        self.assertEqual(ov["r1"], auto_row)
+        self.assertEqual(meta["r1"]["source"], "auto")
+        self.assertEqual(summary["r1"]["source"], "auto")
+
+        # Auto-heal when default becomes available.
+        p_heal = self._override_payload(prof, {
+            "explicit": {}, "default_ok": {"r1": True}, "current_ok": {"r1": True}, "auto": {}, "base": {},
+        })
+        ov_h, meta_h, sum_h = sync.resolve_host_overrides(
+            {"profile_overrides": ov, "profile_override_meta": meta}, p_heal, ["r1"]
+        )
+        self.assertEqual(ov_h, {})
+        self.assertEqual(meta_h, {})
+        self.assertEqual(sum_h, {})
+
+        # Partial explicit patch on blocked role merges onto auto[rid] (Pre-A B3).
+        p_partial = self._override_payload(prof, {
+            "explicit": {"r1": {"thinkingOptionId": "low"}},
+            "default_ok": {"r1": False}, "current_ok": {"r1": False},
+            "auto": {"r1": auto_row}, "base": {},
+        })
+        ov_p, meta_p, _ = sync.resolve_host_overrides({}, p_partial, ["r1"])
+        self.assertEqual(ov_p["r1"], {"provider": "codex", "model": "gpt-5.4-mini", "thinkingOptionId": "low"})
+        self.assertEqual(meta_p["r1"]["source"], "explicit")
+
+        # Full provider replace drops stale featureValues unless explicitly provided.
+        stored_feat = {
+            "profile_overrides": {"r1": {"provider": "codex", "model": "gpt-5.4", "featureValues": {"a": 1}}},
+        }
+        p_switch = self._override_payload(prof, {
+            "explicit": {"r1": {"provider": "antigravity", "model": "gemini-4-neon"}},
+            "default_ok": {"r1": True}, "current_ok": {"r1": True}, "auto": {}, "base": {},
+        })
+        ov_sw, _, _ = sync.resolve_host_overrides(stored_feat, p_switch, ["r1"])
+        self.assertNotIn("featureValues", ov_sw["r1"])
+
+    def test_g5_fingerprint_scope_and_downgrade_degrades_to_legacy(self):
+        row = {"provider": "codex", "model": "gpt-5.4", "thinkingOptionId": "high", "modeId": "auto-review"}
+        fp = sync.override_fingerprint(row)
+        self.assertEqual(fp, sync.override_fingerprint({**row, "notes": "edited", "name": "Renamed"}))
+
+        # Editing Kit name/notes does not invalidate explicit pin fp.
+        prof = [{"id": "r1", "name": "New Name", "notes": "New notes", "provider": "antigravity", "model": "neon"}]
+        stored = {
+            "profile_overrides": {"r1": dict(row)},
+            "profile_override_meta": {"r1": {"source": "explicit", "fp": fp, "at": "2026-01-01T00:00:00+00:00"}},
+        }
+        payload = self._override_payload(prof, {
+            "explicit": {}, "default_ok": {"r1": True}, "current_ok": {"r1": True}, "auto": {}, "base": {},
+        })
+        ov, meta, summary = sync.resolve_host_overrides(stored, payload, ["r1"])
+        self.assertEqual(meta["r1"]["source"], "explicit")
+        self.assertEqual(summary["r1"]["source"], "explicit")
+
+        # Rewriting profile_overrides without updating meta.fp (downgrade) degrades cleanly to legacy.
+        downgraded = {
+            "profile_overrides": {"r1": {"provider": "codex", "model": "gpt-5.2"}},
+            "profile_override_meta": stored["profile_override_meta"],
+        }
+        ov_d, meta_d, sum_d = sync.resolve_host_overrides(downgraded, payload, ["r1"])
+        self.assertEqual(ov_d["r1"]["model"], "gpt-5.2")
+        self.assertEqual(meta_d, {})
+        self.assertEqual(sum_d["r1"]["source"], "legacy")
+
+    def test_g6_suspension_survives_auto_transitions_and_g7_pruning(self):
+        prof = [{"id": "r1", "name": "Worker", "provider": "antigravity", "model": "gemini-4-neon"}]
+        pin = {"provider": "codex", "model": "gpt-old"}
+        stored_pin = {
+            "profile_overrides": {"r1": dict(pin), "orphan": {"provider": "codex", "model": "x"}},
+            "profile_override_meta": {
+                "r1": {"source": "explicit", "fp": sync.override_fingerprint(pin), "at": "2026-01-01T00:00:00+00:00"},
+                "orphan": {"source": "explicit", "fp": "0" * 64, "at": "2026-01-01T00:00:00+00:00"},
+            },
+        }
+        # G6 + G7: Broken explicit pin while default_ok=False && auto[rid] -> suspends pin, writes auto, prunes orphan!
+        auto_row = {"provider": "codex", "model": "gpt-5.4"}
+        p_block = self._override_payload(prof, {
+            "explicit": {}, "default_ok": {"r1": False}, "current_ok": {"r1": False},
+            "auto": {"r1": auto_row}, "base": {},
+        })
+        ov1, meta1, sum1 = sync.resolve_host_overrides(stored_pin, p_block, ["r1"])
+        self.assertNotIn("orphan", ov1)
+        self.assertNotIn("orphan", meta1)
+        self.assertEqual(ov1["r1"], auto_row)
+        self.assertEqual(meta1["r1"]["source"], "auto")
+        self.assertEqual(meta1["r1"]["suspended"], pin)
+        self.assertEqual(sum1["r1"]["suspended"], pin)
+
+        # Auto-heal while carrying suspended preserves suspended in meta (Pre-A B6(a))!
+        p_heal = self._override_payload(prof, {
+            "explicit": {}, "default_ok": {"r1": True}, "current_ok": {"r1": True}, "auto": {}, "base": {},
+        })
+        ov2, meta2, sum2 = sync.resolve_host_overrides(
+            {"profile_overrides": ov1, "profile_override_meta": meta1}, p_heal, ["r1"]
+        )
+        self.assertEqual(ov2, {})
+        self.assertEqual(meta2["r1"]["source"], "explicit")
+        self.assertEqual(meta2["r1"]["suspended"], pin)
+        self.assertEqual(sum2["r1"]["suspended"], pin)
+
+        # Subsequent push with NO explicit intent and a changed Kit default still preserves suspended (sync.py:198-199)!
+        prof_v2 = [{"id": "r1", "name": "Worker", "provider": "antigravity", "model": "gemini-4-pro"}]
+        p_default_change = self._override_payload(prof_v2, {
+            "explicit": {}, "default_ok": {"r1": True}, "current_ok": {"r1": True}, "auto": {}, "base": {},
+        })
+        ov2b, meta2b, sum2b = sync.resolve_host_overrides(
+            {"profile_overrides": ov2, "profile_override_meta": meta2}, p_default_change, ["r1"]
+        )
+        self.assertEqual(ov2b, {})
+        self.assertEqual(meta2b["r1"]["source"], "explicit")
+        self.assertEqual(meta2b["r1"]["suspended"], pin)
+        self.assertEqual(sum2b["r1"]["suspended"], pin)
+
+        # Legacy row carrying a suspended note preserves suspended on working legacy AND when broken legacy clears!
+        legacy_row = {"provider": "codex", "model": "gpt-5.2"}
+        stored_legacy_susp = {
+            "profile_overrides": {"r1": dict(legacy_row)},
+            "profile_override_meta": {"r1": {"source": "explicit", "suspended": dict(pin), "at": "2026-01-01T00:00:00+00:00"}},
+        }
+        ov_l1, meta_l1, sum_l1 = sync.resolve_host_overrides(stored_legacy_susp, p_default_change, ["r1"])
+        self.assertEqual(ov_l1["r1"], legacy_row)
+        self.assertEqual(meta_l1["r1"]["suspended"], pin)
+        self.assertEqual(sum_l1["r1"]["source"], "legacy")
+        self.assertEqual(sum_l1["r1"]["suspended"], pin)
+
+        p_legacy_broken = self._override_payload(prof_v2, {
+            "explicit": {}, "default_ok": {"r1": True}, "current_ok": {"r1": False}, "auto": {}, "base": {},
+        })
+        ov_l2, meta_l2, sum_l2 = sync.resolve_host_overrides(
+            {"profile_overrides": ov_l1, "profile_override_meta": meta_l1}, p_legacy_broken, ["r1"]
+        )
+        self.assertEqual(ov_l2, {})
+        self.assertEqual(meta_l2["r1"]["suspended"], pin)
+        self.assertEqual(sum_l2["r1"]["suspended"], pin)
+
+        # Explicit null clears suspended too.
+        p_clear = self._override_payload(prof, {
+            "explicit": {"r1": None}, "default_ok": {"r1": True}, "current_ok": {"r1": True}, "auto": {}, "base": {},
+        })
+        ov3, meta3, sum3 = sync.resolve_host_overrides(
+            {"profile_overrides": ov2b, "profile_override_meta": meta2b}, p_clear, ["r1"]
+        )
+        self.assertEqual(ov3, {})
+        self.assertEqual(meta3, {})
+        self.assertEqual(sum3, {})
+
+    def test_p1_single_check_runtime_on_clean_apply_while_recovery_and_preview_verify_runtime(self):
+        calls = []
+
+        def counting_cli(cli, home, *args):
+            calls.append(args)
+            return self.fake_cli(cli, home, *args)
+
+        # 1. Preview (apply=False) runs exactly 1 check_runtime
+        with patch.object(sync, "call_cli", counting_cli):
+            preview_res = sync.install(self.bundle, self.host, apply=False)
+        self.assertEqual(preview_res["status"], "preview")
+        self.assertEqual(calls.count(("daemon", "status")), 1)
+        self.assertEqual(calls.count(("provider", "ls")), 1)
+
+        # 2. Clean install(..., apply=True) runs check_runtime ONCE (not twice via fresh resume_transaction)
+        calls.clear()
+        with patch.object(sync, "call_cli", counting_cli):
+            apply_res = sync.install(self.bundle, self.host, apply=True)
+        self.assertEqual(apply_res["status"], "applied")
+        self.assertEqual(calls.count(("daemon", "status")), 1)
+        self.assertEqual(calls.count(("provider", "ls")), 1)
+
+        # 3. Crash recovery of pre-existing pending.json still runs its own check_runtime
+        bundle_v2 = copy.deepcopy(self.bundle)
+        bundle_v2["profiles"][0]["name"] = "UpdatedRole"
+        self.reload_count = 0
+        self.fail_first_reload = True
+        with patch.object(sync, "call_cli", self.fake_cli), self.assertRaisesRegex(RuntimeError, "validation failure"):
+            sync.install(bundle_v2, self.host, apply=True)
+        self.assertTrue((self.home / "shared-config/pending.json").exists())
+
+        self.fail_first_reload = False
+        calls.clear()
+        with patch.object(sync, "call_cli", counting_cli):
+            recovered_res = sync.install(bundle_v2, self.host, apply=True)
+        self.assertEqual(recovered_res["status"], "recovered")
+        self.assertEqual(calls.count(("daemon", "status")), 2)
+        self.assertEqual(calls.count(("provider", "ls")), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

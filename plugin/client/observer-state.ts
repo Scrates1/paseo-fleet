@@ -1,3 +1,6 @@
+import type { ObservationRecord } from "../shared/contracts.ts";
+import type { EnrollmentPolicy } from "../shared/settings.ts";
+import { mergeObservationRecord } from "./fleet-model.ts";
 import type { HubDirectoryState, LiveHostInspection } from "./fleet-model.ts";
 
 export const SHARED_INSPECTION_TTL_MS = 15_000;
@@ -15,7 +18,7 @@ export interface ObserverSnapshot {
   lastScan: string | null;
 }
 
-type RecordListener = (record: Record<string, any>) => void;
+type RecordListener = (record: ObservationRecord) => void;
 type RemovalListener = (serverId: string) => void;
 type HubDirectoryListener = (directory: HubDirectoryState) => void;
 
@@ -25,9 +28,9 @@ const hubDirectoryListeners = new Set<HubDirectoryListener>();
 
 let sharedHubDirectory: HubDirectoryState | null = null;
 const sharedInspections = new Map<string, CachedInspectionEntry>();
-let sharedObservations: Record<string, any> = {};
+let sharedObservations: Record<string, ObservationRecord> = {};
 let sharedObservationsLoaded = false;
-let sharedPolicyValues: any = null;
+let sharedPolicyValues: EnrollmentPolicy | null = null;
 let sharedPolicySourceKey: string | null = null;
 let sharedSourceEpoch = 0;
 let boundObserverRpc: unknown = null;
@@ -72,34 +75,12 @@ export function ensureObserverRpcBound(rpc: unknown): boolean {
   return true;
 }
 
-export function computePolicySourceKey(values: any): string | null {
+export function computePolicySourceKey(values: EnrollmentPolicy): string | null {
   if (!values || typeof values !== "object") return null;
   const repo = typeof values.repository === "string" ? values.repository.trim() : "";
   const branch = typeof values.branch === "string" ? values.branch.trim() : "";
   const locale = typeof values.locale === "string" ? values.locale.trim() : "";
   return `${repo}\0${branch}\0${locale}`;
-}
-
-function compareObsIso(a?: string | null, b?: string | null): number {
-  const ta = a ? Date.parse(a) : NaN;
-  const tb = b ? Date.parse(b) : NaN;
-  if (Number.isFinite(ta) && Number.isFinite(tb)) return ta - tb;
-  return String(a ?? "").localeCompare(String(b ?? ""));
-}
-
-function mergeObsRecord(existing: any, incoming: any): any {
-  if (!incoming) return existing;
-  if (!existing) return incoming;
-  if (
-    typeof incoming.lastObservedAt === "string" &&
-    incoming.lastObservedAt.length > 0 &&
-    typeof existing.lastObservedAt === "string" &&
-    existing.lastObservedAt.length > 0 &&
-    compareObsIso(incoming.lastObservedAt, existing.lastObservedAt) < 0
-  ) {
-    return existing;
-  }
-  return { ...existing, ...incoming };
 }
 
 export const observerStatus: ObserverSnapshot = {
@@ -112,7 +93,7 @@ export function updateObserverStatus(patch: Partial<ObserverSnapshot>): void {
   Object.assign(observerStatus, patch);
 }
 
-export function publishSharedPolicy(values: any): boolean {
+export function publishSharedPolicy(values: EnrollmentPolicy): boolean {
   if (!values || typeof values !== "object") return false;
   const sourceKey = computePolicySourceKey(values)!;
   const repo = typeof values.repository === "string" ? values.repository.trim() : "";
@@ -139,20 +120,20 @@ export function publishSharedPolicy(values: any): boolean {
   return false;
 }
 
-export function getSharedPolicy(): any {
+export function getSharedPolicy(): EnrollmentPolicy | null {
   return sharedPolicyValues;
 }
 
 export function publishObservationSnapshot(
-  rows: readonly any[],
+  rows: readonly ObservationRecord[],
   validIds?: ReadonlySet<string>,
 ): void {
   if (!Array.isArray(rows)) return;
-  const next: Record<string, any> = {};
+  const next: Record<string, ObservationRecord> = {};
   for (const row of rows) {
     if (!row || typeof row.serverId !== "string") continue;
     if (validIds !== undefined && !validIds.has(row.serverId)) continue;
-    next[row.serverId] = mergeObsRecord(
+    next[row.serverId] = mergeObservationRecord(
       next[row.serverId] ?? sharedObservations[row.serverId],
       row,
     );
@@ -161,18 +142,18 @@ export function publishObservationSnapshot(
   sharedObservationsLoaded = true;
 }
 
-export function getSharedObservations(): { records: Record<string, any>; loaded: boolean } {
+export function getSharedObservations(): { records: Record<string, ObservationRecord>; loaded: boolean } {
   return {
     records: { ...sharedObservations },
     loaded: sharedObservationsLoaded,
   };
 }
 
-export function publishObservationUpdate(record: Record<string, any>): void {
+export function publishObservationUpdate(record: ObservationRecord): void {
   if (!record || typeof record.serverId !== "string") return;
   sharedObservations = {
     ...sharedObservations,
-    [record.serverId]: mergeObsRecord(sharedObservations[record.serverId], record),
+    [record.serverId]: mergeObservationRecord(sharedObservations[record.serverId], record),
   };
   sharedObservationsLoaded = true;
   for (const listener of recordListeners) listener(record);

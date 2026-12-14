@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import './setup.ts';
 const {
   buildRemotePushLauncher,
@@ -771,34 +772,49 @@ test('ObservationStore backs up corrupt JSON on startup and cleanly records hub_
   }
 });
 
-test('plugin/index.server.ts wires all 13 pure-Hub RPC handlers, lifecycle hooks, and clean disposal', async () => {
-  const { default: contribute } = await import('../index.server.ts');
-  const handlers = new Map<string, any>();
-  const hooks = new Map<string, any>();
-  let hookCleaned = 0;
-  const mockServer: any = {
-    registerSettings: () => ({
-      read: async () => ({ status: 'ready', revision: 'r1', values: PolicySchema.parse({}) }),
-      subscribe: () => () => {},
-    }),
-    handle: (contract: any, handler: any) => handlers.set(contract.name, handler),
-    addHook: (name: string, fn: any) => {
-      hooks.set(name, fn);
-      return () => {
-        hookCleaned++;
-      };
-    },
-  };
-  const cleanup = contribute(mockServer);
-  assert.equal(handlers.size, 14);
-  assert.ok(hooks.has('workspace.create.after'));
-  assert.ok(hooks.has('agent.create.after'));
-  assert.ok(handlers.has('paseoshared.hub.kit.get'));
-  assert.ok(handlers.has('paseoshared.hub.kit.publish'));
-  assert.ok(handlers.has('paseoshared.hub.kit.init'));
-  assert.ok(handlers.has('paseoshared.hub.plugin.version'));
-  cleanup();
-  assert.equal(hookCleaned, 2);
+test('plugin/index.server.ts wires all 16 pure-Hub RPC handlers, lifecycle hooks, and clean disposal', async () => {
+  const isolatedHome = mkdtempSync(join(tmpdir(), 'qa-index-server-home-'));
+  const prevHome = process.env.HOME;
+  const prevUserProfile = process.env.USERPROFILE;
+  process.env.HOME = isolatedHome;
+  process.env.USERPROFILE = isolatedHome;
+  try {
+    const { default: contribute } = await import('../index.server.ts');
+    const handlers = new Map<string, any>();
+    const hooks = new Map<string, any>();
+    let hookCleaned = 0;
+    const mockServer: any = {
+      registerSettings: () => ({
+        read: async () => ({ status: 'ready', revision: 'r1', values: PolicySchema.parse({}) }),
+        subscribe: () => () => {},
+      }),
+      handle: (contract: any, handler: any) => handlers.set(contract.name, handler),
+      addHook: (name: string, fn: any) => {
+        hooks.set(name, fn);
+        return () => {
+          hookCleaned++;
+        };
+      },
+    };
+    const cleanup = contribute(mockServer);
+    assert.equal(handlers.size, 16);
+    assert.ok(hooks.has('workspace.create.after'));
+    assert.ok(hooks.has('agent.create.after'));
+    assert.ok(handlers.has('paseoshared.hub.push.start'));
+    assert.ok(handlers.has('paseoshared.hub.push.status'));
+    assert.ok(handlers.has('paseoshared.hub.kit.get'));
+    assert.ok(handlers.has('paseoshared.hub.kit.publish'));
+    assert.ok(handlers.has('paseoshared.hub.kit.init'));
+    assert.ok(handlers.has('paseoshared.hub.plugin.version'));
+    cleanup();
+    assert.equal(hookCleaned, 2);
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevUserProfile;
+    rmSync(isolatedHome, { recursive: true, force: true });
+  }
 });
 
 test('fetchHubSnapshot keeps healthy mirror intact on offline failure, rejects non-UTF8 skill files, and clearHubSnapshotCache blocks stale in-flight repopulation', async () => {
@@ -1251,9 +1267,10 @@ test('HubManager pushHost clears stale overrides for synced & missing (defaultAv
   }) as any;
 
   // Setup host:
-  // - coordinator: installed & matches default gpt-5.4/high -> state 'synced', defaultAvailable=true -> should send null to clear stale host.json override
-  // - worker: NOT installed, default gpt-5.4-mini/high IS available -> state 'missing', defaultAvailable=true -> should send null to clear stale host.json override
-  // - reviewer: NOT installed, default gpt-5.3-mini/xhigh NOT available, fallback gpt-5.2-mini available with low/high -> autoMatchedOverrides has { provider:'codex', model:'gpt-5.2-mini', thinkingOptionId:null }
+  // - coordinator: installed & matches default gpt-5.4/high -> state 'synced', defaultAvailable=true
+  // - worker: NOT installed, default gpt-5.4-mini/high IS available -> state 'missing', defaultAvailable=true
+  // - reviewer: NOT installed, default gpt-5.3-mini/xhigh NOT available, fallback gpt-5.4-mini available with low/high
+  const writtenChunks: string[] = [];
   const mockPaseo: any = {
     hosts: {
       client: async (serverId: string) => {
@@ -1308,6 +1325,7 @@ test('HubManager pushHost clears stale overrides for synced & missing (defaultAv
                 },
                 refresh: async () => true,
                 write: async (s: string) => {
+                  writtenChunks.push(s);
                   if (s.includes('@@PASEO_PUSH_END:')) sentPush = true;
                   return s.length;
                 },
@@ -1326,13 +1344,73 @@ test('HubManager pushHost clears stale overrides for synced & missing (defaultAv
     clientInstanceId: 'c1',
     forceRefresh: false,
     profileOverrides: {
-      // Partial override: ONLY thinkingOptionId, must deep-merge with autoMatchedOverrides { provider:'codex', model:'gpt-5.4-mini' or 'gpt-5.2-mini' }
+      // Partial override: ONLY thinkingOptionId, must deep-merge with autoMatchedOverrides { provider:'codex', model:'gpt-5.4-mini' }
       paseo_auto_dev_reviewer: { thinkingOptionId: 'low' },
     },
   });
 
-  assert.equal(pushed.appliedOverrides.paseo_auto_dev_coordinator, null, 'synced role must clear stale host.json override');
-  assert.equal(pushed.appliedOverrides.paseo_auto_dev_worker, null, 'missing role with defaultAvailable=true must clear stale host.json override');
+  const frameLines = writtenChunks.join('').split(/\r?\n/);
+  const b64Payload = frameLines
+    .filter((l) => l.startsWith('@@PASEO_PUSH_CHUNK:') && l.endsWith('@@'))
+    .map((l) => l.slice(19, -2))
+    .map((body) => body.slice(body.indexOf(':') + 1))
+    .join('');
+  const decodedPush = JSON.parse(gunzipSync(Buffer.from(b64Payload, 'base64')).toString('utf8')) as {
+    profile_overrides: Record<string, unknown>;
+    override_intents: {
+      protocol: number;
+      explicit: Record<string, unknown>;
+      default_ok: Record<string, boolean>;
+      current_ok: Record<string, boolean>;
+    };
+  };
+  assert.equal(decodedPush.override_intents.protocol, 2);
+  assert.equal(decodedPush.override_intents.default_ok.paseo_auto_dev_coordinator, true);
+  assert.equal(decodedPush.override_intents.default_ok.paseo_auto_dev_worker, true);
+  assert.equal(
+    Object.hasOwn(decodedPush.override_intents.explicit, 'paseo_auto_dev_coordinator'),
+    false,
+    'override_intents.explicit must NOT synthesize null for synced role so explicit pins survive',
+  );
+  assert.equal(
+    Object.hasOwn(decodedPush.override_intents.explicit, 'paseo_auto_dev_worker'),
+    false,
+    'override_intents.explicit must NOT synthesize null for missing role',
+  );
+  // Legacy fallback payload still clears synced/missing roles for older custom sync.py without resolve_host_overrides.
+  assert.equal(decodedPush.profile_overrides.paseo_auto_dev_coordinator, null);
+  assert.equal(decodedPush.profile_overrides.paseo_auto_dev_worker, null);
+  // Equal-strength target-side assertion: resolve_host_overrides clears stale auto/matching-legacy rows while keeping explicit pin!
+  const pyOut = execFileSync(
+    'python3',
+    [
+      '-B',
+      '-c',
+      `import json,sys; sys.path.insert(0, ${JSON.stringify(realRepoRoot)}); import sync
+payload = json.loads(sys.stdin.read())
+stored = {
+  "profile_overrides": {
+    "paseo_auto_dev_coordinator": {"provider": "codex", "model": "gpt-5.4", "thinkingOptionId": "high"},
+    "paseo_auto_dev_worker": {"provider": "codex", "model": "gpt-5.2-mini"},
+  },
+  "profile_override_meta": {
+    "paseo_auto_dev_worker": {"source": "auto", "fp": sync.override_fingerprint({"provider": "codex", "model": "gpt-5.2-mini"}), "at": "2026-01-01T00:00:00+00:00"},
+  },
+}
+ov, meta, summary = sync.resolve_host_overrides(stored, payload, ["paseo_auto_dev_coordinator", "paseo_auto_dev_worker", "paseo_auto_dev_reviewer"])
+print(json.dumps({"ov": ov, "meta": meta, "summary": summary}))`,
+    ],
+    { input: JSON.stringify(decodedPush), encoding: 'utf8' },
+  );
+  const resolvedTarget = JSON.parse(pyOut) as {
+    ov: Record<string, { provider?: string; model?: string; thinkingOptionId?: string | null }>;
+    meta: Record<string, { source?: string }>;
+  };
+  assert.equal(resolvedTarget.ov.paseo_auto_dev_coordinator, undefined, 'target clears matching synced legacy override');
+  assert.equal(resolvedTarget.ov.paseo_auto_dev_worker, undefined, 'target auto-heals stale auto override when default_ok=true');
+  assert.equal(resolvedTarget.ov.paseo_auto_dev_reviewer?.model, 'gpt-5.4-mini');
+  assert.equal(resolvedTarget.meta.paseo_auto_dev_reviewer?.source, 'explicit');
+
   assert.equal(pushed.appliedOverrides.paseo_auto_dev_reviewer.provider, 'codex');
   assert.equal(pushed.appliedOverrides.paseo_auto_dev_reviewer.model, 'gpt-5.4-mini');
   assert.equal(pushed.appliedOverrides.paseo_auto_dev_reviewer.thinkingOptionId, 'low');

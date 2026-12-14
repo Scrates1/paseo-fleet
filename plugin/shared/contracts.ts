@@ -1,115 +1,43 @@
+import type { KitProfile } from "./kit-profile.ts";
+import { ObservationRecordSchema, sanitizeObservationRecord } from "./contracts-observation.ts";
+import {
+  contractIdSchema,
+  SharedProfileSchema,
+  ExtendsLocaleSchema,
+  ExtendsConfigSchema,
+  UpstreamLayerInfoSchema,
+  HubSourceSchema,
+  HubInspectOutputSchema,
+  HubPushInputSchema,
+  HubPushOutputSchema,
+} from "./contracts-push-shared.ts";
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { GIT_BRANCH_INVALID_RE, validateExtendsRepositoryUrl } from "./settings.ts";
 
+export { ObservationRecordSchema, sanitizeObservationRecord } from "./contracts-observation.ts";
+export type { ObservationRecord } from "./contracts-observation.ts";
+export {
+  SuggestedModelMatchSchema,
+  ExtendsLocaleSchema,
+  ExtendsConfigSchema,
+  UpstreamWarningCodeSchema,
+  UpstreamLayerInfoSchema,
+} from "./contracts-push-shared.ts";
+export type {
+  SuggestedModelMatch,
+  ExtendsLocale,
+  ExtendsConfig,
+  UpstreamWarningCode,
+  UpstreamLayerInfo,
+} from "./contracts-push-shared.ts";
+
 export const OperationSchema = z.enum(["hub_push"]);
 export type Operation = z.infer<typeof OperationSchema>;
 
-const id = z.string().regex(/^[\w.-]{1,128}$/);
+const id = contractIdSchema;
 const ttl = z.number().int().min(1).max(3600);
 const lease = z.object({ targetServerId: id, leaseId: id });
-
-const profileOverrideValue = z
-  .object({
-    provider: z.string().min(1).max(128).optional(),
-    model: z.string().min(1).max(256).optional(),
-    modeId: z.string().min(1).max(128).nullable().optional(),
-    thinkingOptionId: z.string().min(1).max(128).nullable().optional(),
-  })
-  .strict();
-const profileOverridesSchema = z.record(id, profileOverrideValue.nullable()).optional();
-
-const SharedProfileSchema = z
-  .object({
-    id: z.string(),
-    name: z.string().optional(),
-    provider: z.string(),
-    model: z.string(),
-    modeId: z.string().optional(),
-    thinkingOptionId: z.string().nullable().optional(),
-    notes: z.string().optional(),
-  })
-  .passthrough();
-
-const AutoModelMatchSchema = z.object({
-  provider: z.string(),
-  model: z.string(),
-  thinkingOptionId: z.string().nullable(),
-  modeId: z.string().nullable().optional(),
-});
-
-export const SuggestedModelMatchSchema = z.object({
-  provider: z.string(),
-  model: z.string(),
-  modeId: z.string().optional(),
-  thinkingOptionId: z.string().nullable().optional(),
-});
-export type SuggestedModelMatch = z.infer<typeof SuggestedModelMatchSchema>;
-
-const ProviderModeOptionSchema = z
-  .object({
-    id: z.string(),
-    label: z.string(),
-    description: z.string().optional(),
-  })
-  .passthrough();
-
-const ProviderCatalogEntrySchema = z
-  .object({
-    id: z.string(),
-    label: z.string(),
-    available: z.boolean(),
-    status: z.enum(["ready", "loading", "error", "unavailable"]),
-    enabled: z.boolean(),
-    source: z.enum(["builtin", "custom"]).optional(),
-    defaultModeId: z.string().nullable(),
-    modes: z.array(ProviderModeOptionSchema),
-    modelCount: z.number().int().nonnegative(),
-    error: z.string().nullable().optional(),
-  })
-  .passthrough();
-
-const RoleInspectionSchema = z
-  .object({
-    id: z.string(),
-    name: z.string(),
-    expectedProvider: z.string(),
-    expectedModel: z.string(),
-    expectedThinking: z.string().nullable(),
-    expectedModeId: z.string().nullable().optional(),
-    installed: z.boolean(),
-    actualProvider: z.string().nullable(),
-    actualModel: z.string().nullable(),
-    actualThinking: z.string().nullable(),
-    actualModeId: z.string().nullable().optional(),
-    state: z.enum(["synced", "adapted", "drifted", "missing", "blocked"]),
-    defaultAvailable: z.boolean().optional(),
-    autoMatch: AutoModelMatchSchema.nullable().optional(),
-    suggestedMatch: SuggestedModelMatchSchema.nullable().optional(),
-  })
-  .passthrough();
-
-export const ObservationRecordSchema = z
-  .object({
-    serverId: id,
-    label: z.string().nullable().optional(),
-    lastObservedAt: z.string().nullable().optional(),
-    online: z.boolean().nullable().optional(),
-    installedDigest: z.string().nullable().optional(),
-    sourceRevision: z.string().nullable().optional(),
-    targetRevision: z.string().nullable().optional(),
-    lastSyncAt: z.string().nullable().optional(),
-    lastSyncStatus: z.string().nullable().optional(),
-    blockers: z.array(z.string()).optional(),
-    probeBlockers: z.array(z.string()).optional(),
-    rpcBlockers: z.array(z.string()).optional(),
-    observationKind: z.enum(["rpc", "remote"]).optional(),
-    lastError: z.string().nullable().optional(),
-    status: z.string().nullable().optional(),
-    syncMode: z.enum(["hub_push"]).nullable().optional(),
-  })
-  .passthrough();
-export type ObservationRecord = z.infer<typeof ObservationRecordSchema>;
 
 const LeaseClaimOutputSchema = z
   .object({
@@ -135,39 +63,6 @@ const LeaseReleaseOutputSchema = z
 
 export const KitItemOriginSchema = z.enum(["private", "upstream", "override"]);
 export type KitItemOrigin = z.infer<typeof KitItemOriginSchema>;
-
-export const ExtendsLocaleSchema = z.enum(["en", "zh-CN"]);
-export type ExtendsLocale = z.infer<typeof ExtendsLocaleSchema>;
-
-export const ExtendsConfigSchema = z
-  .object({
-    repository: z.string(),
-    branch: z.string().default("main"),
-    locale: ExtendsLocaleSchema.default("en"),
-  })
-  .strict();
-export type ExtendsConfig = z.infer<typeof ExtendsConfigSchema>;
-
-export const UpstreamWarningCodeSchema = z.enum([
-  "UPSTREAM_FETCH_FAILED_USING_CACHE",
-  "UPSTREAM_LOCALE_FALLBACK",
-  "UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED",
-]);
-export type UpstreamWarningCode = z.infer<typeof UpstreamWarningCodeSchema>;
-
-export const UpstreamLayerInfoSchema = z
-  .object({
-    repository: z.string(),
-    branch: z.string(),
-    locale: ExtendsLocaleSchema,
-    revision: z.string().nullable(),
-    fetchedAt: z.string().nullable(),
-    stale: z.boolean().optional(),
-    warning: z.string().nullable().optional(),
-    warningCode: UpstreamWarningCodeSchema.nullable().optional(),
-  })
-  .passthrough();
-export type UpstreamLayerInfo = z.infer<typeof UpstreamLayerInfoSchema>;
 
 export const DisabledUpstreamProfileSchema = z
   .object({
@@ -202,22 +97,6 @@ export const KitReadOnlyCodeSchema = z.enum([
   "UNKNOWN",
 ]);
 export type KitReadOnlyCode = z.infer<typeof KitReadOnlyCodeSchema>;
-
-const HubSourceSchema = z
-  .object({
-    repository: z.string(),
-    branch: z.string(),
-    sourceRevision: z.string().nullable(),
-    privateRevision: z.string().nullable().optional(),
-    fetchedAt: z.string().nullable(),
-    error: z.string().nullable(),
-    profiles: z.array(SharedProfileSchema).optional(),
-    skills: z.array(z.string()).optional(),
-    enablePaseoTools: z.boolean().optional(),
-    extends: ExtendsConfigSchema.nullable().optional(),
-    upstream: UpstreamLayerInfoSchema.nullable().optional(),
-  })
-  .passthrough();
 
 const HubHostItemSchema = z
   .object({
@@ -260,122 +139,6 @@ const HubHostRemoveOutputSchema = z
     registrationId: z.string(),
   })
   .passthrough();
-
-const HubInspectOutputSchema = z
-  .object({
-    inspectedAt: z.string(),
-    paseoHome: z.string().optional(),
-    installedDigest: z.string().optional(),
-    skillMounted: z.boolean(),
-    mcpEnabled: z.boolean(),
-    roleStatuses: z.array(RoleInspectionSchema),
-    detectedOverrides: z.record(z.string(), AutoModelMatchSchema),
-    autoMatchedOverrides: z.record(z.string(), AutoModelMatchSchema),
-    blockers: z.array(z.unknown()),
-    catalog: z.record(z.string(), z.array(z.unknown())),
-    providers: z.array(ProviderCatalogEntrySchema).optional(),
-    observation: ObservationRecordSchema.optional(),
-  })
-  .passthrough();
-
-const HubPushOutputSchema = z
-  .object({
-    observation: ObservationRecordSchema,
-    sourceRevision: z.string(),
-    appliedOverrides: z.record(z.string(), z.unknown()),
-    inspection: HubInspectOutputSchema.nullable(),
-    hubSource: HubSourceSchema.nullable(),
-  })
-  .passthrough();
-
-const allowedObservationKeys = new Set([
-  "serverId",
-  "label",
-  "lastObservedAt",
-  "online",
-  "installedDigest",
-  "sourceRevision",
-  "targetRevision",
-  "lastSyncAt",
-  "lastSyncStatus",
-  "blockers",
-  "probeBlockers",
-  "rpcBlockers",
-  "observationKind",
-  "lastError",
-  "status",
-  "syncMode",
-]);
-const blockerKeys = new Set(["blockers", "probeBlockers", "rpcBlockers"]);
-const RETIRED_LEGACY_BLOCKERS = new Set([
-  "GIT_MISSING",
-  "CHEZMOI_MISSING",
-  "REPO_UNAUTHORIZED",
-  "CONFLICTING_INSTALL",
-  "PROBE_FAILED",
-  "REMOTE_OPERATION_FAILED",
-]);
-const stringNullableKeys = new Set([
-  "label",
-  "lastObservedAt",
-  "installedDigest",
-  "sourceRevision",
-  "targetRevision",
-  "lastSyncAt",
-  "lastSyncStatus",
-  "lastError",
-  "status",
-]);
-const boolNullableKeys = new Set(["online"]);
-
-export function sanitizeObservationRecord(input: unknown): ObservationRecord {
-  const scan = (v: any, depth = 0): void => {
-    if (depth > 10) throw Error("Observation too deep");
-    if (typeof v === "string" && v.length > 2048) throw Error("Oversized observation");
-    if (v && typeof v === "object") {
-      for (const [k, x] of Object.entries(v)) {
-        if (/password|token|secret|private.?key|authorization|cookie|env/i.test(k)) {
-          throw Error("Sensitive observation key");
-        }
-        scan(x, depth + 1);
-      }
-    }
-  };
-  scan(input);
-  if (!input || typeof input !== "object" || Array.isArray(input) || JSON.stringify(input).length > 16384) {
-    throw Error("Invalid observation");
-  }
-  const out: Record<string, any> = {};
-  for (const [k, v] of Object.entries(input)) {
-    if (!allowedObservationKeys.has(k) || v === undefined) continue;
-    if (k === "serverId") {
-      if (typeof v !== "string" || !/^[\w.-]{1,128}$/.test(v)) throw Error("Invalid serverId");
-    } else if (blockerKeys.has(k)) {
-      if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !/^[A-Z_]{1,80}$/.test(x))) {
-        throw Error("Invalid blockers");
-      }
-      out[k] = [...new Set(v.filter((x) => !RETIRED_LEGACY_BLOCKERS.has(x)))];
-      continue;
-    } else if (k === "observationKind") {
-      if (v !== "rpc" && v !== "remote") throw Error("Invalid observationKind");
-    } else if (k === "syncMode") {
-      // Strip legacy git_pull syncMode seamlessly on live upgrade from dual-track builds.
-      if (v === "git_pull") continue;
-      if (v !== null && v !== "hub_push") throw Error("Invalid syncMode");
-    } else if (stringNullableKeys.has(k)) {
-      if (v !== null && typeof v !== "string") throw Error(`Invalid ${k}`);
-    } else if (boolNullableKeys.has(k)) {
-      if (v !== null && typeof v !== "boolean") throw Error(`Invalid ${k}`);
-    } else {
-      throw Error("Invalid summary field");
-    }
-    out[k] = v;
-  }
-  if (typeof out.serverId !== "string" || !/^[\w.-]{1,128}$/.test(out.serverId)) {
-    throw Error("Invalid serverId");
-  }
-  return structuredClone(out) as ObservationRecord;
-}
 
 export const SKILL_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const PROFILE_ID_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
@@ -430,9 +193,9 @@ function sanitizeJsonValue(value: unknown, depth = 0): unknown {
   throw Error("Unsupported value in profile");
 }
 
-export function sanitizeKitProfile(input: unknown): Record<string, any> {
+export function sanitizeKitProfile(input: unknown): KitProfile & { name: string } {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("Profile must be an object");
-  const cleaned = sanitizeJsonValue(input, 0) as Record<string, any>;
+  const cleaned = sanitizeJsonValue(input, 0) as Record<string, unknown>;
   const req = (key: string, maxLen: number): string => {
     const raw = cleaned[key];
     if (typeof raw !== "string") throw Error(`Profile requires a string ${key}`);
@@ -448,7 +211,7 @@ export function sanitizeKitProfile(input: unknown): Record<string, any> {
   const provider = req("provider", 128);
   const model = req("model", 256);
 
-  const out: Record<string, any> = { id: pid, name, provider, model };
+  const out: KitProfile & { name: string } = { id: pid, name, provider, model };
   for (const [k, v] of Object.entries(cleaned)) {
     if (k === "id" || k === "name" || k === "provider" || k === "model") continue;
     if (k === "modeId") {
@@ -548,8 +311,8 @@ export type KitPublishErrorCode = z.infer<typeof KitPublishErrorCodeSchema>;
 const KitProfileInputSchema = z.unknown().transform((value, ctx) => {
   try {
     return sanitizeKitProfile(value);
-  } catch (err: any) {
-    ctx.addIssue({ code: "custom", message: String(err?.message ?? "Invalid profile") });
+  } catch (err) {
+    ctx.addIssue({ code: "custom", message: err instanceof Error ? err.message : "Invalid profile" });
     return z.NEVER;
   }
 });
@@ -884,15 +647,7 @@ export const hubInspectRpc = defineRpc({
 });
 export const hubPushRpc = defineRpc({
   name: "paseoshared.hub.push",
-  input: z.object({
-    targetServerId: id,
-    clientInstanceId: id,
-    label: z.string().max(128).optional(),
-    forceRefresh: z.boolean().optional(),
-    fallbackAnchorPath: z.string().max(512).optional(),
-    profileOverrides: profileOverridesSchema,
-    autoAdaptModels: z.boolean().optional(),
-  }),
+  input: HubPushInputSchema,
   output: HubPushOutputSchema,
 });
 export const hubKitGetRpc = defineRpc({

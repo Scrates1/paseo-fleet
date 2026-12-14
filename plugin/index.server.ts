@@ -1,14 +1,16 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { policySettings } from "./shared/settings.ts";
 import * as c from "./shared/contracts.ts";
-import { EnrollmentLeaseCoordinator, ObservationStore } from "./server/coordinator.ts";
+import { hubPushStartRpc, hubPushStatusRpc } from "./shared/contracts-push.ts";
+import { EnrollmentLeaseCoordinator, HostOverrideStore, ObservationStore } from "./server/coordinator.ts";
 import { HubManager } from "./server/hub-manager.ts";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(policySettings);
   const leases = new EnrollmentLeaseCoordinator();
   const store = new ObservationStore();
-  const hub = new HubManager({ leases, store, settings });
+  const overrideStore = new HostOverrideStore();
+  const hub = new HubManager({ leases, store, overrideStore, settings });
   const cleanups: Array<() => void> = [];
 
   if (typeof server.addHook === "function") {
@@ -40,6 +42,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(c.hubHostsRemoveRpc, (q, ctx) => hub.removeHost(ctx.paseo, q));
   server.handle(c.hubInspectRpc, (q, ctx) => hub.inspectHost(ctx.paseo, q));
   server.handle(c.hubPushRpc, (q, ctx) => hub.pushHost(ctx.paseo, q));
+  server.handle(hubPushStartRpc, (q, ctx) => hub.startPushHost(ctx.paseo, q));
+  server.handle(hubPushStatusRpc, (q, ctx) => hub.getPushHostStatus(ctx.paseo, q));
   server.handle(c.hubKitGetRpc, (q, ctx) => hub.getKit(ctx.paseo, q));
   server.handle(c.hubKitPublishRpc, (q, ctx) => hub.publishKit(ctx.paseo, q));
   server.handle(c.hubKitInitRpc, (q, ctx) => hub.initKit(ctx.paseo, q));

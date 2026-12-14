@@ -226,10 +226,14 @@ function extractSnapshotEntries(payload: unknown): ProviderFields[] | null {
   return null;
 }
 
+type SnapshotDiscoveryLimits = Required<
+  Pick<InspectHostOptions, "snapshotTimeoutMs" | "loadingWaitMs" | "perProviderTimeoutMs" | "concurrency">
+>;
+
 async function snapshotCatalog(
   api: RemoteApi,
   neededProviders: ReadonlySet<string>,
-  { snapshotTimeoutMs, loadingWaitMs, perProviderTimeoutMs, concurrency }: Required<InspectHostOptions>,
+  { snapshotTimeoutMs, loadingWaitMs, perProviderTimeoutMs, concurrency }: SnapshotDiscoveryLimits,
 ) {
   const initialSnap = await withTimeout(
     Promise.resolve().then(() => api.providers.snapshot!()),
@@ -270,7 +274,7 @@ async function catalogFromEntries(
   rawEntries: ProviderFields[],
   neededProviders: ReadonlySet<string>,
   usedWaitForReady: boolean,
-  { concurrency, perProviderTimeoutMs }: Pick<Required<InspectHostOptions>, "concurrency" | "perProviderTimeoutMs">,
+  { concurrency, perProviderTimeoutMs }: Pick<SnapshotDiscoveryLimits, "concurrency" | "perProviderTimeoutMs">,
 ) {
   const deduped = new Map<string, ProviderFields>();
   for (const entry of rawEntries) {
@@ -369,6 +373,9 @@ export async function discoverProvidersAndCatalog(
   neededProviders: ReadonlySet<string>,
   options?: InspectHostOptions,
 ): Promise<{ catalog: Record<string, ModelCandidate[]>; providers: ProviderCatalogEntry[] }> {
+  if (options?.cachedCatalog) {
+    return options.cachedCatalog;
+  }
   const snapshotTimeoutMs = options?.snapshotTimeoutMs ?? 10_000;
   const loadingWaitMs = options?.loadingWaitMs ?? 4_000;
   const perProviderTimeoutMs = options?.perProviderTimeoutMs ?? 8_000;

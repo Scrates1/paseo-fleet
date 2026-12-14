@@ -772,7 +772,7 @@ test('ObservationStore backs up corrupt JSON on startup and cleanly records hub_
   }
 });
 
-test('plugin/index.server.ts wires all 13 pure-Hub RPC handlers, lifecycle hooks, and clean disposal', async () => {
+test('plugin/index.server.ts wires all 16 pure-Hub RPC handlers, lifecycle hooks, and clean disposal', async () => {
   const { default: contribute } = await import('../index.server.ts');
   const handlers = new Map<string, any>();
   const hooks = new Map<string, any>();
@@ -791,9 +791,11 @@ test('plugin/index.server.ts wires all 13 pure-Hub RPC handlers, lifecycle hooks
     },
   };
   const cleanup = contribute(mockServer);
-  assert.equal(handlers.size, 14);
+  assert.equal(handlers.size, 16);
   assert.ok(hooks.has('workspace.create.after'));
   assert.ok(hooks.has('agent.create.after'));
+  assert.ok(handlers.has('paseoshared.hub.push.start'));
+  assert.ok(handlers.has('paseoshared.hub.push.status'));
   assert.ok(handlers.has('paseoshared.hub.kit.get'));
   assert.ok(handlers.has('paseoshared.hub.kit.publish'));
   assert.ok(handlers.has('paseoshared.hub.kit.init'));

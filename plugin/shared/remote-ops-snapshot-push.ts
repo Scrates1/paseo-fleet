@@ -69,6 +69,95 @@ function pushObservation(value: unknown, input: PushOperationInput) {
   return c.sanitizeObservationRecord(fields);
 }
 
+export function shouldRefreshTerminal(
+  attempt: number,
+  maxAttempts: number,
+  interval = 4,
+): boolean {
+  return attempt === 0 || attempt >= maxAttempts - 1 || (attempt + 1) % interval === 0;
+}
+
+interface PushLoopContext {
+  requestId: string;
+  terminal: {
+    capture: (opts: { stripAnsi: boolean; start: number }) => Promise<{ lines: string[] }>;
+    refresh: () => Promise<unknown>;
+  };
+  leased: <T>(fn: () => Promise<T>) => Promise<T>;
+  assertLeaseActive: () => void;
+  wait: (ms: number) => Promise<void>;
+}
+
+function hasMarkerLine(lines: readonly string[] | undefined, marker: string): boolean {
+  return Boolean(lines?.some((line) => line.trim() === marker));
+}
+
+async function waitForPushReady(
+  ctx: PushLoopContext,
+  readyAttempts: number,
+): Promise<{ ready: boolean; payload?: unknown }> {
+  const readyMarker = `@@PASEO_PUSH_READY:${ctx.requestId}@@`;
+  const endMarker = `@@PASEO_SHARED_END:${ctx.requestId}@@`;
+  for (let i = 0; i < readyAttempts; i++) {
+    ctx.assertLeaseActive();
+    const captured = await ctx.leased(() => ctx.terminal.capture({ stripAnsi: true, start: 0 }));
+    if (hasMarkerLine(captured.lines, readyMarker)) {
+      return { ready: true };
+    }
+    if (hasMarkerLine(captured.lines, endMarker)) {
+      return { ready: false, payload: decodeFramedJson(captured.lines, ctx.requestId) };
+    }
+    if (hasMarkerLine(captured.lines, "PYTHON_MISSING")) {
+      throw Error("目标设备未检测到可用的 Python 3.10+ 环境");
+    }
+    if (shouldRefreshTerminal(i, readyAttempts)) {
+      const alive = await ctx.leased(() => ctx.terminal.refresh());
+      if (!alive) {
+        const finalCaptured = await ctx
+          .leased(() => ctx.terminal.capture({ stripAnsi: true, start: 0 }))
+          .catch(() => null);
+        if (hasMarkerLine(finalCaptured?.lines, endMarker)) {
+          return { ready: false, payload: decodeFramedJson(finalCaptured!.lines, ctx.requestId) };
+        }
+        if (hasMarkerLine(finalCaptured?.lines, "PYTHON_MISSING")) {
+          throw Error("目标设备未检测到可用的 Python 3.10+ 环境");
+        }
+        throw Error("Remote terminal exited before push ready");
+      }
+    }
+    await ctx.leased(() => ctx.wait(100));
+  }
+  return { ready: false };
+}
+
+async function pollPushResult(ctx: PushLoopContext, pollAttempts: number): Promise<unknown> {
+  const endMarker = `@@PASEO_SHARED_END:${ctx.requestId}@@`;
+  for (let i = 0; i < pollAttempts; i++) {
+    ctx.assertLeaseActive();
+    const captured = await ctx.leased(() => ctx.terminal.capture({ stripAnsi: true, start: 0 }));
+    if (hasMarkerLine(captured.lines, endMarker)) {
+      return decodeFramedJson(captured.lines, ctx.requestId);
+    }
+    if (hasMarkerLine(captured.lines, "PYTHON_MISSING")) {
+      throw Error("目标设备未检测到可用的 Python 3.10+ 环境");
+    }
+    if (shouldRefreshTerminal(i, pollAttempts)) {
+      const alive = await ctx.leased(() => ctx.terminal.refresh());
+      if (!alive) {
+        const finalCaptured = await ctx
+          .leased(() => ctx.terminal.capture({ stripAnsi: true, start: 0 }))
+          .catch(() => null);
+        if (hasMarkerLine(finalCaptured?.lines, endMarker)) {
+          return decodeFramedJson(finalCaptured!.lines, ctx.requestId);
+        }
+        throw Error("Remote terminal exited before returning push result");
+      }
+    }
+    await ctx.leased(() => ctx.wait(200));
+  }
+  return undefined;
+}
+
 export async function executeHubSnapshotPush(api: RemoteApi, rpc: Rpc, input: PushOperationInput) {
   const wait = (ms: number) =>
     (input.sleep ?? ((t: number) => new Promise((r) => setTimeout(r, t))))(ms);
@@ -92,36 +181,11 @@ export async function executeHubSnapshotPush(api: RemoteApi, rpc: Rpc, input: Pu
         }),
     },
     async ({ requestId, terminal, platform, leased, assertLeaseActive }) => {
-      let payload: unknown;
-      const readyMarker = `@@PASEO_PUSH_READY:${requestId}@@`;
-      let ready = false;
-      for (let i = 0; i < (input.readyAttempts ?? 300); i++) {
-        assertLeaseActive();
-        const captured = await leased(() => terminal.capture({ stripAnsi: true, start: 0 }));
-        if (captured.lines.some((l: string) => l.trim() === readyMarker)) {
-          ready = true;
-          break;
-        }
-        if (captured.lines.some((l: string) => l.trim() === `@@PASEO_SHARED_END:${requestId}@@`)) {
-          payload = decodeFramedJson(captured.lines, requestId);
-          break;
-        }
-        const alive = await leased(() => terminal.refresh());
-        if (!alive) {
-          const finalCaptured = await leased(() => terminal.capture({ stripAnsi: true, start: 0 })).catch(() => null);
-          if (finalCaptured?.lines?.some((l: string) => l.trim() === `@@PASEO_SHARED_END:${requestId}@@`)) {
-            payload = decodeFramedJson(finalCaptured.lines, requestId);
-            break;
-          }
-          if (finalCaptured?.lines?.some((l: string) => l.trim() === "PYTHON_MISSING")) {
-            throw Error("目标设备未检测到可用的 Python 3.10+ 环境");
-          }
-          throw Error("Remote terminal exited before push ready");
-        }
-        await leased(() => wait(100));
-      }
+      const loopCtx: PushLoopContext = { requestId, terminal, leased, assertLeaseActive, wait };
+      const readyOutcome = await waitForPushReady(loopCtx, input.readyAttempts ?? 300);
+      let payload = readyOutcome.payload;
       if (!payload) {
-        if (!ready) throw Error("Remote push handshake timeout");
+        if (!readyOutcome.ready) throw Error("Remote push handshake timeout");
         const isWin = platform === "win32";
         const frames = encodePushFrames(requestId, input.compressedPayload, isWin ? 180 : 200);
         const step = 4;
@@ -131,24 +195,7 @@ export async function executeHubSnapshotPush(api: RemoteApi, rpc: Rpc, input: Pu
           await leased(() => terminal.write(frames.slice(i, i + step).join(eol) + eol));
           if (i + step < frames.length) await leased(() => wait(isWin ? 20 : 10));
         }
-        for (let i = 0; i < (input.pollAttempts ?? 3000); i++) {
-          assertLeaseActive();
-          const captured = await leased(() => terminal.capture({ stripAnsi: true, start: 0 }));
-          if (captured.lines.some((l: string) => l.trim() === `@@PASEO_SHARED_END:${requestId}@@`)) {
-            payload = decodeFramedJson(captured.lines, requestId);
-            break;
-          }
-          const alive = await leased(() => terminal.refresh());
-          if (!alive) {
-            const finalCaptured = await leased(() => terminal.capture({ stripAnsi: true, start: 0 })).catch(() => null);
-            if (finalCaptured?.lines?.some((l: string) => l.trim() === `@@PASEO_SHARED_END:${requestId}@@`)) {
-              payload = decodeFramedJson(finalCaptured.lines, requestId);
-              break;
-            }
-            throw Error("Remote terminal exited before returning push result");
-          }
-          await leased(() => wait(200));
-        }
+        payload = await pollPushResult(loopCtx, input.pollAttempts ?? 3000);
       }
       if (!payload) throw Error("Remote push result timeout");
       const summary = pushObservation(payload, input);

@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { useMemo } from "react";
 import * as pluginClient from "@getpaseo/plugin/client";
 import * as c from "../shared/contracts.ts";
+import { hubPushStartRpc, hubPushStatusRpc } from "../shared/contracts-push.ts";
 import type { Rpc } from "../shared/remote-ops.ts";
 
 const usePaseoHook: (() => unknown) | null =
@@ -65,6 +66,8 @@ export function useManagerRpc(): Rpc {
   const hubHostsRemove = pluginClient.useRpc(c.hubHostsRemoveRpc);
   const hubInspect = pluginClient.useRpc(c.hubInspectRpc);
   const hubPush = pluginClient.useRpc(c.hubPushRpc);
+  const hubPushStart = pluginClient.useRpc(hubPushStartRpc);
+  const hubPushStatus = pluginClient.useRpc(hubPushStatusRpc);
   const hubKitGet = pluginClient.useRpc(c.hubKitGetRpc);
   const hubKitPublish = pluginClient.useRpc(c.hubKitPublishRpc);
   const hubKitInit = pluginClient.useRpc(c.hubKitInitRpc);
@@ -81,6 +84,8 @@ export function useManagerRpc(): Rpc {
       [c.hubHostsRemoveRpc.name]: hubHostsRemove,
       [c.hubInspectRpc.name]: hubInspect,
       [c.hubPushRpc.name]: hubPush,
+      [hubPushStartRpc.name]: hubPushStart,
+      [hubPushStatusRpc.name]: hubPushStatus,
       [c.hubKitGetRpc.name]: hubKitGet,
       [c.hubKitPublishRpc.name]: hubKitPublish,
       [c.hubKitInitRpc.name]: hubKitInit,
@@ -98,6 +103,8 @@ export function useManagerRpc(): Rpc {
     hubHostsRemove,
     hubInspect,
     hubPush,
+    hubPushStart,
+    hubPushStatus,
     hubKitGet,
     hubKitPublish,
     hubKitInit,

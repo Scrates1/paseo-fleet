@@ -28,6 +28,8 @@ import {
 import { localizeServerMessage, type TranslateFn } from "./i18n-resources.ts";
 import { caughtMessage } from "./kit-error.ts";
 import { hubPushRpc } from "../shared/contracts.ts";
+import type { HubPushInput, HubPushOutput } from "../shared/contracts-push-shared.ts";
+import { hubPushStartRpc, hubPushStatusRpc } from "../shared/contracts-push.ts";
 import { HOST_PUSH_CONCURRENCY, type HostPushResult } from "./kit-publish-runner.ts";
 import type { KitProfileOverride } from "../shared/kit-profile.ts";
 
@@ -243,6 +245,129 @@ function clearSentOverrides(
   });
 }
 
+const ASYNC_PUSH_STATUS_WAIT_MS = 6_000;
+const ASYNC_PUSH_DEADLINE_MS = 240_000;
+const ASYNC_PUSH_MAX_POLL_ERRORS = 6;
+const UNSUPPORTED_PUSH_START_RE =
+  /unknown.*method|method.*not.*found|not found|unsupported|unregistered/i;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function isUnsupportedPushStartError(error: unknown): boolean {
+  return UNSUPPORTED_PUSH_START_RE.test(String(caughtMessage(error) ?? error));
+}
+
+function isPushAborted(ctx: PushContext, serverId: string, reqRpcId: unknown): boolean {
+  if (resolveObserverRpcIdentity(ctx.activeRpcRef.current) !== reqRpcId) {
+    return true;
+  }
+  return (
+    ctx.hubHostsRef.current.length > 0 &&
+    !ctx.hubHostsRef.current.some((h) => h.serverId === serverId)
+  );
+}
+
+interface PollPushJobParams {
+  serverId: string;
+  jobId: string;
+  idempotencyKey: string;
+  reqRpcId: unknown;
+}
+
+async function pollPushJobUntilSettled(
+  ctx: PushContext,
+  currentRpc: Rpc,
+  params: PollPushJobParams,
+): Promise<HubPushOutput | null> {
+  const { serverId, jobId, idempotencyKey, reqRpcId } = params;
+  const deadlineAt = Date.now() + ASYNC_PUSH_DEADLINE_MS;
+  let consecutiveErrors = 0;
+
+  while (Date.now() < deadlineAt) {
+    if (isPushAborted(ctx, serverId, reqRpcId)) return null;
+    let statusRaw: unknown;
+    try {
+      statusRaw = await currentRpc(hubPushStatusRpc, {
+        targetServerId: serverId,
+        clientInstanceId,
+        jobId,
+        idempotencyKey,
+        waitMs: ASYNC_PUSH_STATUS_WAIT_MS,
+      });
+      consecutiveErrors = 0;
+    } catch (error) {
+      if (isPushAborted(ctx, serverId, reqRpcId)) return null;
+      consecutiveErrors += 1;
+      if (consecutiveErrors >= ASYNC_PUSH_MAX_POLL_ERRORS) throw error;
+      await sleepMs(Math.min(1_500, 150 * consecutiveErrors));
+      continue;
+    }
+    if (isPushAborted(ctx, serverId, reqRpcId)) return null;
+    const parsed = hubPushStatusRpc.output.safeParse(statusRaw);
+    if (!parsed.success) {
+      consecutiveErrors += 1;
+      if (consecutiveErrors >= ASYNC_PUSH_MAX_POLL_ERRORS) {
+        throw Error("Invalid push job status response");
+      }
+      await sleepMs(Math.min(1_500, 150 * consecutiveErrors));
+      continue;
+    }
+    const status = parsed.data;
+    if (!status.found) {
+      throw Error("Push job lost on hub server");
+    }
+    if (status.status === "succeeded") {
+      if (!status.result) throw Error("Push job succeeded without result");
+      return status.result;
+    }
+    if (status.status === "failed" || status.status === "cancelled") {
+      throw Error(
+        status.error || (status.status === "cancelled" ? "Push cancelled" : "Push failed"),
+      );
+    }
+  }
+  throw Error("Remote push result timeout");
+}
+
+async function invokeHubPush(
+  ctx: PushContext,
+  currentRpc: Rpc,
+  pushInput: HubPushInput,
+  reqRpcId: unknown,
+): Promise<{ aborted: true } | { aborted: false; pushed: HubPushOutput }> {
+  const idempotencyKey = `push_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  let startRaw: unknown;
+  try {
+    startRaw = await currentRpc(hubPushStartRpc, {
+      ...pushInput,
+      idempotencyKey,
+    });
+  } catch (error) {
+    if (isUnsupportedPushStartError(error)) {
+      const legacyPushed = await currentRpc(hubPushRpc, pushInput);
+      return { aborted: false, pushed: legacyPushed };
+    }
+    throw error;
+  }
+  const parsedStart = hubPushStartRpc.output.safeParse(startRaw);
+  if (!parsedStart.success) {
+    const legacyPushed = await currentRpc(hubPushRpc, pushInput);
+    return { aborted: false, pushed: legacyPushed };
+  }
+  const result = await pollPushJobUntilSettled(ctx, currentRpc, {
+    serverId: pushInput.targetServerId,
+    jobId: parsedStart.data.jobId,
+    idempotencyKey,
+    reqRpcId,
+  });
+  if (!result) return { aborted: true };
+  return { aborted: false, pushed: result };
+}
+
 async function executePush(ctx: PushContext, request: StartedPush): Promise<HostPushResult> {
   const {
     serverId,
@@ -266,18 +391,24 @@ async function executePush(ctx: PushContext, request: StartedPush): Promise<Host
     ...(overridePatch ?? {}),
   };
   const hasExplicitOverrides = Object.keys(mergedExplicitOverrides).length > 0;
-  const pushed = await currentRpc(hubPushRpc, {
-    targetServerId: serverId,
-    clientInstanceId,
-    label: hostLabel,
-    forceRefresh: forceRefreshSnapshot,
-    fallbackAnchorPath: useAnchor ? "~" : undefined,
-    profileOverrides: hasExplicitOverrides ? mergedExplicitOverrides : undefined,
-    autoAdaptModels: true,
-  });
-  if (resolveObserverRpcIdentity(ctx.activeRpcRef.current) !== reqRpcId) {
+  const pushOutcome = await invokeHubPush(
+    ctx,
+    currentRpc,
+    {
+      targetServerId: serverId,
+      clientInstanceId,
+      label: hostLabel,
+      forceRefresh: forceRefreshSnapshot,
+      fallbackAnchorPath: useAnchor ? "~" : undefined,
+      profileOverrides: hasExplicitOverrides ? mergedExplicitOverrides : undefined,
+      autoAdaptModels: true,
+    },
+    reqRpcId,
+  );
+  if (pushOutcome.aborted || resolveObserverRpcIdentity(ctx.activeRpcRef.current) !== reqRpcId) {
     return { ok: false, message: "" };
   }
+  const pushed = pushOutcome.pushed;
   const hostWasRemoved =
     ctx.hubHostsRef.current.length > 0 &&
     !ctx.hubHostsRef.current.some((h) => h.serverId === serverId);

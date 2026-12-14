@@ -105,4 +105,8 @@ export interface InspectHostOptions {
   loadingWaitMs?: number;
   perProviderTimeoutMs?: number;
   concurrency?: number;
+  cachedCatalog?: {
+    catalog: Record<string, ModelCandidate[]>;
+    providers: ProviderCatalogEntry[];
+  };
 }

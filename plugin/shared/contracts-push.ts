@@ -1,0 +1,59 @@
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+import {
+  contractIdSchema,
+  HubPushInputSchema,
+  HubPushOutputSchema,
+} from "./contracts-push-shared.ts";
+
+export const PushJobStatusSchema = z.enum(["running", "succeeded", "failed", "cancelled"]);
+export type PushJobStatus = z.infer<typeof PushJobStatusSchema>;
+
+export const HubPushStartInputSchema = HubPushInputSchema.extend({
+  idempotencyKey: contractIdSchema.optional(),
+});
+export type HubPushStartInput = z.infer<typeof HubPushStartInputSchema>;
+
+export const HubPushStartOutputSchema = z
+  .object({
+    jobId: contractIdSchema,
+    targetServerId: contractIdSchema,
+    status: PushJobStatusSchema,
+    startedAt: z.string(),
+  })
+  .passthrough();
+export type HubPushStartOutput = z.infer<typeof HubPushStartOutputSchema>;
+
+export const HubPushStatusInputSchema = z.object({
+  targetServerId: contractIdSchema,
+  clientInstanceId: contractIdSchema,
+  jobId: contractIdSchema.optional(),
+  idempotencyKey: contractIdSchema.optional(),
+  waitMs: z.number().int().min(0).max(8000).optional(),
+});
+export type HubPushStatusInput = z.infer<typeof HubPushStatusInputSchema>;
+
+export const HubPushStatusOutputSchema = z
+  .object({
+    found: z.boolean(),
+    jobId: contractIdSchema.optional(),
+    targetServerId: contractIdSchema,
+    status: PushJobStatusSchema.optional(),
+    result: HubPushOutputSchema.optional(),
+    error: z.string().optional(),
+    updatedAt: z.string().optional(),
+  })
+  .passthrough();
+export type HubPushStatusOutput = z.infer<typeof HubPushStatusOutputSchema>;
+
+export const hubPushStartRpc = defineRpc({
+  name: "paseoshared.hub.push.start",
+  input: HubPushStartInputSchema,
+  output: HubPushStartOutputSchema,
+});
+
+export const hubPushStatusRpc = defineRpc({
+  name: "paseoshared.hub.push.status",
+  input: HubPushStatusInputSchema,
+  output: HubPushStatusOutputSchema,
+});

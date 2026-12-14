@@ -7951,6 +7951,7 @@ test('Holistic audit regressions [P0-1], [P1-1], [P1-2], [P1-4] & [P2-2]: rpc/po
     // Confirming anchor on srv_wait while Push #1 is busy updates confirmedAnchorsRef synchronously (even though confirmAnchorTarget's immediate pushHost returns busy)
     liveFleetCtrl.confirmAnchorTarget({ serverId: 'srv_wait', hostLabel: 'wait-node' });
     render(StaleClosureFleetHarness, {});
+    await new Promise((r) => setTimeout(r, 0));
     assert.ok(releaseFirstPush);
     (releaseFirstPush as () => void)();
     await Promise.all([p1, p2]);

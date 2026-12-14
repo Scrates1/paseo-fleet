@@ -32,7 +32,7 @@ export {
   formatProviderLabel,
   resolveModeIdForProvider,
 } from "./remote-ops-models.ts";
-export { executeHubSnapshotPush } from "./remote-ops-snapshot-push.ts";
+export { executeHubSnapshotPush, shouldRefreshTerminal } from "./remote-ops-snapshot-push.ts";
 export type { PushOperationInput } from "./remote-ops-snapshot-push.ts";
 
 const PROMPT_START = "<!-- paseo-shared:start -->";

@@ -1197,6 +1197,45 @@ sync.install(**p, apply=True)
         self.assertEqual(meta3, {})
         self.assertEqual(sum3, {})
 
+    def test_p1_single_check_runtime_on_clean_apply_while_recovery_and_preview_verify_runtime(self):
+        calls = []
+
+        def counting_cli(cli, home, *args):
+            calls.append(args)
+            return self.fake_cli(cli, home, *args)
+
+        # 1. Preview (apply=False) runs exactly 1 check_runtime
+        with patch.object(sync, "call_cli", counting_cli):
+            preview_res = sync.install(self.bundle, self.host, apply=False)
+        self.assertEqual(preview_res["status"], "preview")
+        self.assertEqual(calls.count(("daemon", "status")), 1)
+        self.assertEqual(calls.count(("provider", "ls")), 1)
+
+        # 2. Clean install(..., apply=True) runs check_runtime ONCE (not twice via fresh resume_transaction)
+        calls.clear()
+        with patch.object(sync, "call_cli", counting_cli):
+            apply_res = sync.install(self.bundle, self.host, apply=True)
+        self.assertEqual(apply_res["status"], "applied")
+        self.assertEqual(calls.count(("daemon", "status")), 1)
+        self.assertEqual(calls.count(("provider", "ls")), 1)
+
+        # 3. Crash recovery of pre-existing pending.json still runs its own check_runtime
+        bundle_v2 = copy.deepcopy(self.bundle)
+        bundle_v2["profiles"][0]["name"] = "UpdatedRole"
+        self.reload_count = 0
+        self.fail_first_reload = True
+        with patch.object(sync, "call_cli", self.fake_cli), self.assertRaisesRegex(RuntimeError, "validation failure"):
+            sync.install(bundle_v2, self.host, apply=True)
+        self.assertTrue((self.home / "shared-config/pending.json").exists())
+
+        self.fail_first_reload = False
+        calls.clear()
+        with patch.object(sync, "call_cli", counting_cli):
+            recovered_res = sync.install(bundle_v2, self.host, apply=True)
+        self.assertEqual(recovered_res["status"], "recovered")
+        self.assertEqual(calls.count(("daemon", "status")), 2)
+        self.assertEqual(calls.count(("provider", "ls")), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

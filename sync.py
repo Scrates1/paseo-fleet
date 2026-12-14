@@ -876,7 +876,13 @@ def set_field(cli, home, path, value):
     check_reload_result(result, [path])
 
 
-def resume_transaction(cli, home, host, rollback=False):
+def _resolve_transaction_runtime(cli, home, pinned_host, pending, *, rolling_back=False, verified_runtime=None):
+    if not rolling_back and verified_runtime is not None:
+        return verified_runtime
+    return check_runtime(cli, home, pinned_host, [] if rolling_back else pending["profiles"])
+
+
+def resume_transaction(cli, home, host, rollback=False, *, verified_runtime=None):
     state_dir = home / "shared-config"
     pending_path = state_dir / "pending.json"
     if not pending_path.exists():
@@ -888,7 +894,14 @@ def resume_transaction(cli, home, host, rollback=False):
     if host.get("expected_server_id") and host["expected_server_id"] != pending["server_id"]:
         raise RuntimeError("Pending transaction belongs to another server ID")
     rolling_back = rollback or pending.get("direction") == "rollback"
-    runtime = check_runtime(cli, home, pinned_host, [] if rolling_back else pending["profiles"])
+    runtime = _resolve_transaction_runtime(
+        cli,
+        home,
+        pinned_host,
+        pending,
+        rolling_back=rolling_back,
+        verified_runtime=verified_runtime,
+    )
     entries = pending["entries"]
     for entry in entries:
         if entry["path"] not in CONFIG_FIELDS:
@@ -1010,7 +1023,7 @@ def install(bundle, host, apply=False):
                    "skill_hashes": {p: hashlib.sha256(s.encode("utf-8")).hexdigest()
                                    for p, s in bundle["files"].items()}}
         atomic_write(state / "pending.json", json_bytes(pending))
-        resume_transaction(cli, home, host)
+        resume_transaction(cli, home, host, verified_runtime=runtime)
         return report
 
 

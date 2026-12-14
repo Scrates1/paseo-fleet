@@ -4,7 +4,7 @@ import "./setup.ts";
 import { encodeFramedJson } from "../shared/frame-codec.ts";
 
 const { EnrollmentLeaseCoordinator, ObservationStore } = await import("../server/coordinator.ts");
-const { inferModelFamily, inspectHostViaRpc, executeHubSnapshotPush } = await import("../shared/remote-ops.ts");
+const { inferModelFamily, inspectHostViaRpc, executeHubSnapshotPush, shouldRefreshTerminal } = await import("../shared/remote-ops.ts");
 
 function pushFixture({
   active = true,
@@ -1020,5 +1020,134 @@ test("inspectHostViaRpc detects skillMounted:true for English default/companion 
     assert.equal(res.skillMounted, false);
   } finally {
     f.coordinator.clear();
+  }
+});
+
+test("P7 safe terminal.refresh() throttle caps poll refresh calls, preserves i=0 exit/PYTHON_MISSING detection, and keeps 4 frames/write", async () => {
+  // Pure helper boundary checks
+  assert.equal(shouldRefreshTerminal(0, 10), true);
+  assert.equal(shouldRefreshTerminal(1, 10), false);
+  assert.equal(shouldRefreshTerminal(2, 10), false);
+  assert.equal(shouldRefreshTerminal(3, 10), true);
+  assert.equal(shouldRefreshTerminal(9, 10), true);
+
+  const coordinator = new EnrollmentLeaseCoordinator();
+  try {
+    let requestId = "";
+    const rpc = async (contract: { name: string }, query: unknown) => {
+      if (contract.name === "paseoshared.lease.claim") {
+        const leaseRes = coordinator.claim(query as Parameters<EnrollmentLeaseCoordinator["claim"]>[0]);
+        if (leaseRes.granted && leaseRes.requestId) requestId = leaseRes.requestId;
+        return leaseRes;
+      }
+      if (contract.name === "paseoshared.lease.release") {
+        return coordinator.release(query as Parameters<EnrollmentLeaseCoordinator["release"]>[0]);
+      }
+      if (contract.name === "paseoshared.observation.record") return query;
+      return {};
+    };
+
+    const pollRounds = 10;
+    let sentPush = false;
+    let pollCaptureCount = 0;
+    let refreshCalls = 0;
+    const written: string[] = [];
+
+    const throttledApi = {
+      workspaces: {
+        list: async () => ({
+          entries: [{ id: "w1", workspaceDirectory: "C:/Work/paseo-proj", archivingAt: null }],
+        }),
+      },
+      projects: { list: async () => ({ projects: [] }) },
+      terminals: {
+        create: async () => ({
+          capture: async () => {
+            if (!sentPush) return { lines: [`@@PASEO_PUSH_READY:${requestId}@@`] };
+            pollCaptureCount += 1;
+            if (pollCaptureCount < pollRounds) return { lines: [] };
+            return {
+              lines: encodeFramedJson(requestId, {
+                status: "applied",
+                digest: "f".repeat(64),
+                server_id: "s",
+                source_revision: "c".repeat(40),
+              }),
+            };
+          },
+          refresh: async () => {
+            refreshCalls += 1;
+            return true;
+          },
+          write: async (chunk: string) => {
+            written.push(chunk);
+            if (chunk.includes("@@PASEO_PUSH_END:")) sentPush = true;
+            return chunk.length;
+          },
+          kill: async () => {},
+        }),
+      },
+    };
+
+    const bigPayload = new Uint8Array(600).fill(0x5a);
+    const pushed = await executeHubSnapshotPush(
+      throttledApi as unknown as Parameters<typeof executeHubSnapshotPush>[0],
+      rpc as unknown as Parameters<typeof executeHubSnapshotPush>[1],
+      {
+        ...pushInput,
+        compressedPayload: bigPayload,
+        readyAttempts: 5,
+        pollAttempts: pollRounds,
+      },
+    );
+    assert.equal(pushed.status, "applied");
+    assert.equal(pollCaptureCount, pollRounds);
+    assert.ok(
+      refreshCalls <= Math.ceil(pollRounds / 4) + 2,
+      `expected throttled refresh calls <= ${Math.ceil(pollRounds / 4) + 2}, got ${refreshCalls}`,
+    );
+    assert.ok(refreshCalls < pollRounds - 1, `expected throttling below ${pollRounds - 1}, got ${refreshCalls}`);
+
+    // Frame write shape stays unchanged: 4 frames/write, 180-char Win32 chunks
+    const pushWrites = written.slice(0, -1);
+    assert.equal(pushWrites.length, 2);
+    const firstBatchLines = pushWrites[0].trim().split("\r\n");
+    assert.equal(firstBatchLines.length, 4);
+    const chunk0Match = /^@@PASEO_PUSH_CHUNK:0:([A-Za-z0-9+/=]+)@@$/.exec(firstBatchLines[1]);
+    assert.ok(chunk0Match);
+    assert.equal(chunk0Match[1].length, 180);
+
+    // Direct PYTHON_MISSING detection on capture at i=0 without even waiting for refresh
+    let missingRefreshes = 0;
+    const pyMissingApi = {
+      workspaces: {
+        list: async () => ({
+          entries: [{ id: "w1", workspaceDirectory: "/var/tmp/work", archivingAt: null }],
+        }),
+      },
+      projects: { list: async () => ({ projects: [] }) },
+      terminals: {
+        create: async () => ({
+          capture: async () => ({ lines: ["PYTHON_MISSING"] }),
+          refresh: async () => {
+            missingRefreshes += 1;
+            return false;
+          },
+          write: async () => 0,
+          kill: async () => {},
+        }),
+      },
+    };
+    await assert.rejects(
+      executeHubSnapshotPush(
+        pyMissingApi as unknown as Parameters<typeof executeHubSnapshotPush>[0],
+        rpc as unknown as Parameters<typeof executeHubSnapshotPush>[1],
+        { ...pushInput, readyAttempts: 4, pollAttempts: 4 },
+      ),
+      /Python 3\.10\+/,
+    );
+    assert.equal(missingRefreshes, 0);
+  } finally {
+    coordinator.clear();
   }
 });

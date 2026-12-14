@@ -1,5 +1,11 @@
 import { executeHubSnapshotPush, inspectHostViaRpc } from "../shared/remote-ops.ts";
 import * as c from "../shared/contracts.ts";
+import type {
+  HubPushStartInput,
+  HubPushStartOutput,
+  HubPushStatusInput,
+  HubPushStatusOutput,
+} from "../shared/contracts-push.ts";
 import { isRepositoryConfigured } from "../shared/settings.ts";
 import type { EnrollmentPolicy } from "../shared/settings.ts";
 import { buildCompressedPushPayload, readCachedMirrorSummary } from "./hub-sync.ts";
@@ -148,6 +154,7 @@ export abstract class HubHostService extends HubKitService {
     }
     if (targetServerId) {
       this.hostGenerations.set(targetServerId, this.hostGen(targetServerId) + 1);
+      this.pushJobs.cancelForHost(targetServerId);
       this.modelBlockedRevisions.delete(targetServerId);
       this.convergeableRevisions.delete(targetServerId);
       this.overrideStore.remove(targetServerId);
@@ -288,9 +295,12 @@ export abstract class HubHostService extends HubKitService {
         this.modelBlockedRevisions.delete(input.targetServerId);
       }
 
-      const rawRefreshed = await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills).catch(
-        () => null,
-      );
+      const rawRefreshed =
+        this.hostGen(input.targetServerId) === gen
+          ? await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills, {
+              cachedCatalog: { catalog: inspection.catalog, providers: inspection.providers },
+            }).catch(() => null)
+          : null;
       const refreshedInspection = rawRefreshed
         ? enrichInspectionWithOverrides(rawRefreshed, this.overrideStore.get(input.targetServerId))
         : null;
@@ -303,6 +313,24 @@ export abstract class HubHostService extends HubKitService {
         hubSource,
       };
     });
+  }
+
+  async startPushHost(paseo: PaseoApi, input: HubPushStartInput): Promise<HubPushStartOutput> {
+    this.bindRuntime(paseo);
+    return this.pushJobs.start(
+      input,
+      () => this.pushHost(paseo, input),
+      (serverId) => this.hostGen(serverId),
+    );
+  }
+
+  async getPushHostStatus(paseo: PaseoApi, input: HubPushStatusInput): Promise<HubPushStatusOutput> {
+    this.bindRuntime(paseo);
+    return this.pushJobs.getStatus(input);
+  }
+
+  async flushPushJobs(): Promise<void> {
+    await this.pushJobs.flush();
   }
 
   private async refreshListingSource(

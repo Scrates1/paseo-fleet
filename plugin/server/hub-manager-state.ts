@@ -37,6 +37,7 @@ import { PluginVersionChecker } from "./version-check.ts";
 import type { KitProfile } from "../shared/kit-profile.ts";
 import type { PaseoApi, HubSourceSummary, HubManagerDeps } from "./hub-manager-types.ts";
 import { sanitizeErrorMessage, isModelOverrideErrorMessage } from "./hub-host-overrides.ts";
+import { PushJobManager } from "./hub-push-jobs.ts";
 
 export abstract class HubManagerState {
   abstract bindRuntime(paseo?: PaseoApi | null): void;
@@ -45,6 +46,7 @@ export abstract class HubManagerState {
   private readonly leases: EnrollmentLeaseCoordinator;
   protected readonly store: ObservationStore;
   protected readonly overrideStore: HostOverrideStore;
+  protected readonly pushJobs = new PushJobManager();
   private readonly settings: PluginSettings<typeof PolicySchema>;
   private readonly fetchSnapshotFn: (options: FetchHubSnapshotOptions) => Promise<HubSnapshot>;
   private readonly probeWriteAccessFn: (options: ProbeGitWriteAccessOptions) => Promise<GitWriteProbeResult>;
@@ -367,6 +369,7 @@ export abstract class HubManagerState {
       this.autoPushTimer = null;
     }
     this.stopPendingAutoAlignWatcher();
+    this.pushJobs.dispose();
     this.capturedPaseo = null;
     this.pendingAutoAlignRegs.clear();
     this.modelBlockedRevisions.clear();

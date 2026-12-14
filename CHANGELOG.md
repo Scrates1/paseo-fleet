@@ -6,8 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-14
+
+### Added
+- **On-Demand Model Catalog Refresh & Freshness Transparency**: Added compact **Refresh models / 刷新模型列表** (fleet-wide, 4-way bounded concurrency) and **Refresh this device / 刷新此设备** actions directly inside Shared Role and per-host override editors, backed by Paseo's native `providers.refresh({ providers })` API (`>= 0.15.2` compatible, zero new RPCs) with a 22-second end-to-end deadline budget, Hub-side in-flight coalescing, real daemon `fetchedAt` preservation, and per-target isolated refresh status that preserves unsaved drafts and open pickers.
+- **Model-Level Device Coverage & Cross-Device Hints**: Shared role model pickers now display online device coverage per model (for example `1/3` / `Listed on 1 of 3 devices`), always expose search and 1-tap exact model ID entry (`searchThreshold = 0`) with a subdued **Unverified / 待验证** tag when saving a brand-new unreported model, and per-host override pickers surface read-only **Seen on other devices / 其他设备已列出** pills with truthful troubleshooting guidance while preserving strict host validation.
+- **Async Push Job RPCs (`hub.push.start` / `hub.push.status`)**: Decoupled long-running relay pushes from Paseo's 30-second plugin RPC timeout via bounded long-poll job RPCs with TTL expiry, waiter eviction guards, and legacy Hub fallback, cutting relay push latency and timeout failures.
+- **Host Override Provenance Tracking**: Tracked explicit `manual` vs `auto` override provenance and suspended-pin retention across target `sync.py`, Hub storage, and Fleet UI badges so automatic adaptations never masquerade as user-pinned overrides.
+
 ### Changed
-- Split the Fleet dashboard, editors, shared protocol, and Hub server into focused modules and tightened types across the client, RPCs, and snapshot transfers.
+- **Full-Stack Modularization & Strict Protocol Typing**: Split the Fleet dashboard, editors, shared protocol, and Hub server into focused modules and tightened TypeScript types across client state, RPC contracts, and snapshot transfers while lowering code-health ratchets.
+
+### Fixed
+- **Failure-Safe Catalog Merging & Passive-Poll Protection**: Transient manual refresh failures or timeouts now preserve the last-known-good model list without poisoning Hub observations or resurrecting disabled providers/stale kit roles, while monotonic `inspectedAt` guards and ref-counted in-flight refresh tracking prevent passive background inspections from overwriting fresh manual refreshes.
 
 ## 0.2.0 - 2026-12-08
 

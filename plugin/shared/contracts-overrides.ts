@@ -35,12 +35,17 @@ export type HostOverrideRecord = z.infer<typeof HostOverrideRecordSchema>;
 const SERVER_ID_RE = /^[\w.-]{1,128}$/;
 const ROLE_ID_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 const SENSITIVE_KEY_RE = /password|token|secret|private.?key|authorization|cookie|env|api.?key|pairing/i;
+const SENSITIVE_VALUE_RE = /paseo:\/\//i;
 const ALLOWED_OVERRIDE_KEYS = new Set(["provider", "model", "modeId", "thinkingOptionId"]);
 const ALLOWED_ENTRY_KEYS = new Set(["source", "override", "suspended"]);
 
 function scanOverrideSafety(value: unknown, depth = 0): void {
   if (depth > 8) throw Error("Override metadata too deep");
-  if (typeof value === "string" && value.length > 512) throw Error("Oversized override metadata string");
+  if (typeof value === "string") {
+    if (value.length > 512) throw Error("Oversized override metadata string");
+    if (SENSITIVE_VALUE_RE.test(value)) throw Error("Sensitive override value rejected");
+    return;
+  }
   if (value && typeof value === "object") {
     for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
       if (SENSITIVE_KEY_RE.test(key)) {
@@ -77,6 +82,7 @@ function sanitizeOverrideValue(raw: unknown): KitProfileOverride {
 }
 
 function sanitizeHostRoleEntry(raw: unknown): HostRoleOverrideEntry {
+  scanOverrideSafety(raw);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw Error("Host override role entry must be an object");
   }
@@ -101,7 +107,6 @@ function sanitizeHostRoleEntry(raw: unknown): HostRoleOverrideEntry {
 }
 
 export function sanitizeHostOverrideRoles(raw: unknown): Record<string, HostRoleOverrideEntry> {
-  scanOverrideSafety(raw);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw Error("Host override roles must be an object");
   }
@@ -116,12 +121,14 @@ export function sanitizeHostOverrideRoles(raw: unknown): Record<string, HostRole
 }
 
 export function sanitizeHostOverrideRecord(raw: unknown): HostOverrideRecord {
-  scanOverrideSafety(raw);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw Error("Host override record must be an object");
   }
   const obj = raw as Record<string, unknown>;
   for (const key of Object.keys(obj)) {
+    if (SENSITIVE_KEY_RE.test(key)) {
+      throw Error(`Sensitive override key rejected: ${key}`);
+    }
     if (key !== "serverId" && key !== "authoritative" && key !== "updatedAt" && key !== "roles") {
       throw Error(`Unsupported host override record field: ${key}`);
     }
@@ -135,6 +142,7 @@ export function sanitizeHostOverrideRecord(raw: unknown): HostOverrideRecord {
   if (typeof obj.updatedAt !== "string" || !obj.updatedAt.trim()) {
     throw Error("Invalid host override updatedAt");
   }
+  scanOverrideSafety(obj.updatedAt);
   return {
     serverId: obj.serverId,
     authoritative: obj.authoritative,

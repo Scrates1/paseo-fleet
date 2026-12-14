@@ -188,7 +188,7 @@ def _resolve_implicit_override(rid, state, ctx):
     if source == "legacy":
         prof = ctx["bundle_by_id"].get(rid)
         if def_ok is True and (cur_ok is False or _row_matches_profile(existing, prof)):
-            return None, None
+            return None, (_make_suspended_meta(prev_suspended, prev_at or now) if prev_suspended else None)
         if def_ok is False and cur_ok is False and has_auto:
             return _make_auto_entry(auto_row, now, suspended=prev_suspended)
         return existing, (_make_suspended_meta(prev_suspended, prev_at or now) if prev_suspended else None)

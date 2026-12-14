@@ -1151,12 +1151,47 @@ sync.install(**p, apply=True)
         self.assertEqual(meta2["r1"]["suspended"], pin)
         self.assertEqual(sum2["r1"]["suspended"], pin)
 
+        # Subsequent push with NO explicit intent and a changed Kit default still preserves suspended (sync.py:198-199)!
+        prof_v2 = [{"id": "r1", "name": "Worker", "provider": "antigravity", "model": "gemini-4-pro"}]
+        p_default_change = self._override_payload(prof_v2, {
+            "explicit": {}, "default_ok": {"r1": True}, "current_ok": {"r1": True}, "auto": {}, "base": {},
+        })
+        ov2b, meta2b, sum2b = sync.resolve_host_overrides(
+            {"profile_overrides": ov2, "profile_override_meta": meta2}, p_default_change, ["r1"]
+        )
+        self.assertEqual(ov2b, {})
+        self.assertEqual(meta2b["r1"]["source"], "explicit")
+        self.assertEqual(meta2b["r1"]["suspended"], pin)
+        self.assertEqual(sum2b["r1"]["suspended"], pin)
+
+        # Legacy row carrying a suspended note preserves suspended on working legacy AND when broken legacy clears!
+        legacy_row = {"provider": "codex", "model": "gpt-5.2"}
+        stored_legacy_susp = {
+            "profile_overrides": {"r1": dict(legacy_row)},
+            "profile_override_meta": {"r1": {"source": "explicit", "suspended": dict(pin), "at": "2026-01-01T00:00:00+00:00"}},
+        }
+        ov_l1, meta_l1, sum_l1 = sync.resolve_host_overrides(stored_legacy_susp, p_default_change, ["r1"])
+        self.assertEqual(ov_l1["r1"], legacy_row)
+        self.assertEqual(meta_l1["r1"]["suspended"], pin)
+        self.assertEqual(sum_l1["r1"]["source"], "legacy")
+        self.assertEqual(sum_l1["r1"]["suspended"], pin)
+
+        p_legacy_broken = self._override_payload(prof_v2, {
+            "explicit": {}, "default_ok": {"r1": True}, "current_ok": {"r1": False}, "auto": {}, "base": {},
+        })
+        ov_l2, meta_l2, sum_l2 = sync.resolve_host_overrides(
+            {"profile_overrides": ov_l1, "profile_override_meta": meta_l1}, p_legacy_broken, ["r1"]
+        )
+        self.assertEqual(ov_l2, {})
+        self.assertEqual(meta_l2["r1"]["suspended"], pin)
+        self.assertEqual(sum_l2["r1"]["suspended"], pin)
+
         # Explicit null clears suspended too.
         p_clear = self._override_payload(prof, {
             "explicit": {"r1": None}, "default_ok": {"r1": True}, "current_ok": {"r1": True}, "auto": {}, "base": {},
         })
         ov3, meta3, sum3 = sync.resolve_host_overrides(
-            {"profile_overrides": ov2, "profile_override_meta": meta2}, p_clear, ["r1"]
+            {"profile_overrides": ov2b, "profile_override_meta": meta2b}, p_clear, ["r1"]
         )
         self.assertEqual(ov3, {})
         self.assertEqual(meta3, {})

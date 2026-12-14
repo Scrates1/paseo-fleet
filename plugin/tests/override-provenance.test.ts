@@ -384,6 +384,21 @@ test("G3, G6, Edge Case 3 & Edge Case 7 real E2E: unavailable new default record
     assert.equal(overrideStore.get(sid)?.roles.worker?.suspended?.model, "gpt-6.1-sol");
     assert.equal(pushSuspend.inspection?.roleStatuses[0]?.suspendedOverride?.model, "gpt-6.1-sol");
 
+    // G6 follow-up: subsequent auto-push after Kit default changes preserves suspended pin in host.json & HostOverrideStore!
+    target.catalog.models.antigravity.push({ id: "gemini-4-pro", thinkingOptions: ["high"] });
+    currentSnap = makeSnapshot("c".repeat(40), [
+      { id: "worker", name: "Worker", provider: "antigravity", model: "gemini-4-pro", thinkingOptionId: "high" },
+    ]);
+    const followUpRes = await hub.maybeRunScheduledAutoPush(true);
+    assert.deepEqual(followUpRes.pushed, [sid]);
+    assert.equal(target.readConfig().daemon.agentProfiles[0]?.model, "gemini-4-pro");
+    assert.equal(target.readHostJson().profile_overrides, undefined);
+    const hostAfterSusp = target.readHostJson() as {
+      profile_override_meta?: Record<string, { suspended?: { model?: string } }>;
+    };
+    assert.equal(hostAfterSusp.profile_override_meta?.worker?.suspended?.model, "gpt-6.1-sol");
+    assert.equal(overrideStore.get(sid)?.roles.worker?.suspended?.model, "gpt-6.1-sol");
+
     hub.dispose();
     leases.clear();
   } finally {
@@ -700,4 +715,76 @@ test("Static guard: plugin/client/role-override-badges.tsx contains strictly ZER
   const badgesSrc = readFileSync(join(REPO_ROOT, "plugin/client/role-override-badges.tsx"), "utf8");
   const hookMatches = badgesSrc.match(/\buse[A-Z]\w*\s*\(/g);
   assert.equal(hookMatches, null, `role-override-badges.tsx must have 0 React hooks, found: ${hookMatches}`);
+});
+
+test("Review regression (Lens A): role IDs matching sensitive substrings (secret-scanner, env-doctor, tokenizer) succeed in HostOverrideStore & full push while nested credential keys/values remain rejected", { skip: process.platform === "win32" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "paseo-roleid-sens-"));
+  const sid = "srv_sens_roleids";
+  const target = makeRealTargetHarness(sid, {
+    providers: [{ id: "codex", available: true }],
+    models: {
+      codex: [
+        { id: "gpt-5.4", thinkingOptions: ["high"] },
+        { id: "gpt-5.2", thinkingOptions: ["high"] },
+      ],
+    },
+  });
+  try {
+    const file = join(dir, "host-overrides.json");
+    const diskStore = new HostOverrideStore(file);
+    diskStore.syncFromTarget(sid, {
+      "secret-scanner": { source: "explicit", override: { provider: "codex", model: "gpt-5.2" } },
+      "env-doctor": { source: "auto", override: { provider: "codex", model: "gpt-5.2" } },
+      tokenizer: { source: "legacy", override: { provider: "codex", model: "gpt-5.2" } },
+    });
+    // Reload from disk must also succeed for these role IDs!
+    const reloaded = new HostOverrideStore(file);
+    assert.equal(reloaded.get(sid)?.roles["secret-scanner"]?.override?.model, "gpt-5.2");
+    assert.equal(reloaded.get(sid)?.roles["env-doctor"]?.source, "auto");
+    assert.equal(reloaded.get(sid)?.roles.tokenizer?.source, "legacy");
+
+    // Nested credential-like keys & paseo:// pairing values inside an entry MUST still be rejected!
+    assert.throws(
+      () => reloaded.syncFromTarget(sid, { "secret-scanner": { source: "explicit", apiToken: "tok" } }),
+      /Sensitive/,
+    );
+    assert.throws(
+      () => reloaded.syncFromTarget(sid, { "env-doctor": { source: "explicit", password: "pw" } }),
+      /Sensitive/,
+    );
+    assert.throws(
+      () =>
+        reloaded.syncFromTarget(sid, {
+          tokenizer: { source: "explicit", override: { provider: "codex", model: "paseo://pair#secret" } },
+        }),
+      /Sensitive/,
+    );
+
+    // Full end-to-end Hub push with secret-scanner, env-doctor, tokenizer role IDs!
+    const snap = makeSnapshot("9".repeat(40), [
+      { id: "secret-scanner", name: "Secret Scanner", provider: "codex", model: "gpt-5.4", thinkingOptionId: "high" },
+      { id: "env-doctor", name: "Env Doctor", provider: "codex", model: "gpt-5.4", thinkingOptionId: "high" },
+      { id: "tokenizer", name: "Tokenizer", provider: "codex", model: "gpt-5.4", thinkingOptionId: "high" },
+    ]);
+    const { hub, paseo, overrideStore, leases } = makeHubContext(target, sid, () => snap);
+    const pushed = await hub.pushHost(paseo, {
+      targetServerId: sid,
+      clientInstanceId: "c1",
+      profileOverrides: {
+        "secret-scanner": { provider: "codex", model: "gpt-5.2", thinkingOptionId: "high" },
+        "env-doctor": { provider: "codex", model: "gpt-5.2", thinkingOptionId: "high" },
+        tokenizer: { provider: "codex", model: "gpt-5.2", thinkingOptionId: "high" },
+      },
+    });
+    assert.equal(pushed.observation.status, "applied");
+    assert.equal(overrideStore.get(sid)?.roles["secret-scanner"]?.override?.model, "gpt-5.2");
+    assert.equal(overrideStore.get(sid)?.roles["env-doctor"]?.override?.model, "gpt-5.2");
+    assert.equal(overrideStore.get(sid)?.roles.tokenizer?.override?.model, "gpt-5.2");
+
+    hub.dispose();
+    leases.clear();
+  } finally {
+    target.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

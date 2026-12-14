@@ -46,6 +46,8 @@ export function DashboardRoleDetail(
       hubAutoPush={values.hubAutoPush}
       hostModels={hostModels}
       fleetCatalog={fleet.fleetCatalog}
+      onRefreshFleetModels={fleet.refreshFleetModels}
+      onRefreshHostModels={fleet.refreshHostModels}
       rpc={rpc}
       compact={compact}
       canvasWidth={canvasWidth}
@@ -149,6 +151,8 @@ export function DashboardDeviceDetail(page: DashboardPageProps & { managedModel:
       open
       initialTab={fleet.managedHost?.initialTab ?? "models"}
       model={managedModel}
+      fleetCatalog={fleet.fleetCatalog}
+      onRefreshHostModels={fleet.refreshHostModels}
       compact={compact}
       canvasWidth={canvasWidth}
       colors={colors}

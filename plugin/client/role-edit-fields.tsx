@@ -2,6 +2,7 @@ import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
 import { formatProviderLabel } from "../shared/remote-ops.ts";
 import type { KitProfile } from "./kit-model.ts";
+import { clearCatalogRefresh, ModelCatalogHeaderBar, SelectedModelCoverageHint } from "./model-catalog-hints.tsx";
 import { ModelConfigForm } from "./model-config-form.tsx";
 import type { RoleEditorInputs } from "./role-edit-layout.tsx";
 import { initialHostDraftForRole, RoleHostsSection } from "./role-hosts-section.tsx";
@@ -49,6 +50,14 @@ export function RoleDefaultFields(inputs: RoleDefaultFieldsProps) {
 
       <View style={{ gap: 6 }}>
         <SectionHeader title={t("roleEdit.defaultConfigSection")} colors={colors} />
+        <ModelCatalogHeaderBar
+          t={t}
+          colors={colors}
+          catalog={fleetProviderCatalog}
+          provider={modelValue.provider}
+          refresh={inputs.draft.refresh}
+          onRefresh={inputs.props.onRefreshFleetModels}
+        />
         <HairlineList colors={colors}>
           <ModelConfigForm
             value={modelValue}
@@ -69,6 +78,9 @@ export function RoleDefaultFields(inputs: RoleDefaultFieldsProps) {
             colors={colors}
             fieldPrefix={t("common.default")}
             onChange={(next) => {
+              if (next.provider !== modelValue.provider) {
+                clearCatalogRefresh(inputs.draft.refresh, modelValue.provider);
+              }
               setRoleForm((old) => ({
                 ...old,
                 provider: next.provider,
@@ -80,6 +92,13 @@ export function RoleDefaultFields(inputs: RoleDefaultFieldsProps) {
             }}
           />
         </HairlineList>
+        <SelectedModelCoverageHint
+          t={t}
+          colors={colors}
+          catalog={fleetProviderCatalog}
+          provider={modelValue.provider}
+          model={modelValue.model}
+        />
         {showCoverageHint && (
           <Text
             style={{
@@ -123,6 +142,9 @@ export function RoleHostOverrides(inputs: RoleHostOverridesProps) {
   const { existingRole } = inputs;
   return (
     <RoleHostsSection
+      fleetCatalog={inputs.props.fleetCatalog}
+      onRefreshHostModels={inputs.props.onRefreshHostModels}
+      refresh={inputs.draft.refresh}
       existingRole={existingRole}
       modelValue={modelValue}
       defaultConfigChanged={defaultConfigChanged}

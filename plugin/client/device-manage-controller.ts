@@ -12,6 +12,7 @@ import type { DeviceManageViewProps } from "./device-manage-view.tsx";
 import { compareIsoTime } from "./fleet-model.ts";
 import { type HostManageTab, deriveHostStatusPresentation } from "./host-row.tsx";
 import { useFleetTranslation } from "./i18n.ts";
+import type { CatalogRefreshState } from "./model-catalog-hints.tsx";
 import { buildHostProviderCatalog } from "./model-config-form.tsx";
 
 export function useDeviceDraft(props: DeviceManageViewProps) {
@@ -27,6 +28,7 @@ export function useDeviceDraft(props: DeviceManageViewProps) {
     onClose,
   } = props;
 
+  const [modelRefresh, setModelRefresh] = useState<Record<string, CatalogRefreshState>>({});
   const [tab, setTab] = useState<HostManageTab>(initialTab);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [confirmDiscardClose, setConfirmDiscardClose] = useState(false);
@@ -78,6 +80,9 @@ export function useDeviceDraft(props: DeviceManageViewProps) {
   const inlineAnchor = anchorPrompt && anchorPrompt.serverId === h.serverId ? anchorPrompt : null;
 
   useEffect(() => {
+    setModelRefresh((prev) =>
+      Object.values(prev).some((request) => request.serverId !== h.serverId) ? {} : prev,
+    );
     setTab(initialTab);
     setConfirmRemove(false);
     setConfirmDiscardClose(false);
@@ -105,6 +110,7 @@ export function useDeviceDraft(props: DeviceManageViewProps) {
   }, [busyThis, hasUnsaved, onClose]);
   return {
     ...props,
+    refresh: { state: modelRefresh, setState: setModelRefresh },
     t,
     live,
     unresolvedModelBlockers,

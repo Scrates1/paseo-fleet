@@ -1,4 +1,6 @@
 import { executeHubSnapshotPush, inspectHostViaRpc } from "../shared/remote-ops.ts";
+import type { HostInspectionResult } from "../shared/remote-ops.ts";
+import { normalizeRefreshProviders } from "../shared/remote-ops-catalog.ts";
 import * as c from "../shared/contracts.ts";
 import type {
   HubPushStartInput,
@@ -23,7 +25,21 @@ import {
 import { buildPushOverridePayloads, enrichInspectionWithOverrides } from "./override-intents.ts";
 import { HubKitService } from "./hub-kit-service.ts";
 
+interface InspectInput {
+  targetServerId: string;
+  label?: string;
+  refreshProviders?: string[];
+}
+
+interface Inspection extends HostInspectionResult {
+  inspectedAt: string;
+  observation?: c.ObservationRecord;
+  [key: string]: unknown;
+}
+
 export abstract class HubHostService extends HubKitService {
+  private readonly inFlightCatalogRefreshes = new Map<string, Promise<Inspection>>();
+
   protected abstract pruneExpiredPendingRegs(): void;
   protected abstract scheduleAutoAlignHost(paseo: PaseoApi, serverId: string, label: string): void;
   protected abstract ensurePendingAutoAlignWatcher(): void;
@@ -173,17 +189,52 @@ export abstract class HubHostService extends HubKitService {
     return { removed: true, registrationId: input.registrationId };
   }
 
-  async inspectHost(paseo: PaseoApi, input: { targetServerId: string; label?: string }) {
+  override dispose(): void {
+    this.inFlightCatalogRefreshes.clear();
+    super.dispose();
+  }
+
+  inspectHost(paseo: PaseoApi, input: InspectInput): Promise<Inspection> {
     this.bindRuntime(paseo);
     const gen = this.hostGen(input.targetServerId);
+    const providers = normalizeRefreshProviders(input.refreshProviders).sort();
+    if (!providers.length) return this.runInspection(paseo, input, gen, providers);
+
+    // Provider IDs are arbitrary strings, so escape separators in the key.
+    const scope = providers.map((id) => id.replaceAll("%", "%25").replaceAll(",", "%2C")).join(",");
+    const key = `${input.targetServerId}::${gen}::${scope}`;
+    const pending = this.inFlightCatalogRefreshes.get(key);
+    if (pending) return pending;
+    const refresh = this.runInspection(paseo, input, gen, providers).finally(() => {
+      if (this.inFlightCatalogRefreshes.get(key) === refresh) this.inFlightCatalogRefreshes.delete(key);
+    });
+    if (!this.disposed) this.inFlightCatalogRefreshes.set(key, refresh);
+    return refresh;
+  }
+
+  private async runInspection(
+    paseo: PaseoApi,
+    input: InspectInput,
+    gen: number,
+    refreshProviders: string[],
+  ): Promise<Inspection> {
     const policy = await this.readPolicy();
     const kit = await this.getExpectedKit(policy);
-    const startedAt = new Date().toISOString();
+    const startedAt = refreshProviders.length ? undefined : new Date().toISOString();
     const rawInspection = await this.withHostClient(paseo, input.targetServerId, (api) =>
-      inspectHostViaRpc(api, kit.profiles, kit.skills),
+      inspectHostViaRpc(api, kit.profiles, kit.skills, { refreshProviders }),
     );
+    const inspectedAt = startedAt ?? new Date().toISOString();
+    const active = !this.disposed && this.hostGen(input.targetServerId) === gen;
+    if (!active && refreshProviders.length) return { inspectedAt, ...rawInspection };
+
     const overrideRecord = this.overrideStore.get(input.targetServerId);
     const inspection = enrichInspectionWithOverrides(rawInspection, overrideRecord);
+    const prevObs = this.store.list().find((r) => r.serverId === input.targetServerId);
+    if (rawInspection.refreshOutcome === "timeout" || rawInspection.refreshOutcome === "provider_error") {
+      return { inspectedAt, ...inspection, ...(prevObs && active ? { observation: prevObs } : {}) };
+    }
+
     const hardRpcBlockers = [
       ...new Set(
         inspection.blockers
@@ -196,9 +247,8 @@ export abstract class HubHostService extends HubKitService {
     const hasAutoHealable = inspection.roleStatuses.some(
       (r) => r.overrideSource === "auto" && r.defaultAvailable === true,
     );
-    const prevObs = this.store.list().find((r) => r.serverId === input.targetServerId);
     let clearStaleModelFailure = false;
-    if (this.hostGen(input.targetServerId) === gen) {
+    if (active) {
       if (isModelBlocked) {
         this.convergeableRevisions.delete(input.targetServerId);
         if (kit.sourceRevision) {
@@ -227,20 +277,15 @@ export abstract class HubHostService extends HubKitService {
       ...(input.label ? { label: input.label } : {}),
       online: true,
       observationKind: "rpc" as const,
-      lastObservedAt: startedAt,
+      lastObservedAt: inspectedAt,
       ...(inspection.installedDigest ? { installedDigest: inspection.installedDigest } : {}),
       ...(isModelBlocked && kit.sourceRevision ? { targetRevision: kit.sourceRevision } : {}),
       ...(clearStaleModelFailure ? { status: null, lastError: null } : {}),
       rpcBlockers: hardRpcBlockers,
       blockers: hardRpcBlockers,
     };
-    const observation =
-      this.hostGen(input.targetServerId) === gen ? this.store.record(rawObs) : c.sanitizeObservationRecord(rawObs);
-    return {
-      inspectedAt: startedAt,
-      ...inspection,
-      observation,
-    };
+    const observation = active ? this.store.record(rawObs) : c.sanitizeObservationRecord(rawObs);
+    return { inspectedAt, ...inspection, observation };
   }
 
   private assertPushHostActive(targetServerId: string, gen: number): void {

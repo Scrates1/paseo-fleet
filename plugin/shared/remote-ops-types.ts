@@ -62,7 +62,10 @@ export interface ProviderModeOption {
   [key: string]: unknown;
 }
 
+export type CatalogRefreshOutcome = "refreshed" | "snapshot_only" | "timeout" | "provider_error";
+
 export interface ProviderCatalogEntry {
+  fetchedAt?: string | null;
   id: string;
   label: string;
   available: boolean;
@@ -88,6 +91,7 @@ export interface ModelBlocker {
 }
 
 export interface HostInspectionResult {
+  refreshOutcome?: CatalogRefreshOutcome;
   paseoHome?: string;
   installedDigest?: string;
   skillMounted: boolean;
@@ -101,6 +105,8 @@ export interface HostInspectionResult {
 }
 
 export interface InspectHostOptions {
+  refreshProviders?: string[];
+  refreshTimeoutMs?: number;
   snapshotTimeoutMs?: number;
   loadingWaitMs?: number;
   perProviderTimeoutMs?: number;

@@ -224,6 +224,11 @@ export function publishSharedInspection(
   sourceRevision?: string | null,
 ): void {
   if (!serverId || !inspection) return;
+  const existing = sharedInspections.get(serverId);
+  if (
+    existing?.sourceRevision === (sourceRevision ?? null) &&
+    Date.parse(existing.inspection.inspectedAt) > Date.parse(inspection.inspectedAt)
+  ) return;
   sharedInspections.set(serverId, {
     inspection,
     cachedAt: Date.now(),

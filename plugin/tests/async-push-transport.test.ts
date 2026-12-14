@@ -1393,3 +1393,180 @@ test("Final surgical fixes (A#5/#7): deadline race interrupts hung poll/fallback
     mgr.dispose();
   }
 });
+
+test("Round 2 Lens A fixes (#3/#4): Unsupported client RPC falls back, and hung start / slow legacy fallback obey deadline", async () => {
+  // #4: Repo's own "Unsupported client RPC: paseoshared.hub.push.start" triggers legacy fallback
+  let legacyUnsupportedClient = 0;
+  const hUnsupportedClient = createClientPushHarness((async (contract, input) => {
+    if (contract.name === hubPushStartRpc.name) {
+      throw Error("Unsupported client RPC: paseoshared.hub.push.start");
+    }
+    if (contract.name === contracts.hubPushRpc.name) {
+      legacyUnsupportedClient += 1;
+      return makeSuccessPushOutput((input as { targetServerId: string }).targetServerId);
+    }
+    return {};
+  }) as Rpc);
+  assert.equal((await hUnsupportedClient.pushHost("srv_1", false, true)).ok, true);
+  assert.equal(legacyUnsupportedClient, 1);
+
+  // #3a: Hung hubPushStartRpc is interrupted at deadline and releases busy token without fallback
+  let legacyOnHungStart = 0;
+  const tStartHang = Date.now();
+  const hHungStart = createClientPushHarness(
+    (async (contract) => {
+      if (contract.name === hubPushStartRpc.name) {
+        return new Promise(() => {});
+      }
+      if (contract.name === contracts.hubPushRpc.name) {
+        legacyOnHungStart += 1;
+        return makeSuccessPushOutput("srv_1");
+      }
+      return {};
+    }) as Rpc,
+    { pushDeadlineMs: 70 },
+  );
+  const keepAliveStart = setTimeout(() => {}, 500);
+  let startHangRes;
+  try {
+    startHangRes = await hHungStart.pushHost("srv_1", false, true);
+  } finally {
+    clearTimeout(keepAliveStart);
+  }
+  assert.equal(startHangRes.ok, false);
+  assert.equal(legacyOnHungStart, 0);
+  assert.ok(Date.now() - tStartHang < 400, "hung start RPC must be bounded by deadline");
+  assert.deepEqual(hHungStart.getBusyTokens(), {});
+
+  // #3b: Slow legacy fallback hubPushRpc is also bounded by deadline and releases busy token
+  const tFallbackHang = Date.now();
+  const hHungFallback = createClientPushHarness(
+    (async (contract) => {
+      if (contract.name === hubPushStartRpc.name) {
+        throw Error("Unsupported client RPC: paseoshared.hub.push.start");
+      }
+      if (contract.name === contracts.hubPushRpc.name) {
+        return new Promise(() => {});
+      }
+      return {};
+    }) as Rpc,
+    { pushDeadlineMs: 70 },
+  );
+  const keepAliveFallback = setTimeout(() => {}, 500);
+  let fallbackHangRes;
+  try {
+    fallbackHangRes = await hHungFallback.pushHost("srv_1", false, true);
+  } finally {
+    clearTimeout(keepAliveFallback);
+  }
+  assert.equal(fallbackHangRes.ok, false);
+  assert.ok(Date.now() - tFallbackHang < 400, "slow legacy fallback must be bounded by deadline");
+  assert.deepEqual(hHungFallback.getBusyTokens(), {});
+});
+
+test("Round 2 Lens A fixes (#1/#2): concurrent waiter survives 201-job capacity pruning, and TTL expiry (>10m) always expires", async () => {
+  // #2: 201 jobs, caller long-polling job A, A finishes, concurrent getStatus(job B) runs before A's waiter resumes
+  const mgr = new PushJobManager();
+  const resolvers: Array<() => void> = [];
+  let jobARuns = 0;
+  try {
+    let jobAId = "";
+    let jobBId = "";
+    for (let i = 0; i < 201; i++) {
+      const sid = `srv_wait_${i}`;
+      const started = mgr.start(
+        { targetServerId: sid, clientInstanceId: "client_w", idempotencyKey: `idem_w_${i}` },
+        async () => {
+          if (i === 0) jobARuns += 1;
+          await new Promise<void>((resolve) => {
+            resolvers[i] = resolve;
+          });
+          return makeSuccessPushOutput(sid);
+        },
+        () => 0,
+      );
+      if (i === 0) jobAId = started.jobId;
+      if (i === 1) jobBId = started.jobId;
+    }
+    await new Promise((r) => setTimeout(r, 15));
+
+    const waiterPromise = mgr.getStatus({
+      targetServerId: "srv_wait_0",
+      clientInstanceId: "client_w",
+      jobId: jobAId,
+      waitMs: 5000,
+    });
+    // Complete job A, then synchronously query job B before waiterPromise continuation executes
+    resolvers[0]?.();
+    await Promise.resolve();
+    const statusB = await mgr.getStatus({
+      targetServerId: "srv_wait_1",
+      clientInstanceId: "client_w",
+      jobId: jobBId,
+    });
+    assert.equal(statusB.found, true);
+
+    const statusA = await waiterPromise;
+    assert.equal(statusA.found, true);
+    assert.equal(statusA.status, "succeeded");
+
+    const retryA = mgr.start(
+      { targetServerId: "srv_wait_0", clientInstanceId: "client_w", idempotencyKey: "idem_w_0" },
+      async () => {
+        jobARuns += 1;
+        return makeSuccessPushOutput("srv_wait_0");
+      },
+      () => 0,
+    );
+    assert.equal(retryA.jobId, jobAId);
+    assert.equal(retryA.status, "succeeded");
+    assert.equal(jobARuns, 1);
+  } finally {
+    for (const r of resolvers) r?.();
+    mgr.dispose();
+  }
+
+  // #1: TTL expiry (>10m) is never bypassed by protectedJobId -> returns found:false and allows fresh start
+  const origNow = Date.now;
+  let fakeNow = 1_700_000_000_000;
+  Date.now = () => fakeNow;
+  const ttlMgr = new PushJobManager();
+  try {
+    let runCount = 0;
+    const first = ttlMgr.start(
+      { targetServerId: "srv_ttl", clientInstanceId: "client_t", idempotencyKey: "idem_ttl_1" },
+      async () => {
+        runCount += 1;
+        return makeSuccessPushOutput("srv_ttl");
+      },
+      () => 0,
+    );
+    await ttlMgr.flush();
+    assert.equal(runCount, 1);
+
+    // Advance past 10-minute TTL
+    fakeNow += 10 * 60_000 + 1_000;
+
+    const expiredStatus = await ttlMgr.getStatus({
+      targetServerId: "srv_ttl",
+      clientInstanceId: "client_t",
+      jobId: first.jobId,
+    });
+    assert.deepEqual(expiredStatus, { found: false, targetServerId: "srv_ttl" });
+
+    const freshStart = ttlMgr.start(
+      { targetServerId: "srv_ttl", clientInstanceId: "client_t", idempotencyKey: "idem_ttl_1" },
+      async () => {
+        runCount += 1;
+        return makeSuccessPushOutput("srv_ttl");
+      },
+      () => 0,
+    );
+    assert.notEqual(freshStart.jobId, first.jobId);
+    await ttlMgr.flush();
+    assert.equal(runCount, 2);
+  } finally {
+    ttlMgr.dispose();
+    Date.now = origNow;
+  }
+});

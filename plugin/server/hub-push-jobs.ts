@@ -26,7 +26,20 @@ interface PushJobRecord {
   result?: HubPushOutput;
   error?: string;
   settled: boolean;
+  pendingWaiters: number;
   waiters: Set<() => void>;
+}
+
+function toStatusOutput(job: PushJobRecord): HubPushStatusOutput {
+  return {
+    found: true,
+    jobId: job.jobId,
+    targetServerId: job.targetServerId,
+    status: job.status,
+    ...(job.status === "succeeded" && job.result ? { result: job.result } : {}),
+    ...(job.error ? { error: job.error } : {}),
+    updatedAt: job.updatedAt,
+  };
 }
 
 function makeIdemKey(targetServerId: string, clientInstanceId: string, idempotencyKey: string): string {
@@ -58,12 +71,13 @@ export class PushJobManager {
     if (this.disposed) {
       throw Error("Hub push job manager disposed");
     }
+    this.pruneTtlExpired();
 
     const { targetServerId, clientInstanceId, idempotencyKey } = input;
     const deduped = idempotencyKey
       ? this.jobsByIdemKey.get(makeIdemKey(targetServerId, clientInstanceId, idempotencyKey))
       : undefined;
-    this.pruneExpired(deduped?.jobId);
+    this.pruneCapacity(deduped?.jobId);
     if (deduped && this.jobsById.has(deduped.jobId)) {
       return {
         jobId: deduped.jobId,
@@ -89,6 +103,7 @@ export class PushJobManager {
       startedAt: nowIso,
       updatedAt: nowIso,
       settled: false,
+      pendingWaiters: 0,
       waiters: new Set(),
     };
 
@@ -116,30 +131,29 @@ export class PushJobManager {
     if (this.disposed) {
       return { found: false, targetServerId: input.targetServerId };
     }
+    this.pruneTtlExpired();
 
     const job = this.lookupJob(input);
-    this.pruneExpired(job?.jobId);
+    this.pruneCapacity(job?.jobId);
     if (!job || !this.jobsById.has(job.jobId)) {
       return { found: false, targetServerId: input.targetServerId };
     }
 
     const waitMs = Math.max(0, Math.min(MAX_WAIT_MS, Math.trunc(input.waitMs ?? 0)));
     if (job.status === "running" && waitMs > 0) {
-      await this.waitForJobChange(job, waitMs);
-      if (this.disposed || !this.jobsById.has(job.jobId)) {
-        return { found: false, targetServerId: input.targetServerId };
+      job.pendingWaiters += 1;
+      try {
+        await this.waitForJobChange(job, waitMs);
+        if (this.disposed) {
+          return { found: false, targetServerId: input.targetServerId };
+        }
+        return toStatusOutput(job);
+      } finally {
+        job.pendingWaiters = Math.max(0, job.pendingWaiters - 1);
       }
     }
 
-    return {
-      found: true,
-      jobId: job.jobId,
-      targetServerId: job.targetServerId,
-      status: job.status,
-      ...(job.status === "succeeded" && job.result ? { result: job.result } : {}),
-      ...(job.error ? { error: job.error } : {}),
-      updatedAt: job.updatedAt,
-    };
+    return toStatusOutput(job);
   }
 
   cancelForHost(targetServerId: string): void {
@@ -274,18 +288,20 @@ export class PushJobManager {
     });
   }
 
-  private pruneExpired(protectedJobId?: string): void {
-    const cutoff = Date.now() - FINISHED_JOB_TTL_MS;
+  private pruneTtlExpired(): void {
+    const now = Date.now();
     for (const [id, job] of this.jobsById.entries()) {
-      if (id === protectedJobId) continue;
-      if (job.settled && job.finishedAt !== undefined && job.finishedAt < cutoff) {
+      if (job.settled && job.finishedAt !== undefined && now - job.finishedAt > FINISHED_JOB_TTL_MS) {
         this.deleteJobIndexEntries(id, job);
       }
     }
+  }
+
+  private pruneCapacity(protectedJobId?: string): void {
     if (this.jobsById.size <= MAX_STORED_JOBS) return;
     for (const [id, job] of this.jobsById.entries()) {
       if (this.jobsById.size <= MAX_STORED_JOBS) break;
-      if (id === protectedJobId) continue;
+      if (id === protectedJobId || job.pendingWaiters > 0) continue;
       if (job.settled) {
         this.deleteJobIndexEntries(id, job);
       }

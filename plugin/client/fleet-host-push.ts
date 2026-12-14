@@ -271,7 +271,7 @@ const ASYNC_PUSH_STATUS_WAIT_MS = 6_000;
 const ASYNC_PUSH_DEADLINE_MS = 240_000;
 const ASYNC_PUSH_MAX_POLL_ERRORS = 6;
 const UNSUPPORTED_PUSH_START_RE =
-  /(?:does not contribute rpc|unknown (?:rpc )?method|rpc method .* not found|method not found|unregistered (?:rpc|method)|unsupported (?:rpc|method))/i;
+  /(?:does not contribute rpc|unknown (?:rpc )?method|rpc method .* not found|method not found|unregistered (?:rpc|method)|unsupported (?:(?:client )?rpc|method))/i;
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -431,10 +431,11 @@ async function runLegacyPushFallback(
   if (isPushAborted(ctx, pushInput.targetServerId, guard.reqRpcId, guard.wasInDirectory)) {
     return { aborted: true };
   }
-  if (Date.now() > guard.deadlineAt) {
+  const remainingMs = guard.deadlineAt - Date.now();
+  if (remainingMs <= 0) {
     throw Error("Remote push result timeout");
   }
-  const legacyPushed = await currentRpc(hubPushRpc, pushInput);
+  const legacyPushed = await raceWithDeadline(currentRpc(hubPushRpc, pushInput), remainingMs);
   return { aborted: false, pushed: legacyPushed };
 }
 
@@ -449,10 +450,13 @@ async function invokeHubPush(
   const idempotencyKey = `push_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   let startRaw: unknown;
   try {
-    startRaw = await currentRpc(hubPushStartRpc, {
-      ...pushInput,
-      idempotencyKey,
-    });
+    startRaw = await raceWithDeadline(
+      currentRpc(hubPushStartRpc, {
+        ...pushInput,
+        idempotencyKey,
+      }),
+      Math.max(0, deadlineAt - Date.now()),
+    );
   } catch (error) {
     if (isPushAborted(ctx, pushInput.targetServerId, guard.reqRpcId, guard.wasInDirectory)) {
       return { aborted: true };

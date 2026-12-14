@@ -1398,7 +1398,7 @@ async function ensureUpstreamMirror(
         await runGit(gitBin, ["-C", checkoutDir, "fetch", "--depth", "1", "origin", upBranch], 15_000);
         return withKeyLock(worktreeLocks, upKey, async () => {
           const revOut = (
-            await runGit(gitBin, ["-C", checkoutDir, "rev-parse", "HEAD", "FETCH_HEAD"], 15_000)
+            await runGit(gitBin, ["-C", checkoutDir, "rev-parse", "HEAD", "FETCH_HEAD^{commit}"], 15_000)
           ).trim();
           const [headSha, fetchHeadSha] = revOut.split(/\r?\n/).map((s) => s.trim());
           let needsReset = !headSha || !fetchHeadSha || headSha !== fetchHeadSha;
@@ -1413,7 +1413,7 @@ async function ensureUpstreamMirror(
             if (dirtyOut.length > 0) needsReset = true;
           }
           if (needsReset) {
-            await runGit(gitBin, ["-C", checkoutDir, "reset", "--hard", "FETCH_HEAD"]);
+            await runGit(gitBin, ["-C", checkoutDir, "reset", "--hard", "FETCH_HEAD^{commit}"]);
             await runGit(gitBin, ["-C", checkoutDir, "clean", "-fdx"]);
           }
           const rev =
@@ -1686,7 +1686,7 @@ export async function fetchHubSnapshot(options: FetchHubSnapshotOptions): Promis
           await runGit(gitBin, ["-C", checkoutDir, "fetch", "--depth", "1", "origin", branch]);
           return withKeyLock(worktreeLocks, mirrorKey, async () => {
             const revOut = (
-              await runGit(gitBin, ["-C", checkoutDir, "rev-parse", "HEAD", "FETCH_HEAD"], 15_000)
+              await runGit(gitBin, ["-C", checkoutDir, "rev-parse", "HEAD", "FETCH_HEAD^{commit}"], 15_000)
             ).trim();
             const [headSha, fetchHeadSha] = revOut.split(/\r?\n/).map((s) => s.trim());
             let needsReset = !headSha || !fetchHeadSha || headSha !== fetchHeadSha;
@@ -1701,7 +1701,7 @@ export async function fetchHubSnapshot(options: FetchHubSnapshotOptions): Promis
               if (dirtyOut.length > 0) needsReset = true;
             }
             if (needsReset) {
-              await runGit(gitBin, ["-C", checkoutDir, "reset", "--hard", "FETCH_HEAD"]);
+              await runGit(gitBin, ["-C", checkoutDir, "reset", "--hard", "FETCH_HEAD^{commit}"]);
               await runGit(gitBin, ["-C", checkoutDir, "clean", "-fdx"]);
             }
             const rev =

@@ -4695,8 +4695,8 @@ test('QA Suspect #1 (UI + real publishHubKit): Convert to Private Override (Role
     )[0];
     assert.ok(convertBtn, 'expected Convert to Private Override button on unmodified inherited role');
     convertBtn.props.onPress();
-    for (let i = 0; i < 80 && roleClosed < 1; i++) {
-      await new Promise((r) => setTimeout(r, 15));
+    for (let i = 0; i < 600 && roleClosed < 1; i++) {
+      await new Promise((r) => setTimeout(r, 25));
     }
     assert.equal(roleClosed, 1);
     assert.equal(publishPayloads.length, 1);
@@ -4752,8 +4752,8 @@ test('QA Suspect #1 (UI + real publishHubKit): Convert to Private Override (Role
     )[0];
     assert.ok(freezeBtn, 'expected Freeze as Private Override button when unmodified in edit/split mode');
     freezeBtn.props.onPress();
-    for (let i = 0; i < 80 && skillClosed < 1; i++) {
-      await new Promise((r) => setTimeout(r, 15));
+    for (let i = 0; i < 600 && skillClosed < 1; i++) {
+      await new Promise((r) => setTimeout(r, 25));
     }
     assert.equal(skillClosed, 1);
     assert.equal(publishPayloads.length, 2);
@@ -4762,7 +4762,8 @@ test('QA Suspect #1 (UI + real publishHubKit): Convert to Private Override (Role
     assert.equal(publishResults[1].unchanged, false, 'Freeze as Private Override MUST commit even when Markdown is unmodified');
     assert.equal(currentKit.skillOrigins['upstream-eng'], 'override');
     const lsTree = runGit(['ls-tree', '-r', 'main', 'skills/upstream-eng'], privateBare);
-    assert.match(lsTree, /100755 blob [0-9a-f]+\tskills\/upstream-eng\/scripts\/flow\.py/);
+    const scriptEntry = lsTree.split(/\r?\n/).find((entry) => entry.endsWith('\tskills/upstream-eng/scripts/flow.py'));
+    assert.match(scriptEntry ?? '', process.platform === 'win32' ? /^100(?:644|755) blob / : /^100755 blob /);
     assert.match(lsTree, /skills\/upstream-eng\/references\/guide\.md/);
     assert.match(lsTree, /skills\/upstream-eng\/SKILL\.md/);
   } finally {

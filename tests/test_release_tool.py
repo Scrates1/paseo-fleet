@@ -203,6 +203,49 @@ class ReleaseToolTests(unittest.TestCase):
             self.assertEqual(stable_env["IS_PRERELEASE"], "false")
             self.assertEqual(stable_env["PRERELEASE_CHANNEL"], "stable")
 
+    def test_portable_plugin_suite_and_python310_sync_adapter(self) -> None:
+        for workflow, linux, windows in (
+            ("ci.yml", "hygiene-and-plugin-tests", "sync-adapter-windows"),
+            ("release.yml", "verify", "verify-windows"),
+        ):
+            raw = (REPO_ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+            for job in (linux, windows):
+                with self.subTest(workflow=workflow, job=job):
+                    steps = raw.split(f"\n  {job}:\n", 1)[1]
+                    steps = re.split(r"^  [\w-]+:$", steps, maxsplit=1, flags=re.MULTILINE)[0]
+                    py312, py310 = steps.split('python-version: "3.10"')
+                    self.assertIn('python-version: "3.12"', py312)
+                    self.assertIn('-p "test_*.py"', py312)
+                    self.assertIn('python -B -m unittest discover -s tests -p "test_sync.py"', py310)
+                    if job == windows:
+                        self.assertIn('node-version: "22"', steps)
+                        self.assertIn("npm --prefix plugin run typecheck", steps)
+                        suite = steps.split("node --experimental-strip-types --test", 1)[1].split("\n\n")[0]
+                        for name in ("contracts", "fleet-model", "kit-model", "remote-ops", "i18n",
+                                     "client-hooks", "frame-codec", "coordinator", "version-check",
+                                     "ui-schedule-switch"):
+                            self.assertIn(f"plugin/tests/{name}.test.ts", suite.split())
+
+    def test_locked_installs_and_required_archive_compiler(self) -> None:
+        for workflow, linux, windows in (
+            ("ci.yml", "hygiene-and-plugin-tests", "sync-adapter-windows"),
+            ("release.yml", "verify", "verify-windows"),
+        ):
+            raw = (REPO_ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+            for job in (linux, windows):
+                with self.subTest(workflow=workflow, job=job):
+                    steps = raw.split(f"\n  {job}:\n", 1)[1]
+                    steps = re.split(r"^  [\w-]+:$", steps, maxsplit=1, flags=re.MULTILINE)[0]
+                    self.assertIn("npm --prefix plugin ci --no-audit --no-fund", steps)
+                    if job == linux:
+                        self.assertRegex(steps, r"uses: actions/cache@[0-9a-f]{40} # v")
+                        self.assertIn("PASEO_REQUIRE_COMPILER=1", steps)
+                        self.assertIn("git archive --format=tar HEAD", steps)
+            if workflow == "release.yml":
+                publish = raw.split("\n  publish:\n", 1)[1]
+                self.assertNotIn("actions/cache@", publish)
+                self.assertNotIn("PASEO_REQUIRE_COMPILER", publish)
+
     def test_workflows_sha_pinned_python38_ast_and_zero_dead_code(self) -> None:
         uses_re = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)", re.MULTILINE)
         sha_re = re.compile(r"^[^@]+@[0-9a-f]{40}$")

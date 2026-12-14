@@ -36,6 +36,16 @@ const {
 const pluginDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(pluginDir, "..");
 
+function createFileSymlink(target: string, path: string): boolean {
+  try {
+    symlinkSync(target, path, "file");
+    return true;
+  } catch (error) {
+    if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") return false;
+    throw error;
+  }
+}
+
 test("PLUGIN_VERSION matches VERSION, plugin/package.json, docs/index.html, and release.config.json", () => {
   const rootVersion = readFileSync(join(repoRoot, "VERSION"), "utf8").trim();
   const pkgJson = JSON.parse(readFileSync(join(pluginDir, "package.json"), "utf8"));
@@ -315,7 +325,7 @@ test("PluginVersionChecker runs real git ls-remote against bare repo, caches 12h
   }
 });
 
-test("PluginVersionChecker coalesces concurrent probes, enforces 15m offline negative cooldown, self-heals corrupt JSON, and refuses symlinks", async () => {
+test("PluginVersionChecker coalesces concurrent probes, enforces 15m offline negative cooldown, self-heals corrupt JSON, and refuses symlinks", async (t) => {
   const work = mkdtempSync(join(tmpdir(), "qa-version-checker-edge-"));
   try {
     const stateFile = join(work, "plugin-update-state.json");
@@ -378,13 +388,15 @@ test("PluginVersionChecker coalesces concurrent probes, enforces 15m offline neg
     assert.equal(manualRecovered.latestStableVersion, "0.1.2");
 
     // Anti-symlink protection: replacing stateFile with a symlink never overwrites symlink target
-    const victimFile = join(work, "victim.txt");
-    writeFileSync(victimFile, "DO_NOT_TOUCH");
-    rmSync(stateFile, { force: true });
-    symlinkSync(victimFile, stateFile);
+    await t.test("stored state file symlink", async (t) => {
+      const victimFile = join(work, "victim.txt");
+      writeFileSync(victimFile, "DO_NOT_TOUCH");
+      rmSync(stateFile, { force: true });
+      if (!createFileSymlink(victimFile, stateFile)) return t.skip("Windows file symlink privileges unavailable");
 
-    await checker.check({}, { dismissVersion: "0.1.2" });
-    assert.equal(readFileSync(victimFile, "utf8"), "DO_NOT_TOUCH");
+      await checker.check({}, { dismissVersion: "0.1.2" });
+      assert.equal(readFileSync(victimFile, "utf8"), "DO_NOT_TOUCH");
+    });
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -466,7 +478,7 @@ test("Audit regressions: RC/dev currentVersion never crashes, SemVer §11 RC -> 
   }
 });
 
-test("[P1-2] & [P2-1]: PASEO_FLEET_DISABLE_UPDATE_CHECK=1 always disables probes even with custom remoteUrl/probeRemoteTags, buildGitLsRemoteEnv strips LC_ALL & preserves GIT_SSH_COMMAND, and dangling symlinks are rejected", async () => {
+test("[P1-2] & [P2-1]: PASEO_FLEET_DISABLE_UPDATE_CHECK=1 always disables probes even with custom remoteUrl/probeRemoteTags, buildGitLsRemoteEnv strips LC_ALL & preserves GIT_SSH_COMMAND, and dangling symlinks are rejected", async (t) => {
   const work = mkdtempSync(join(tmpdir(), "qa-version-check-p1-p2-"));
   const prevDisable = process.env.PASEO_FLEET_DISABLE_UPDATE_CHECK;
   try {
@@ -521,36 +533,38 @@ test("[P1-2] & [P2-1]: PASEO_FLEET_DISABLE_UPDATE_CHECK=1 always disables probes
     assert.equal("LC_ALL" in winEnv, false);
     assert.equal(winEnv.GIT_SSH_COMMAND, undefined);
 
-    // 3. [P2-1]: Dangling symlinks (where existsSync returns false!) are caught and rejected by lstatSync
-    const nonexistentVictim = join(work, "dangling-target.json");
-    const danglingStateLink = join(work, "dangling-state.json");
-    symlinkSync(nonexistentVictim, danglingStateLink);
-    assert.equal(existsSync(danglingStateLink), false, "sanity: dangling symlink has existsSync === false");
-    assert.throws(
-      () => assertSafePrivateFileTarget(danglingStateLink),
-      /Plugin update state path is unsafe/,
-    );
-
     const nonexistentDirTarget = join(work, "missing-dir-target");
     const danglingDirLink = join(work, "dangling-dir");
-    symlinkSync(nonexistentDirTarget, danglingDirLink);
+    symlinkSync(nonexistentDirTarget, danglingDirLink, process.platform === "win32" ? "junction" : "dir");
     assert.throws(
       () => assertSafePrivateFileTarget(join(danglingDirLink, "plugin-update-state.json")),
       /Plugin update state directory is unsafe/,
     );
 
-    const danglingChecker = new PluginVersionChecker({
-      currentVersion: "0.1.1",
-      stateFilePath: danglingStateLink,
-      detectInstall: async () => ({ pluginId: "paseo-fleet", installKind: "managed_git" }),
-      probeRemoteTags: async () => "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\trefs/tags/v0.1.2\n",
+    // 3. [P2-1]: Dangling symlinks (where existsSync returns false!) are caught and rejected by lstatSync
+    await t.test("dangling state file symlink", async (t) => {
+      const nonexistentVictim = join(work, "dangling-target.json");
+      const danglingStateLink = join(work, "dangling-state.json");
+      if (!createFileSymlink(nonexistentVictim, danglingStateLink)) return t.skip("Windows file symlink privileges unavailable");
+      assert.equal(existsSync(danglingStateLink), false, "sanity: dangling symlink has existsSync === false");
+      assert.throws(
+        () => assertSafePrivateFileTarget(danglingStateLink),
+        /Plugin update state path is unsafe/,
+      );
+
+      const danglingChecker = new PluginVersionChecker({
+        currentVersion: "0.1.1",
+        stateFilePath: danglingStateLink,
+        detectInstall: async () => ({ pluginId: "paseo-fleet", installKind: "managed_git" }),
+        probeRemoteTags: async () => "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\trefs/tags/v0.1.2\n",
+      });
+      await danglingChecker.check({}, { dismissVersion: "0.1.2" });
+      assert.equal(
+        existsSync(nonexistentVictim),
+        false,
+        "dangling symlink target must never be created on disk",
+      );
     });
-    await danglingChecker.check({}, { dismissVersion: "0.1.2" });
-    assert.equal(
-      existsSync(nonexistentVictim),
-      false,
-      "dangling symlink target must never be created on disk",
-    );
   } finally {
     if (prevDisable === undefined) {
       delete process.env.PASEO_FLEET_DISABLE_UPDATE_CHECK;

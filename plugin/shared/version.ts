@@ -1,7 +1,7 @@
 // Single compile-time & bundle-safe source of truth for Paseo Fleet plugin version.
 // Automatically synchronized and verified by scripts/release_tool.py via release.config.json.
 
-export const PLUGIN_VERSION = "0.1.1";
+export const PLUGIN_VERSION = "0.2.0";
 
 export const PLUGIN_REPO_HTTPS_URL = "https://github.com/Scrates1/paseo-fleet.git";
 export const PLUGIN_RELEASES_BASE_URL = "https://github.com/Scrates1/paseo-fleet/releases";

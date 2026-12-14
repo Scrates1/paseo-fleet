@@ -1,5 +1,6 @@
 import type { KitProfile } from "./kit-profile.ts";
 import { ObservationRecordSchema, sanitizeObservationRecord } from "./contracts-observation.ts";
+import { OverrideSourceSchema, ProfileOverrideValueSchema } from "./contracts-overrides.ts";
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { GIT_BRANCH_INVALID_RE, validateExtendsRepositoryUrl } from "./settings.ts";
@@ -91,6 +92,8 @@ const RoleInspectionSchema = z
     defaultAvailable: z.boolean().optional(),
     autoMatch: AutoModelMatchSchema.nullable().optional(),
     suggestedMatch: SuggestedModelMatchSchema.nullable().optional(),
+    overrideSource: OverrideSourceSchema.nullable().optional(),
+    suspendedOverride: ProfileOverrideValueSchema.nullable().optional(),
   })
   .passthrough();
 

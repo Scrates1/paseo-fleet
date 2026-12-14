@@ -11,10 +11,10 @@ import {
   sanitizeErrorMessage,
   computeProviderCatalogFingerprint,
   isModelOverrideErrorMessage,
-  mergeRoleOverrides,
+  isMirroredPinResolvingBlocker,
   validateRoleAvailability,
-  validateHostOverrides,
 } from "./hub-host-overrides.ts";
+import { buildPushOverridePayloads, enrichInspectionWithOverrides } from "./override-intents.ts";
 import { HubKitService } from "./hub-kit-service.ts";
 
 export abstract class HubHostService extends HubKitService {
@@ -149,6 +149,8 @@ export abstract class HubHostService extends HubKitService {
     if (targetServerId) {
       this.hostGenerations.set(targetServerId, this.hostGen(targetServerId) + 1);
       this.modelBlockedRevisions.delete(targetServerId);
+      this.convergeableRevisions.delete(targetServerId);
+      this.overrideStore.remove(targetServerId);
       this.store.remove(targetServerId);
     }
     return { removed: true, registrationId: input.registrationId };
@@ -160,16 +162,28 @@ export abstract class HubHostService extends HubKitService {
     const policy = await this.readPolicy();
     const kit = await this.getExpectedKit(policy);
     const startedAt = new Date().toISOString();
-    const inspection = await this.withHostClient(paseo, input.targetServerId, (api) =>
+    const rawInspection = await this.withHostClient(paseo, input.targetServerId, (api) =>
       inspectHostViaRpc(api, kit.profiles, kit.skills),
     );
-    const hardRpcBlockers = [...new Set(inspection.blockers.filter((b) => !b.autoMatch).map((b) => b.code))];
+    const overrideRecord = this.overrideStore.get(input.targetServerId);
+    const inspection = enrichInspectionWithOverrides(rawInspection, overrideRecord);
+    const hardRpcBlockers = [
+      ...new Set(
+        inspection.blockers
+          .filter((b) => !b.autoMatch && !isMirroredPinResolvingBlocker(b.profileId, inspection, overrideRecord))
+          .map((b) => b.code),
+      ),
+    ];
     const providerFingerprint = computeProviderCatalogFingerprint(inspection);
     const isModelBlocked = hardRpcBlockers.includes("MODEL_OVERRIDE_REQUIRED");
+    const hasAutoHealable = inspection.roleStatuses.some(
+      (r) => r.overrideSource === "auto" && r.defaultAvailable === true,
+    );
     const prevObs = this.store.list().find((r) => r.serverId === input.targetServerId);
     let clearStaleModelFailure = false;
     if (this.hostGen(input.targetServerId) === gen) {
       if (isModelBlocked) {
+        this.convergeableRevisions.delete(input.targetServerId);
         if (kit.sourceRevision) {
           this.modelBlockedRevisions.set(input.targetServerId, {
             targetRevision: kit.sourceRevision,
@@ -178,6 +192,11 @@ export abstract class HubHostService extends HubKitService {
         }
       } else {
         this.modelBlockedRevisions.delete(input.targetServerId);
+        if (hasAutoHealable) {
+          this.convergeableRevisions.set(input.targetServerId, providerFingerprint);
+        } else {
+          this.convergeableRevisions.delete(input.targetServerId);
+        }
         if (
           prevObs?.status === "failed" &&
           (isModelOverrideErrorMessage(prevObs.lastError) || prevObs.rpcBlockers?.includes("MODEL_OVERRIDE_REQUIRED"))
@@ -231,34 +250,55 @@ export abstract class HubHostService extends HubKitService {
       const inspection = await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills);
       const explicitOverrides = input.profileOverrides ?? {};
       const autoAdapt = input.autoAdaptModels !== false;
+      const mirroredRecord = this.overrideStore.get(input.targetServerId);
 
-      validateRoleAvailability(inspection, explicitOverrides, autoAdapt);
+      validateRoleAvailability(inspection, explicitOverrides, autoAdapt, mirroredRecord);
 
-      const effectiveOverrides = mergeRoleOverrides(inspection, explicitOverrides, autoAdapt);
-      validateHostOverrides(snapshot, inspection, effectiveOverrides, explicitOverrides);
-      const compressedPayload = buildCompressedPushPayload(snapshot, effectiveOverrides);
-      const observation = await executeHubSnapshotPush(api, this.localRpc({ serverId: input.targetServerId, gen }), {
-        targetServerId: input.targetServerId,
-        clientInstanceId: input.clientInstanceId,
-        label: input.label,
-        compressedPayload,
-        sourceRevision: snapshot.sourceRevision,
-        fallbackAnchorPath: input.fallbackAnchorPath,
-        paseoHome: inspection.paseoHome,
+      const { legacyProfileOverrides, overrideIntents, appliedOverrides } = buildPushOverridePayloads(
+        snapshot,
+        inspection,
+        explicitOverrides,
+        autoAdapt,
+        mirroredRecord,
+      );
+      const compressedPayload = buildCompressedPushPayload(snapshot, legacyProfileOverrides, {
+        overrideIntents,
       });
+      let observation;
+      try {
+        observation = await executeHubSnapshotPush(api, this.localRpc({ serverId: input.targetServerId, gen }), {
+          targetServerId: input.targetServerId,
+          clientInstanceId: input.clientInstanceId,
+          label: input.label,
+          compressedPayload,
+          sourceRevision: snapshot.sourceRevision,
+          fallbackAnchorPath: input.fallbackAnchorPath,
+          paseoHome: inspection.paseoHome,
+          onTargetOverrides: (overrideMeta) => {
+            if (this.hostGen(input.targetServerId) === gen) {
+              this.overrideStore.syncFromTarget(input.targetServerId, overrideMeta);
+            }
+          },
+        });
+      } finally {
+        this.convergeableRevisions.delete(input.targetServerId);
+      }
 
       if (observation?.status !== "failed" && !observation?.lastError) {
         this.modelBlockedRevisions.delete(input.targetServerId);
       }
 
-      const refreshedInspection = await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills).catch(
+      const rawRefreshed = await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills).catch(
         () => null,
       );
+      const refreshedInspection = rawRefreshed
+        ? enrichInspectionWithOverrides(rawRefreshed, this.overrideStore.get(input.targetServerId))
+        : null;
       const hubSource = this.sameSource(this.lastSource, snapshot) ? this.lastSource : null;
       return {
         observation,
         sourceRevision: snapshot.sourceRevision,
-        appliedOverrides: effectiveOverrides,
+        appliedOverrides,
         inspection: refreshedInspection ? { inspectedAt: new Date().toISOString(), ...refreshedInspection } : null,
         hubSource,
       };

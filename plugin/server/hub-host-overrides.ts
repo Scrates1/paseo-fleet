@@ -1,5 +1,6 @@
 import { resolveModeIdForProvider } from "../shared/remote-ops.ts";
 import type { inspectHostViaRpc } from "../shared/remote-ops.ts";
+import type { HostOverrideRecord } from "../shared/contracts-overrides.ts";
 import type { HubSnapshot } from "./hub-sync.ts";
 
 import type { KitProfile, KitProfileOverride } from "../shared/kit-profile.ts";
@@ -64,46 +65,70 @@ export function formatAutoPushError(error: unknown, fallback: string): string {
   return sanitizeErrorMessage(error, fallback);
 }
 
-export function mergeRoleOverrides(
-  inspection: {
-    roleStatuses: Array<{ id: string; state: string; defaultAvailable?: boolean }>;
-    detectedOverrides: Record<string, KitProfileOverride | null>;
-    autoMatchedOverrides: Record<string, KitProfileOverride | null>;
-  },
-  explicitOverrides: Record<string, KitProfileOverride | null>,
-  autoAdapt: boolean,
-): Record<string, KitProfileOverride | null> {
-  const clearOverrides: Record<string, null> = {};
-  for (const role of inspection.roleStatuses) {
-    if (role.state === "synced" || role.state === "drifted" || (role.state === "missing" && role.defaultAvailable)) {
-      clearOverrides[role.id] = null;
-    }
+function isOverrideValidInInspection(
+  override: KitProfileOverride,
+  expectedRole: {
+    provider: string;
+    model: string;
+    thinkingOptionId?: string | null;
+    modeId?: string | null;
+  } | undefined,
+  inspection: Awaited<ReturnType<typeof inspectHostViaRpc>>,
+): boolean {
+  const targetProvider =
+    typeof override.provider === "string" && override.provider.trim()
+      ? override.provider.trim()
+      : (expectedRole?.provider ?? "");
+  const targetModel =
+    typeof override.model === "string" && override.model.trim()
+      ? override.model.trim()
+      : (expectedRole?.model ?? "");
+  if (!targetProvider || !targetModel) return false;
+  const models = inspection.catalog[targetProvider];
+  if (!models) return false;
+  const matched = models.find((m) => m.id === targetModel);
+  if (!matched) return false;
+  const effectiveThinking =
+    override.thinkingOptionId !== undefined ? override.thinkingOptionId : (expectedRole?.thinkingOptionId ?? null);
+  if (effectiveThinking && !(matched.thinkingOptions ?? []).some((t) => t.id === effectiveThinking)) {
+    return false;
   }
-  const effective: Record<string, KitProfileOverride | null> = {
-    ...clearOverrides,
-    ...inspection.detectedOverrides,
-    ...(autoAdapt ? inspection.autoMatchedOverrides : {}),
-  };
-  for (const [roleId, patch] of Object.entries(explicitOverrides)) {
-    if (patch === null) {
-      effective[roleId] = null;
-    } else if (patch && typeof patch === "object") {
-      const isFullReplace =
-        typeof patch.provider === "string" &&
-        patch.provider.trim().length > 0 &&
-        typeof patch.model === "string" &&
-        patch.model.trim().length > 0;
-      const base = effective[roleId];
-      effective[roleId] = !isFullReplace && base && typeof base === "object" ? { ...base, ...patch } : { ...patch };
-    }
+  const providerMeta = (inspection.providers ?? []).find((p) => p.id === targetProvider);
+  const providerModes = providerMeta?.modes ?? [];
+  const effectiveMode = override.modeId !== undefined ? override.modeId : (expectedRole?.modeId ?? null);
+  if (effectiveMode && providerModes.length > 0 && !providerModes.some((m) => m.id === effectiveMode)) {
+    return false;
   }
-  return effective;
+  return true;
+}
+
+export function isMirroredPinResolvingBlocker(
+  profileId: string,
+  inspection: Awaited<ReturnType<typeof inspectHostViaRpc>>,
+  mirroredHostRecord?: HostOverrideRecord | null,
+): boolean {
+  if (!mirroredHostRecord?.authoritative) return false;
+  const entry = mirroredHostRecord.roles[profileId];
+  if (!entry || (entry.source !== "explicit" && entry.source !== "legacy") || !entry.override) {
+    return false;
+  }
+  const role = inspection.roleStatuses.find((r) => r.id === profileId);
+  const expectedRole = role
+    ? {
+        provider: role.expectedProvider,
+        model: role.expectedModel,
+        thinkingOptionId: role.expectedThinking,
+        modeId: role.expectedModeId,
+      }
+    : undefined;
+  return isOverrideValidInInspection(entry.override, expectedRole, inspection);
 }
 
 export function validateRoleAvailability(
   inspection: Awaited<ReturnType<typeof inspectHostViaRpc>>,
   explicitOverrides: Record<string, KitProfileOverride | null>,
   autoAdapt: boolean,
+  mirroredHostRecord?: HostOverrideRecord | null,
 ) {
   // Guard explicit null reset when default model is unavailable on this host.
   for (const role of inspection.roleStatuses) {
@@ -112,10 +137,16 @@ export function validateRoleAvailability(
     }
   }
 
-  // Reject only if a role has NO available model at all and no explicit override was provided.
+  // Reject only if a role has NO available model at all and no explicit/mirrored override resolves it.
   const unresolvable = inspection.blockers.filter((b) => {
     if (explicitOverrides[b.profileId]?.model) return false;
     if (autoAdapt && b.autoMatch?.model) return false;
+    if (
+      explicitOverrides[b.profileId] !== null &&
+      isMirroredPinResolvingBlocker(b.profileId, inspection, mirroredHostRecord)
+    ) {
+      return false;
+    }
     return true;
   });
   if (unresolvable.length > 0) {

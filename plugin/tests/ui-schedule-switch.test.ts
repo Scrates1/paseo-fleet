@@ -8175,3 +8175,103 @@ test('Holistic audit regressions [P0-1], [P1-1], [P1-2], [P1-4] & [P2-2]: rpc/po
     (globalThis as any).__uiHook.rpcIdentity = prevRpcIdentity;
   }
 });
+
+test('Override provenance UI: isRoleFollowingDefault, auto-heal baseline draft, stateless provenance badges & 1-click Follow Kit default (0 hooks, 0 CJK in en)', async () => {
+  const { isRoleFollowingDefault } = await import('../client/role-edit-model.ts');
+  const { baselineHostDraftForRole, initialHostDraftForRole } = await import('../client/role-hosts-section.tsx');
+  const {
+    DeviceFollowDefaultStrip,
+    OverrideProvenanceBadges,
+    RoleHostFollowDefaultStrip,
+  } = await import('../client/role-override-badges.tsx');
+
+  const baseRole = {
+    id: 'r1',
+    name: 'Worker',
+    expectedProvider: 'antigravity',
+    expectedModel: 'gemini-4-neon',
+    expectedThinking: 'high',
+    installed: true,
+    actualProvider: 'codex',
+    actualModel: 'gpt-6.1-sol',
+    actualThinking: 'high',
+    state: 'adapted' as const,
+    defaultAvailable: true,
+  };
+
+  assert.equal(isRoleFollowingDefault({ ...baseRole, overrideSource: 'auto' }), true);
+  assert.equal(isRoleFollowingDefault({ ...baseRole, overrideSource: null }), true);
+  assert.equal(isRoleFollowingDefault({ ...baseRole, overrideSource: 'legacy' }), false);
+  assert.equal(isRoleFollowingDefault({ ...baseRole, overrideSource: 'explicit' }), false);
+  assert.equal(
+    isRoleFollowingDefault({
+      ...baseRole,
+      state: 'synced',
+      overrideSource: 'explicit',
+      suspendedOverride: { provider: 'codex', model: 'old' },
+    }),
+    false,
+    'suspendedOverride must NOT emit automatic null on default change',
+  );
+
+  const autoHost = makeHostModel({
+    serverId: 'srv_auto',
+    label: 'auto-host',
+    online: true,
+    catalog: { antigravity: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', thinkingOptions: [] }] },
+    providers: [{ id: 'antigravity', label: 'Antigravity', available: true, status: 'ready', enabled: true, defaultModeId: null, modes: [], modelCount: 1 }],
+    roleStatuses: [{ ...baseRole, overrideSource: 'auto', defaultAvailable: true }],
+  });
+  const kitRole = { id: 'r1', name: 'Worker', provider: 'antigravity', model: 'gemini-4-neon' };
+  assert.deepEqual(baselineHostDraftForRole(autoHost, kitRole), { mode: 'default' });
+  assert.deepEqual(initialHostDraftForRole(autoHost, kitRole), { mode: 'default' });
+
+  const tEn = createStaticTranslator('en');
+  const badgeText = textOf(
+    render(OverrideProvenanceBadges, {
+      role: { ...baseRole, overrideSource: 'legacy', suspendedOverride: { provider: 'codex', model: 'old' } },
+      t: tEn,
+      colors: FALLBACK_COLORS,
+    }),
+  );
+  assert.match(badgeText, /Legacy override/);
+  assert.match(badgeText, /Suspended pin/);
+  assert.doesNotMatch(badgeText, /[\u4e00-\u9fff]/);
+
+  let unpinned = false;
+  const deviceStripTree = render(DeviceFollowDefaultStrip, {
+    role: { ...baseRole, overrideSource: 'legacy' },
+    canRestoreDefault: true,
+    expanded: false,
+    disabled: false,
+    compact: false,
+    t: tEn,
+    colors: FALLBACK_COLORS,
+    onFollowDefault: () => {
+      unpinned = true;
+    },
+  });
+  const followBtn = collect(deviceStripTree, (el) => el.type === 'Pressable')[0];
+  assert.ok(followBtn);
+  followBtn.props.onPress();
+  assert.equal(unpinned, true);
+
+  let hostUnpinned = false;
+  const hostStripTree = render(RoleHostFollowDefaultStrip, {
+    role: { ...baseRole, overrideSource: 'legacy' },
+    editableHost: true,
+    defaultAvailable: true,
+    draftMode: 'custom',
+    compact: false,
+    hostLabel: 'node-1',
+    t: tEn,
+    colors: FALLBACK_COLORS,
+    onFollowDefault: () => {
+      hostUnpinned = true;
+    },
+  });
+  const hostFollowBtn = collect(hostStripTree, (el) => el.type === 'Pressable')[0];
+  assert.ok(hostFollowBtn);
+  hostFollowBtn.props.onPress();
+  assert.equal(hostUnpinned, true);
+});

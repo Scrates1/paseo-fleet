@@ -1,3 +1,6 @@
+import type { KitProfileOverride } from "./kit-profile.ts";
+import type { OverrideSource } from "./contracts-overrides.ts";
+
 export interface AutoModelMatch {
   provider: string;
   model: string;
@@ -30,6 +33,8 @@ export interface RoleInspection {
   defaultAvailable?: boolean;
   autoMatch?: AutoModelMatch | null;
   suggestedMatch?: SuggestedModelMatch | null;
+  overrideSource?: OverrideSource | null;
+  suspendedOverride?: KitProfileOverride | null;
   [key: string]: unknown;
 }
 

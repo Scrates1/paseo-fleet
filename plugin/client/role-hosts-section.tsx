@@ -21,9 +21,13 @@ import {
   ActionButton,
   HairlineList,
   InlineBanner,
-  QuietTag,
   SectionHeader,
 } from "./ui-primitives.tsx";
+import {
+  RoleHostFollowDefaultStrip,
+  RoleHostOtherBlockedNotice,
+  RoleHostRowTags,
+} from "./role-override-badges.tsx";
 
 export type HostOverrideDraft =
   | { mode: "default" }
@@ -70,7 +74,8 @@ export function baselineHostDraftForRole(
   role: KitProfile,
 ): HostOverrideDraft {
   const rs = hostModel.live?.roleStatuses?.find((r) => r.id === role.id);
-  if (rs && rs.state === "adapted" && rs.actualProvider && rs.actualModel) {
+  const autoHealable = rs?.overrideSource === "auto" && rs.defaultAvailable === true;
+  if (rs && rs.state === "adapted" && !autoHealable && rs.actualProvider && rs.actualModel) {
     return {
       mode: "custom",
       config: {
@@ -91,7 +96,8 @@ export function initialHostDraftForRole(
   const rs = hostModel.live?.roleStatuses?.find((r) => r.id === role.id);
   const hostCatalog = buildHostProviderCatalog(hostModel.live);
   const readySet = new Set(hostCatalog.providers.map((p) => p.id));
-  if (rs && rs.state === "adapted" && rs.actualProvider && rs.actualModel) {
+  const autoHealable = rs?.overrideSource === "auto" && rs.defaultAvailable === true;
+  if (rs && rs.state === "adapted" && !autoHealable && rs.actualProvider && rs.actualModel) {
     return {
       mode: "custom",
       config: {
@@ -437,10 +443,7 @@ export function RoleHostsSection({
                   >
                     {m.host.label}
                   </Text>
-                  {m.host.isSelf && <QuietTag text={t("devices.selfBadge")} colors={colors} />}
-                  {isDirtyHost && (
-                    <QuietTag text={t("common.pendingApply")} tone="accent" colors={colors} />
-                  )}
+                  <RoleHostRowTags isSelf={m.host.isSelf} isDirty={isDirtyHost} role={rs} t={t} colors={colors} />
                 </View>
                 <View
                   style={{
@@ -474,6 +477,18 @@ export function RoleHostsSection({
                   )}
                 </View>
               </Pressable>
+
+              <RoleHostFollowDefaultStrip
+                role={rs}
+                editableHost={editableHost}
+                defaultAvailable={defaultAvailOnHost}
+                draftMode={draft.mode}
+                compact={compact}
+                hostLabel={m.host.label}
+                t={t}
+                colors={colors}
+                onFollowDefault={() => onSelectDefaultMode(sid)}
+              />
 
               {expanded && (
                 <View
@@ -674,46 +689,16 @@ export function RoleHostsSection({
                     </>
                   ) : null}
 
-                  {otherBlockedRoles.length > 0 && (
-                    <View
-                      style={{
-                        paddingHorizontal: compact ? 12 : 14,
-                        paddingTop: 8,
-                      }}
-                    >
-                      <InlineBanner
-                        tone="warning"
-                        message={t("roleEdit.hostOtherBlockedNotice", {
-                          count: otherBlockedRoles.length,
-                        })}
-                        colors={colors}
-                        actions={
-                          <>
-                            {allOthersHaveSuggestion && onAutoFillOthersAndApply && (
-                              <ActionButton
-                                label={t("roleEdit.autoFillOthersAndApply", {
-                                  count: otherBlockedRoles.length,
-                                })}
-                                variant="primary"
-                                size="sm"
-                                onPress={() => onAutoFillOthersAndApply(sid, otherBlockedRoles)}
-                                colors={colors}
-                              />
-                            )}
-                            {onOpenDeviceManage && (
-                              <ActionButton
-                                label={t("roleEdit.configureAllOnDevice")}
-                                variant="secondary"
-                                size="sm"
-                                onPress={() => onOpenDeviceManage(sid)}
-                                colors={colors}
-                              />
-                            )}
-                          </>
-                        }
-                      />
-                    </View>
-                  )}
+                  <RoleHostOtherBlockedNotice
+                    otherBlockedRoles={otherBlockedRoles}
+                    allOthersHaveSuggestion={allOthersHaveSuggestion}
+                    compact={compact}
+                    serverId={sid}
+                    t={t}
+                    colors={colors}
+                    onAutoFillOthersAndApply={onAutoFillOthersAndApply}
+                    onOpenDeviceManage={onOpenDeviceManage}
+                  />
                 </View>
               )}
             </View>

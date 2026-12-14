@@ -167,12 +167,17 @@ export function readSnapshotFromCheckout(
 export function buildCompressedPushPayload(
   snapshot: HubSnapshot,
   profileOverrides?: Record<string, unknown>,
+  options?: { overrideIntents?: object },
 ): Uint8Array {
-  const raw = JSON.stringify({
+  const payload: Record<string, unknown> = {
     sync_py: snapshot.syncPy,
     bundle: snapshot.bundle,
     profile_overrides: profileOverrides ?? {},
-  });
+  };
+  if (options?.overrideIntents) {
+    payload.override_intents = options.overrideIntents;
+  }
+  const raw = JSON.stringify(payload);
   return new Uint8Array(gzipSync(Buffer.from(raw, "utf8"), { level: 9 }));
 }
 

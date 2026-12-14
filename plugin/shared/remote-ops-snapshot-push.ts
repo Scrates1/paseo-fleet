@@ -16,6 +16,7 @@ export interface PushOperationInput {
   readyAttempts?: number;
   pollAttempts?: number;
   sleep?: (ms: number) => Promise<void>;
+  onTargetOverrides?: (overrideMeta: Record<string, unknown>) => void;
 }
 
 function pushObservation(value: unknown, input: PushOperationInput) {
@@ -151,7 +152,17 @@ export async function executeHubSnapshotPush(api: RemoteApi, rpc: Rpc, input: Pu
       }
       if (!payload) throw Error("Remote push result timeout");
       const summary = pushObservation(payload, input);
-      return leased(() => rpc(c.observationRecordRpc, summary));
+      const recorded = await leased(() => rpc(c.observationRecordRpc, summary));
+      if (summary.status === "applied" || summary.status === "unchanged") {
+        const rawMeta =
+          payload && typeof payload === "object" && !Array.isArray(payload)
+            ? (payload as Record<string, unknown>).override_meta
+            : undefined;
+        if (rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta)) {
+          input.onTargetOverrides?.(rawMeta as Record<string, unknown>);
+        }
+      }
+      return recorded;
     },
   );
 }

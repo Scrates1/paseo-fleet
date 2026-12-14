@@ -1,7 +1,7 @@
 import type { PluginHandlerContext, PluginSettings } from "@getpaseo/plugin/server";
 import type * as c from "../shared/contracts.ts";
 import type { PolicySchema } from "../shared/settings.ts";
-import type { EnrollmentLeaseCoordinator, ObservationStore } from "./coordinator.ts";
+import type { EnrollmentLeaseCoordinator, HostOverrideStore, ObservationStore } from "./coordinator.ts";
 import type {
   FetchHubSnapshotOptions,
   GitWriteProbeResult,
@@ -48,6 +48,7 @@ export interface HubSourceSummary {
 export interface HubManagerDeps {
   leases: EnrollmentLeaseCoordinator;
   store: ObservationStore;
+  overrideStore?: HostOverrideStore;
   settings: PluginSettings<typeof PolicySchema>;
   fetchSnapshot?: (options: FetchHubSnapshotOptions) => Promise<HubSnapshot>;
   probeWriteAccess?: (options: ProbeGitWriteAccessOptions) => Promise<GitWriteProbeResult>;

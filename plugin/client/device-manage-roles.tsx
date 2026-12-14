@@ -9,6 +9,11 @@ import type { HostViewModel } from "./fleet-model.ts";
 import type { TranslateFn } from "./i18n.ts";
 import type { ModelProviderCatalog } from "./model-config-form.tsx";
 import { ModelConfigForm, type ModelConfigValue } from "./model-config-form.tsx";
+import {
+  DeviceFollowDefaultStrip,
+  OverrideProvenanceBadges,
+  SuspendedPinNotice,
+} from "./role-override-badges.tsx";
 import { ActionButton, HairlineList, StatusIndicator } from "./ui-primitives.tsx";
 
 interface DeviceRoleFieldsProps {
@@ -89,6 +94,8 @@ function DeviceRoleFields({
           />
         )}
       </View>
+
+      <SuspendedPinNotice role={role} compact={compact} t={t} colors={colors} />
 
       {hostCatalog.providers.length === 0 ? (
         <Text
@@ -175,9 +182,12 @@ function DeviceRoleToggle({
       })}
     >
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "600", color: colors.foreground }}>
-          {role.name}
-        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "600", color: colors.foreground }}>
+            {role.name}
+          </Text>
+          <OverrideProvenanceBadges role={role} t={t} colors={colors} />
+        </View>
         <Text numberOfLines={1} style={{ fontSize: 12, color: colors.foregroundMuted }}>
           {rowSummaryLine}
         </Text>
@@ -270,6 +280,17 @@ function DeviceRoleRow({
           stateLabel,
           stateTone,
         }}
+      />
+
+      <DeviceFollowDefaultStrip
+        role={role}
+        canRestoreDefault={Boolean(canRestoreDefault)}
+        expanded={expanded}
+        disabled={hostLocked}
+        compact={compact}
+        t={t}
+        colors={colors}
+        onFollowDefault={() => onStageRestoreRoleDefault(role.id)}
       />
 
       {expanded && (

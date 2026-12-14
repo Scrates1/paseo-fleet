@@ -14,6 +14,15 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { sanitizeObservationRecord, type ObservationRecord, type Operation } from "../shared/contracts.ts";
+import {
+  sanitizeHostOverrideRecord,
+  sanitizeHostOverrideRoles,
+  type HostOverrideRecord,
+  type HostRoleOverrideEntry,
+} from "../shared/contracts-overrides.ts";
+import { writeTextFileAtomicSync } from "./atomic-fs.ts";
+
+export type { HostOverrideRecord, HostRoleOverrideEntry };
 
 export interface Claim {
   targetServerId: string;
@@ -255,6 +264,116 @@ export class ObservationStore {
   }
 
   list(): ObservationRecord[] {
+    return structuredClone([...this.records.values()]);
+  }
+}
+
+const OVERRIDE_SERVER_ID_RE = /^[\w.-]{1,128}$/;
+
+function isEnoentError(err: unknown): boolean {
+  return Boolean(err && typeof err === "object" && (err as { code?: unknown }).code === "ENOENT");
+}
+
+function assertOverrideStorePathSafe(filePath: string): void {
+  const parent = dirname(filePath);
+  try {
+    const parentStat = lstatSync(parent);
+    if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
+      throw Error("Refusing symlink or non-directory host override store parent");
+    }
+  } catch (err: unknown) {
+    if (!isEnoentError(err)) throw err;
+  }
+  try {
+    const fileStat = lstatSync(filePath);
+    if (fileStat.isSymbolicLink()) {
+      throw Error("Refusing symlink host override store path");
+    }
+  } catch (err: unknown) {
+    if (!isEnoentError(err)) throw err;
+  }
+}
+
+export class HostOverrideStore {
+  private records = new Map<string, HostOverrideRecord>();
+  private readonly path: string | null;
+
+  constructor(path: string | null = join(homedir(), ".paseo-shared/host-overrides.json")) {
+    this.path = path;
+    if (!path) return;
+    assertOverrideStorePathSafe(path);
+    let raw: string;
+    try {
+      raw = readFileSync(path, "utf8");
+    } catch (err: unknown) {
+      if (isEnoentError(err)) return;
+      throw err;
+    }
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        throw Error("Host override store JSON must be an array");
+      }
+      for (const item of parsed) {
+        const safe = sanitizeHostOverrideRecord(item);
+        this.records.set(safe.serverId, safe);
+      }
+    } catch (err: unknown) {
+      this.records.clear();
+      const backupPath = `${path}.corrupt.${Date.now()}`;
+      try {
+        renameSync(path, backupPath);
+      } catch {
+        // Best-effort backup; continue with clean in-memory state.
+      }
+      console.warn(
+        `[paseo-shared] Corrupt host override store backed up to ${backupPath}; starting clean (${err instanceof Error ? err.message : String(err)})`,
+      );
+    }
+  }
+
+  private persist(next: Map<string, HostOverrideRecord>): void {
+    if (!this.path) return;
+    assertOverrideStorePathSafe(this.path);
+    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
+    assertOverrideStorePathSafe(this.path);
+    const payload = JSON.stringify([...next.values()], null, 2) + "\n";
+    writeTextFileAtomicSync(this.path, payload, 0o600);
+  }
+
+  get(serverId: string): HostOverrideRecord | null {
+    const found = this.records.get(serverId);
+    return found ? structuredClone(found) : null;
+  }
+
+  syncFromTarget(serverId: string, overrideMeta: Record<string, unknown>): HostOverrideRecord {
+    if (typeof serverId !== "string" || !OVERRIDE_SERVER_ID_RE.test(serverId)) {
+      throw Error("Invalid host override serverId");
+    }
+    const roles = sanitizeHostOverrideRoles(overrideMeta);
+    const record: HostOverrideRecord = {
+      serverId,
+      authoritative: true,
+      updatedAt: new Date().toISOString(),
+      roles,
+    };
+    const next = new Map(this.records);
+    next.set(serverId, record);
+    this.persist(next);
+    this.records = next;
+    return structuredClone(record);
+  }
+
+  remove(serverId: string): boolean {
+    if (!this.records.has(serverId)) return false;
+    const next = new Map(this.records);
+    next.delete(serverId);
+    this.persist(next);
+    this.records = next;
+    return true;
+  }
+
+  list(): HostOverrideRecord[] {
     return structuredClone([...this.records.values()]);
   }
 }

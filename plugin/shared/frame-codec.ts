@@ -370,7 +370,14 @@ def run_push():
    host=dict(stored);host['expected_server_id']=exp
    if o.get('paseoHome') and not host.get('paseo_home'): host['paseo_home']=o['paseoHome']
    if o.get('paseoCli') and not host.get('paseo_cli'): host['paseo_cli']=o['paseoCli']
-   ov=merge_overrides(host.get('profile_overrides'),payload.get('profile_overrides'),vids)
+   ov=None;summary=None
+   fn=getattr(sm,'resolve_host_overrides',None)
+   if fn and isinstance(payload.get('override_intents'),dict):
+    ov,meta,summary=fn(host,payload,vids)
+    if meta: host['profile_override_meta']=meta
+    else: host.pop('profile_override_meta',None)
+   else:
+    ov=merge_overrides(host.get('profile_overrides'),payload.get('profile_overrides'),vids)
    if ov: host['profile_overrides']=ov
    else: host.pop('profile_overrides',None)
    res=sm.install(bundle,host,apply=True)
@@ -381,6 +388,7 @@ def run_push():
    st_val=res.get('status','applied')
    sm.atomic_write(state/'last-run.json',sm.json_bytes({'status':st_val,'started_at':now,'source_revision':rev,'digest':dig,'mode':'hub_push'}),mode=0o600)
    out={'status':st_val,'digest':dig,'installed_digest':dig,'source_revision':rev,'target_revision':rev,'last_sync_at':now,'last_sync_status':st_val,'server_id':rt.get('serverId') or exp,'runtime':rt,'sync_mode':'hub_push','blockers':[]}
+   if summary is not None: out['override_meta']=summary
  emit(out)
 
 try: run_push()

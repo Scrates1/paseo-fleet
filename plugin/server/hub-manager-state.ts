@@ -4,6 +4,7 @@ import * as c from "../shared/contracts.ts";
 import { DEFAULT_SHARED_PROFILES } from "../shared/manifest.ts";
 import { isRepositoryConfigured, PolicySchema } from "../shared/settings.ts";
 import type { EnrollmentPolicy } from "../shared/settings.ts";
+import { HostOverrideStore } from "./coordinator.ts";
 import type { EnrollmentLeaseCoordinator, ObservationStore } from "./coordinator.ts";
 import {
   clearHubSnapshotCache,
@@ -43,6 +44,7 @@ export abstract class HubManagerState {
 
   private readonly leases: EnrollmentLeaseCoordinator;
   protected readonly store: ObservationStore;
+  protected readonly overrideStore: HostOverrideStore;
   private readonly settings: PluginSettings<typeof PolicySchema>;
   private readonly fetchSnapshotFn: (options: FetchHubSnapshotOptions) => Promise<HubSnapshot>;
   private readonly probeWriteAccessFn: (options: ProbeGitWriteAccessOptions) => Promise<GitWriteProbeResult>;
@@ -79,6 +81,7 @@ export abstract class HubManagerState {
   protected disposed = false;
   protected hostGenerations = new Map<string, number>();
   protected modelBlockedRevisions = new Map<string, { targetRevision: string; providerFingerprint: string | null }>();
+  protected convergeableRevisions = new Map<string, string>();
   protected pendingAutoAlignRegs = new Map<string, number>();
   protected autoAlignInFlight = new Set<string>();
   protected autoAlignPromises = new Set<Promise<void>>();
@@ -90,6 +93,7 @@ export abstract class HubManagerState {
   constructor(deps: HubManagerDeps) {
     this.leases = deps.leases;
     this.store = deps.store;
+    this.overrideStore = deps.overrideStore ?? new HostOverrideStore(null);
     this.settings = deps.settings;
     this.fetchSnapshotFn = deps.fetchSnapshot ?? fetchHubSnapshot;
     this.probeWriteAccessFn = deps.probeWriteAccess ?? probeGitWriteAccess;
@@ -366,6 +370,7 @@ export abstract class HubManagerState {
     this.capturedPaseo = null;
     this.pendingAutoAlignRegs.clear();
     this.modelBlockedRevisions.clear();
+    this.convergeableRevisions.clear();
     this.writeProbeMemory.clear();
     this.prewarmInFlight.clear();
     this.prewarmFailCooldown.clear();

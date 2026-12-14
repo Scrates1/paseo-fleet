@@ -1,14 +1,15 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { policySettings } from "./shared/settings.ts";
 import * as c from "./shared/contracts.ts";
-import { EnrollmentLeaseCoordinator, ObservationStore } from "./server/coordinator.ts";
+import { EnrollmentLeaseCoordinator, HostOverrideStore, ObservationStore } from "./server/coordinator.ts";
 import { HubManager } from "./server/hub-manager.ts";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(policySettings);
   const leases = new EnrollmentLeaseCoordinator();
   const store = new ObservationStore();
-  const hub = new HubManager({ leases, store, settings });
+  const overrideStore = new HostOverrideStore();
+  const hub = new HubManager({ leases, store, overrideStore, settings });
   const cleanups: Array<() => void> = [];
 
   if (typeof server.addHook === "function") {

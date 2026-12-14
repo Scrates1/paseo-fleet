@@ -250,7 +250,9 @@ export class HubManager extends HubHostService {
         continue;
       }
       const obs = obsById.get(h.serverId);
+      const needsAutoHeal = this.convergeableRevisions.has(h.serverId);
       if (
+        !needsAutoHeal &&
         obs?.sourceRevision === snapshot.sourceRevision &&
         !obs?.lastError &&
         obs?.status !== "failed" &&

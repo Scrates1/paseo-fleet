@@ -1,4 +1,5 @@
 import type { KitProfileOverride } from "../shared/kit-profile.ts";
+import type { RoleInspection } from "../shared/remote-ops.ts";
 import type { HostViewModel } from "./fleet-model.ts";
 import type { TranslateFn } from "./i18n.ts";
 import {
@@ -49,6 +50,16 @@ export function stripTransientOrigin(profile: KitProfile): KitProfile {
   return copy;
 }
 
+export function isRoleFollowingDefault(rs: RoleInspection | undefined): boolean {
+  if (!rs) return true;
+  const hasPinnedOverride =
+    rs.overrideSource === "explicit" ||
+    rs.overrideSource === "legacy" ||
+    Boolean(rs.suspendedOverride);
+  if (hasPinnedOverride) return false;
+  return rs.state !== "adapted" || rs.overrideSource === "auto" || rs.overrideSource === null;
+}
+
 export function buildRolePushTargets({
   existingRole,
   needsGit,
@@ -90,7 +101,7 @@ export function buildRolePushTargets({
         let overridePatch: Record<string, KitProfileOverride | null> | undefined;
         if (defaultModelChanged && existingRole) {
           const rs = m.live?.roleStatuses?.find((r) => r.id === existingRole.id);
-          const wasFollowingDefault = !rs || rs.state !== "adapted";
+          const wasFollowingDefault = isRoleFollowingDefault(rs);
           if (wasFollowingDefault && isModelConfigAvailableOnHost(targetRole, m.live)) {
             overridePatch = { [targetRole.id]: null };
           }

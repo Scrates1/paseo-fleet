@@ -189,9 +189,13 @@ export function describeDeviceRole({
       )}`
     : `${provDisplay} · ${modelDisplay}`;
 
+  const hasStoredPin =
+    role.overrideSource === "explicit" ||
+    role.overrideSource === "legacy" ||
+    Boolean(role.suspendedOverride);
   const canRestoreDefault =
     online &&
-    (role.state === "adapted" || role.state === "drifted") &&
+    (role.state === "adapted" || role.state === "drifted" || hasStoredPin) &&
     role.defaultAvailable &&
     pending !== null;
   return {

@@ -5,8 +5,8 @@ import { contractIdSchema } from "./contracts-push-shared.ts";
 const utc = z.string().max(35).regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|\+00:00)$/)
   .refine(value => z.iso.datetime().safeParse(value.replace(/\+00:00$/, "Z")).success).nullable();
 const poolSchema = z.strictObject({
-  source: z.enum(["antigravity", "codex", "gemini", "openai", "google"]),
-  pool: z.enum(["gemini", "3p", "codex", "openai", "google"]),
+  source: z.enum(["antigravity", "codex", "gemini", "openai", "google", "deepseek"]),
+  pool: z.enum(["gemini", "3p", "codex", "openai", "google", "deepseek"]),
   state: z.enum(["available", "exhausted", "unknown"]),
   fetchedAt: utc,
   expiresAt: utc,
@@ -16,7 +16,7 @@ const poolSchema = z.strictObject({
 
 export const quotaProjection = z.strictObject({
   version: z.literal(1),
-  pools: z.array(poolSchema).max(6).refine(rows =>
+  pools: z.array(poolSchema).max(7).refine(rows =>
     new Set(rows.map(row => row.source + "/" + row.pool)).size === rows.length),
 });
 export type QuotaPool = z.infer<typeof poolSchema>;

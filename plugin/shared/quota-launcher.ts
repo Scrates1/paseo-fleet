@@ -1,7 +1,7 @@
 // Only the daemon's own home determines the script path. The mounted prompt
 // supplies expected values for comparison only. Never relay provider diagnostics.
 export const quotaSource = String.raw`
-import subprocess,shutil
+import datetime,subprocess,shutil
 
 def require(ok):
  if not ok: raise ValueError()
@@ -44,14 +44,20 @@ def read_status():
  data=call([sys.executable,'-ISB','-c',run,str(script.parent),str(script),*args],60)
  require(not pending.exists() and json.loads(checked(marker).read_text(encoding='utf-8'))==record)
  require(set(data)=={'version','pools'} and type(data['version'])==int and data['version']==1)
- require(isinstance(data['pools'],list) and len(data['pools'])<=6)
+ require(isinstance(data['pools'],list) and len(data['pools'])<=7)
+ seen=set()
  for row in data['pools']:
   require(set(row)=={'source','pool','state','fetchedAt','expiresAt'})
-  require(row['source'] in ('antigravity','codex','openai','gemini','google'))
+  require(row['source'] in ('antigravity','codex','openai','gemini','google','deepseek'))
   require(row['pool'] in ('gemini','3p') if row['source']=='antigravity' else row['pool']==row['source'])
+  pair=(row['source'],row['pool'])
+  require(pair not in seen)
+  seen.add(pair)
   require(row['state'] in ('unknown','exhausted','available'))
   for key in ('fetchedAt','expiresAt'):
-   require(row[key] is None or re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|\+00:00)',row[key]))
+   if row[key] is None: continue
+   require(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|\+00:00)',row[key],re.ASCII))
+   datetime.datetime.fromisoformat(row[key][:19])
  return {'serverId':status['serverId'],'projection':data}
 
 try: payload=read_status()

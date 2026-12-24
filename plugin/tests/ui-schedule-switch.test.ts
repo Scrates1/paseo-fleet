@@ -470,7 +470,7 @@ test('Dispatch priorities offer only eligible IDs, support compact navigation, u
     };
     press('Dispatch priorities');
     const initial = textOf(render(Harness));
-    assert.match(initial, /DeepSeek Flash · high .*pending integration/);
+    assert.match(initial, /DeepSeek Flash · high .*automatic dispatch disabled/);
     press('Clear preference');
     assert.deepEqual(settingsState.values, { preferDeepSeekFlashHigh: false });
     assert.match(textOf(render(Harness)), /preference off/);
@@ -9077,4 +9077,68 @@ test('role editor fallback skips pending default models while leaving them in th
   assert.equal(draft.mode, 'custom');
   assert.equal(draft.config.model, 'gpt-4');
   assert.equal(catalog.openai.length, 2);
+});
+
+test('DeepSeek catalog readiness is exact and independent of the device balance and dispatch', async (ctx) => {
+  const { DeviceQuota, useDeviceQuota } = await import('../client/device-quota.tsx');
+  states = [];
+  expectedHookOrder = null;
+  ctx.after(() => { states = []; expectedHookOrder = null; });
+  const serverId = 'sample';
+  const provider = { id: 'deepseek', enabled: true, available: true, status: 'ready' };
+  const flash = { id: 'deepseek-flash', thinkingOptions: [{ id: 'high' }] };
+  const model = makeHostModel({
+    serverId, label: serverId, providers: [{ ...provider, id: 'openai' }, provider],
+    catalog: { openai: [flash], deepseek: [flash] },
+  });
+  const row = {
+    source: 'deepseek', pool: 'deepseek', state: 'available',
+    fetchedAt: new Date(Date.now() - 60000).toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString(),
+  };
+  let pools: unknown[] = [row];
+  const inputs: unknown[] = [];
+  const rpc: import('../shared/remote-api.ts').Rpc = async (contract, input) => {
+    inputs.push(input);
+    return contract.output.parse({ serverId, projection: { version: 1, pools } });
+  };
+  let quota!: ReturnType<typeof useDeviceQuota>;
+  function draw(locale: 'en' | 'zh-CN' = 'en') {
+    return textOf(render(() => {
+      quota = useDeviceQuota({ model, rpc });
+      return DeviceQuota({ quota, t: createStaticTranslator(locale), colors: FALLBACK_COLORS, locked: false });
+    })).replace(/\s+/g, ' ');
+  }
+  assert.match(draw(), /deepseek\/deepseek-flash · high Ready .*Neither authorizes automatic dispatch.*DeepSeek balance Unknown/);
+  expectedHookOrder = [...hookOrderLog];
+  assert.deepEqual(inputs, []);
+  await quota.read(false);
+  assert.match(draw('zh-CN'), /已就绪 .*均不授权.*自动派单.*DeepSeek 余额 可用 获取时间 .*过期时间/);
+  model.live.providers = [{ ...provider, id: 'openai' }];
+  assert.match(draw(), /Not ready .*DeepSeek balance Available/);
+  model.live.providers = [provider];
+  for (const candidate of [{ ...flash, id: 'flash' }, { ...flash, thinkingOptions: [{ id: 'medium' }] }]) {
+    model.live.catalog.deepseek = [candidate];
+    assert.match(draw(), /Not ready .*DeepSeek balance Available/);
+  }
+  model.live.catalog.deepseek = [flash];
+  model.live.refreshOutcome = 'timeout';
+  assert.match(draw(), /high Unknown/);
+  delete model.live.refreshOutcome;
+  pools = [{ ...row, state: 'exhausted' }];
+  const refresh = quota.read(true);
+  assert.doesNotMatch(draw(), /balance Available/);
+  await refresh;
+  assert.match(draw(), /high Ready .*DeepSeek balance Exhausted/);
+  assert.deepEqual(inputs, [{ targetServerId: serverId, refresh: false }, { targetServerId: serverId, refresh: true }]);
+  for (pools of [[], [{ ...row, expiresAt: row.fetchedAt }], [{ ...row, state: 'unknown', fetchedAt: null, expiresAt: null }],
+    [{ ...row, account: 'private' }], [row, row]]) {
+    await quota.read(true);
+    assert.match(draw(), /high Ready .*DeepSeek balance Unknown/);
+  }
+  pools = [row];
+  await quota.read(false);
+  assert.match(draw(), /balance Available/);
+  model.online = false;
+  assert.match(draw(), /high Unknown .*DeepSeek balance Unknown/);
+  assert.equal(quota.enabled, false);
 });

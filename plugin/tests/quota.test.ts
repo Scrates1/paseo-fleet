@@ -19,6 +19,34 @@ const row = {
   fetchedAt: "2026-12-01T00:00:00.000000+00:00", expiresAt: "2026-12-02T00:00:00Z",
 };
 const projection = { version: 1, pools: [row] };
+const deepseek = { ...row, source: "deepseek", pool: "deepseek", state: "available" };
+const legacy = [
+  row, { ...row, pool: "3p" },
+  ...["codex", "openai", "gemini", "google"].map(source => ({ ...row, source, pool: source })),
+];
+const seven = { version: 1, pools: [...legacy, deepseek] };
+const invalid = [
+  { ...seven, pools: [...seven.pools, deepseek] },
+  { ...seven, pools: [deepseek, deepseek] },
+  { ...seven, account: "extra" },
+  ...[{ source: "openai" }, { pool: "codex" }, { source: "antigravity" }, { state: "ready" },
+    { expiresAt: "2026-02-31T00:00:00Z" }, { fetchedAt: "2026-12-01T00:00:00+01:00" },
+    { balance: 12 }, { raw: {} }, { account: "extra" }, { path: "/var/tmp/example" },
+  ].map(patch => ({ version: 1, pools: [row, { ...deepseek, ...patch }] })),
+];
+
+test("quota v1 accepts the six original pools plus only an independent DeepSeek balance", () => {
+  assert.deepEqual(quotaProjection.parse({ version: 1, pools: legacy }).pools, legacy);
+  const result = quotaProjection.parse(seven);
+  assert.deepEqual(result, seven);
+  assert.equal(currentPools(result.pools, Date.parse(row.expiresAt)).at(-1)?.state, "unknown");
+  for (const state of ["unknown", "available", "exhausted"]) {
+    const { pools } = quotaProjection.parse({ version: 1, pools: [{ ...deepseek, state }] });
+    assert.equal(currentPools(pools, Date.parse(row.fetchedAt))[0].state, state);
+  }
+  for (const frame of invalid) assert.throws(() => quotaProjection.parse(frame));
+});
+
 const input = { targetServerId: "example", refresh: false };
 
 test("quota is a strict projection by source and pool, expired and future evidence is unknown", () => {
@@ -108,6 +136,15 @@ print(json.dumps(data))
       for (const patch of [{ serverId: "other" }, { home: "/var/tmp" }, { digest: "e".repeat(64) }]) {
         assert.equal(run(patch), null);
       }
+      for (const pools of [legacy, seven.pools]) {
+        const data = { version: 1, pools };
+        writeFileSync(script, `print('${JSON.stringify(data)}')`);
+        assert.deepEqual(run(), { serverId: "example", projection: data });
+      }
+      for (const frame of invalid) {
+        writeFileSync(script, `print('${JSON.stringify(frame)}')`);
+        assert.equal(run({ refresh: true }), null);
+      }
       rmSync(script);
       symlinkSync(join(home, "json.py"), script);
       assert.equal(run(), null);
@@ -122,6 +159,9 @@ test("pending Worker target is an independent preference and never selected for 
   const profile = { provider: "openai", id: "worker", model: "gpt-5" };
   const candidates = [{ id: "deepseek-flash", thinkingOptions: [] }];
   assert.equal(isRouteCandidate({ provider: "deepseek", model: "deepseek-flash" }), false);
+  const standalone = [{ id: "deepseek-flash", thinkingOptions: [{ id: "high", label: "High" }] }];
+  assert.equal(pickAutoModel({ ...profile, provider: "deepseek" }, standalone), null);
+  assert.equal(pickSuggestedModel(profile, { deepseek: standalone }, [], new Map()), null);
   assert.equal(pickAutoModel(profile, candidates), null);
   assert.equal(pickSuggestedModel(profile, { custom: candidates }, [], new Map()), null);
   assert.equal(pickAutoModel(profile, [...candidates, { id: "gpt-5", thinkingOptions: [] }])?.model, "gpt-5");

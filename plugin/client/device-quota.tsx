@@ -13,6 +13,19 @@ interface QuotaRequest {
   pools: QuotaPool[];
 }
 
+// Only the inspected device's exact catalog entry can establish readiness.
+// Refresh failures may leave an older catalog in memory for manual editing.
+function deepSeekProviderStatus(model: DeviceManageViewProps["model"]) {
+  const { live, inspectState } = model;
+  if (inspectState?.state !== "ready" || !live?.providers ||
+      live.refreshOutcome === "timeout" || live.refreshOutcome === "provider_error") return "unknown";
+  const provider = live.providers.find(p => p.id === "deepseek");
+  if (provider?.status === "loading") return "unknown";
+  const ready = provider?.enabled && provider.available && provider.status === "ready" && !provider.error &&
+    live.catalog.deepseek?.some(m => m.id === "deepseek-flash" && m.thinkingOptions.some(o => o.id === "high"));
+  return ready ? "providerReady" : "providerNotReady";
+}
+
 export function useDeviceQuota({ rpc, model }: Pick<DeviceManageViewProps, "rpc" | "model">) {
   const { serverId, registrationId, hasRealServerId } = model.host;
   const target = JSON.stringify([serverId, registrationId]);
@@ -50,7 +63,8 @@ export function useDeviceQuota({ rpc, model }: Pick<DeviceManageViewProps, "rpc"
     }
     setRequest(prev => prev === next ? { ...next, pending: false, pools } : prev);
   }
-  return { enabled, active, read };
+  const providerStatus = enabled ? deepSeekProviderStatus(model) : "unknown";
+  return { enabled, active, read, providerStatus } as const;
 }
 
 export function DeviceQuota({ quota, colors, t, locked }: {
@@ -62,6 +76,11 @@ export function DeviceQuota({ quota, colors, t, locked }: {
   const { active, enabled, read } = quota;
   const disabled = locked || !enabled || active?.pending;
   const rows = currentPools(active?.pools ?? []);
+  const balance = rows.find(row => row.source === "deepseek");
+  const displayRows: QuotaPool[] = [
+    balance ?? { source: "deepseek", pool: "deepseek", state: "unknown", fetchedAt: null, expiresAt: null },
+    ...rows.filter(row => row.source !== "deepseek"),
+  ];
   const unknown = t("deviceDetail.unknown");
   return (
     <HairlineList colors={colors} title={t("deviceDetail.quotaTitle")}>
@@ -73,20 +92,28 @@ export function DeviceQuota({ quota, colors, t, locked }: {
           <ActionButton colors={colors} size="sm" label={t("deviceDetail.quotaRefresh")}
             disabled={disabled} onPress={() => void read(true)} />
         </View>
-        {active && !rows.length && <QuietTag colors={colors} text={active.pending ? t("common.checking") : unknown} />}
-        {rows.map(row => (
+        <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+          <Text style={{ color: colors.foreground }}>{t("deviceDetail.deepSeekProvider")}</Text>
+          <QuietTag colors={colors} text={t(`deviceDetail.${quota.providerStatus}`)} />
+        </View>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("deviceDetail.deepSeekHint")}</Text>
+        {displayRows.map(row => (
           <View key={row.source + "/" + row.pool} style={{ gap: 4 }}>
             <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-              <Text style={{ color: colors.foreground }}>{row.source} / {row.pool}</Text>
-              <QuietTag colors={colors} text={t(`deviceDetail.${row.state}`)}
+              <Text style={{ color: colors.foreground }}>
+                {row.source === "deepseek" ? t("deviceDetail.deepSeekBalance") : row.source + " / " + row.pool}
+              </Text>
+              <QuietTag colors={colors} text={active?.pending ? t("common.checking") : t(`deviceDetail.${row.state}`)}
                 tone={row.state === "exhausted" ? "warning" : row.state === "available" ? "success" : "neutral"} />
             </View>
-            <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
-              {t("deviceDetail.quotaTimes", {
-                fetched: row.fetchedAt ? new Date(row.fetchedAt).toLocaleString() : unknown,
-                expires: row.expiresAt ? new Date(row.expiresAt).toLocaleString() : unknown,
-              })}
-            </Text>
+            {(row.fetchedAt || row.expiresAt) && (
+              <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+                {t("deviceDetail.quotaTimes", {
+                  fetched: row.fetchedAt ? new Date(row.fetchedAt).toLocaleString() : unknown,
+                  expires: row.expiresAt ? new Date(row.expiresAt).toLocaleString() : unknown,
+                })}
+              </Text>
+            )}
           </View>
         ))}
       </View>

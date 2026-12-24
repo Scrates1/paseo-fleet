@@ -221,6 +221,15 @@ Add same-provider candidates to `fallbackModels` on a role for automatic adaptat
 </details>
 
 <details>
+<summary><strong>How do I check DeepSeek on one device?</strong></summary>
+
+Open **Devices → Manage → Device quota pools** on a connected device with the managed `paseo-engineering` skill and an existing workspace. **View cache** reads that device’s snapshot. **Refresh online** asks the installed `quota_status.py` to refresh it. The DeepSeek balance status comes from the official `GET /user/balance` field `is_available`. Fleet receives only the pool status and timestamps, without balance amounts or account details. Missing credentials, older scripts without this pool, expired data and failed reads show **Unknown**.
+
+**Provider catalog** checks the selected device for the enabled, ready `deepseek` provider with model `deepseek-flash` and reasoning option `high`. This check runs independently of the balance. Neither result authorizes dispatch. The Hub’s Worker preference stays separate from the six dispatch lists, automatic matching, overrides and pushes. Automatic dispatch remains limited to Codex/OpenAI and Gemini.
+
+</details>
+
+<details>
 <summary><strong>Target host reports <code>PYTHON_MISSING</code></strong></summary>
 
 Target hosts need Python 3.10+ (`python3` on Linux/macOS, `py -3` or `python` on Windows). On Windows, Microsoft Store's empty `WindowsApps\python.exe` alias is automatically skipped — install standard Python from python.org or `winget install Python.Python.3.12`.

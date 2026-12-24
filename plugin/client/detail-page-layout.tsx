@@ -75,8 +75,9 @@ export function DetailPageLayout({
               style={{
                 flexDirection: "row",
                 alignItems: "center",
-                flexWrap: "wrap",
+                flexWrap: compact ? "nowrap" : "wrap",
                 gap: 8,
+                width: compact ? "100%" : undefined,
                 flex: compact ? undefined : 1,
                 minWidth: 0,
               }}
@@ -92,7 +93,12 @@ export function DetailPageLayout({
               />
               <Text
                 numberOfLines={1}
+                ellipsizeMode="tail"
+                accessibilityLabel={title}
                 style={{
+                  minWidth: 0,
+                  flexBasis: compact ? 0 : undefined,
+                  flexGrow: compact ? 1 : 0,
                   fontSize: 16,
                   lineHeight: 22,
                   fontWeight: "700",
@@ -102,10 +108,11 @@ export function DetailPageLayout({
               >
                 {title}
               </Text>
-              {titleAccessory}
+              {!compact && titleAccessory}
             </View>
-            {headerRight ? (
-              <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            {headerRight || (compact && titleAccessory) ? (
+              <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", maxWidth: "100%", gap: 8 }}>
+                {compact && titleAccessory}
                 {headerRight}
               </View>
             ) : null}

@@ -657,6 +657,48 @@ function openRoleCandidates(roleId: string | null = 'coder') {
   return { props, kit, draw, button, click, editor };
 }
 
+test('Compact role headers reserve a shrinkable title and wrap the role status with navigation', () => {
+  const previous = uiHook.locale;
+  uiHook.locale = 'en';
+  try {
+    for (const state of ['normal', 'readonly', 'dirty', 'override']) {
+      const { kit, draw, props, click } = openRoleCandidates();
+      const title = 'Long Role Name '.repeat(8).trim();
+      kit.profiles[0].name = title;
+      props.compact = true;
+      props.writable = state !== 'readonly';
+      Object.assign(props, { onSwitchRole: () => {}, onDuplicateRole: () => {} });
+      if (state === 'override') {
+        kit.extends = { repository: TEST_REPO, branch: 'main' };
+        kit.profileOrigins = { coder: 'override' };
+      }
+      if (state === 'dirty') click('Move model 2 up');
+      const tree = draw();
+      const [titleRow] = collect(tree, (el) => el.props?.style?.width === '100%' &&
+        el.props.style.flexWrap === 'nowrap' && textOf(el).includes(title));
+      assert.ok(titleRow, state + ' must constrain the title row to the available width');
+      const [name] = collect(titleRow, (el) => el.props?.children === title);
+      assert.equal(name.props.style.minWidth, 0);
+      assert.equal(name.props.style.flexBasis, 0);
+      assert.equal(name.props.numberOfLines, 1);
+      assert.equal(name.props.ellipsizeMode, 'tail');
+      assert.equal(name.props.accessibilityLabel, title);
+      const [actions] = collect(tree, (el) => el.props?.style?.maxWidth === '100%' &&
+        el.props.style.flexWrap === 'wrap' &&
+        collect(el.props.children, (item) => item.props?.accessibilityLabel === 'Previous role').length > 0);
+      assert.ok(actions, state + ' must keep the navigation and status within the canvas');
+      assert.doesNotMatch(textOf(titleRow), /Read-only preview|Unsaved changes|Private Override/);
+      if (state === 'readonly') assert.match(textOf(actions), /Read-only preview/);
+      if (state === 'dirty') assert.match(textOf(actions), /Unsaved changes/);
+      if (state === 'override') assert.match(textOf(actions), /Private Override/);
+    }
+  } finally {
+    uiHook.locale = previous;
+    expectedHookOrder = null;
+    states = [];
+  }
+});
+
 test('Role candidates reorder and remove the first entry, preserving role settings and revisions across conflicts', async () => {
   const previous = uiHook.locale;
   uiHook.locale = 'en';

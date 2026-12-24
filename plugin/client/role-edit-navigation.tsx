@@ -304,7 +304,7 @@ export function RoleFooter(inputs: RoleFooterProps) {
           gap: 8,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", maxWidth: "100%", gap: 6 }}>
           {!isCreate && writable && (isUpstreamRole || isOverrideRole) && (
             <>
               <ActionButton
@@ -318,7 +318,7 @@ export function RoleFooter(inputs: RoleFooterProps) {
                 colors={colors}
               />
               {!canRemoveOrHide && (
-                <Text style={{ fontSize: 11, color: colors.foregroundMuted }}>
+                <Text style={{ fontSize: 11, color: colors.foregroundMuted, flexShrink: 1, minWidth: 0 }}>
                   {t(removalHint)}
                 </Text>
               )}
@@ -337,14 +337,14 @@ export function RoleFooter(inputs: RoleFooterProps) {
                 colors={colors}
               />
               {!canRemoveOrHide && (
-                <Text style={{ fontSize: 11, color: colors.foregroundMuted }}>
+                <Text style={{ fontSize: 11, color: colors.foregroundMuted, flexShrink: 1, minWidth: 0 }}>
                   {t(removalHint)}
                 </Text>
               )}
             </>
           )}
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", maxWidth: "100%", gap: 8 }}>
           <ActionButton
             label={!writable && !hasUnsaved ? t("common.back") : t("common.cancel")}
             variant="secondary"

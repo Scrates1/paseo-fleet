@@ -1,6 +1,6 @@
 import type { RoleRoutes } from "./role-routes.ts";
 import type { KitProfileOverride } from "./kit-profile.ts";
-import type { OverrideSource } from "./contracts-overrides.ts";
+import type { HostOverrideRecord, OverrideSource } from "./contracts-overrides.ts";
 
 export interface AutoModelMatch {
   provider: string;
@@ -107,6 +107,7 @@ export interface HostInspectionResult {
 
 export interface InspectHostOptions {
   roleRoutes?: RoleRoutes;
+  overrideRecord?: HostOverrideRecord | null;
   refreshProviders?: string[];
   refreshTimeoutMs?: number;
   snapshotTimeoutMs?: number;

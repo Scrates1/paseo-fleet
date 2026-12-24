@@ -1,4 +1,5 @@
 import type { RemoteApi } from "./remote-api.ts";
+import { modelCandidateSequence, isRouteCandidate, type ModelCandidateEntry } from "./role-routes.ts";
 import type { KitProfile, KitProfileOverride } from "./kit-profile.ts";
 import type {
   ModelBlocker,
@@ -104,23 +105,38 @@ function createAvailabilityCheck(
   };
 }
 
-function configuredAvailable(
+function roleAvailability(
   profile: KitProfile,
-  choices: ReturnType<typeof candidateSet>,
+  current: (KitProfileOverride & { provider: string }) | undefined,
+  candidates: readonly ModelCandidateEntry[] | undefined,
   available: AvailabilityCheck,
+  record: InspectHostOptions["overrideRecord"],
 ) {
-  const candidates = choices.get(profile.id);
-  if (!candidates) return available(profile);
-  return candidates.some(item => available({ ...item, modeId: profile.modeId }));
+  if (!candidates) {
+    const defaultOk = available(profile);
+    const currentOk = Boolean(current && available(current));
+    return { defaultOk, currentOk, blocked: !defaultOk && !currentOk };
+  }
+  const usable = (head: KitProfileOverride & { provider: string }) =>
+    modelCandidateSequence(head, candidates).some(item =>
+      !!item.model && isRouteCandidate({ ...item, model: item.model }) && available(item));
+  const defaultOk = usable(profile);
+  const currentOk = Boolean(current && usable(current));
+  // When a mirror confirms that no manual pin exists, a shared profile update can
+  // repair drift. Otherwise evaluate the device head, never the replaced shared head.
+  if (!record?.authoritative) return { defaultOk, currentOk, blocked: current ? !currentOk : !defaultOk };
+  const entry = record.roles[profile.id];
+  const pin = entry?.source === "auto" ? undefined : entry?.override;
+  return { defaultOk, currentOk, blocked: pin ? !usable({ ...profile, ...pin }) : !defaultOk };
 }
 
 function inspectionState(
   installed: boolean,
   currentOk: boolean,
-  defaultOk: boolean,
+  blocked: boolean,
   exactMatch: boolean,
 ): RoleInspection["state"] {
-  if (!defaultOk && !currentOk) return "blocked";
+  if (blocked) return "blocked";
   if (!installed) return "missing";
   if (!currentOk) return "drifted";
   return exactMatch ? "synced" : "adapted";
@@ -140,6 +156,7 @@ export async function inspectHostViaRpc(
     [
       ...expectedProfiles.map((p) => p.provider),
       ...Array.from(choices.values()).flat().map(entry => entry.provider),
+      ...Object.values(options?.overrideRecord?.roles ?? {}).map(entry => entry.override?.provider),
       ...activeProfiles.filter((x) => expectedIds.has(x.id)).map((x) => x.provider),
     ].filter((x): x is string => typeof x === "string" && x.length > 0),
   );
@@ -160,7 +177,7 @@ export async function inspectHostViaRpc(
     const expMode = normalizeOptionalModeId(p.modeId);
     const actMode = normalizeOptionalModeId(current?.modeId);
     const candidates = choices.get(p.id);
-    const defaultOk = configuredAvailable(p, choices, available);
+    const { defaultOk, currentOk, blocked } = roleAvailability(p, current, candidates, available, options?.overrideRecord);
     const providerSame = Boolean(current && current.provider === p.provider);
     const expectedProviderMeta = providerMetaById.get(p.provider);
     const expectedProviderModes = expectedProviderMeta?.modes ?? [];
@@ -176,14 +193,13 @@ export async function inspectHostViaRpc(
         actThink === expThink &&
         (actMode === expMode || !expModeIncompatible),
     );
-    const currentOk = Boolean(current && (exactMatch && candidates ? defaultOk : available(current)));
     const providerCandidates: ModelCandidate[] = (catalog[p.provider] ?? []).map((m) => ({
       ...m,
       thinkingOptions: m.thinkingOptions ?? [],
     }));
     let autoMatch: AutoModelMatch | null = null;
     let suggestedMatch: SuggestedModelMatch | null = null;
-    if (!defaultOk && !currentOk) {
+    if (blocked) {
       autoMatch = candidates ? null : pickAutoModel(p, providerCandidates, expectedProviderMeta);
       if (autoMatch) {
         autoMatchedOverrides[p.id] = autoMatch;
@@ -220,7 +236,7 @@ export async function inspectHostViaRpc(
       actualModel: current?.model ?? null,
       actualThinking: actThink,
       actualModeId: actMode,
-      state: inspectionState(Boolean(current), currentOk, defaultOk, exactMatch),
+      state: inspectionState(Boolean(current), currentOk, blocked, exactMatch),
       defaultAvailable: defaultOk,
       autoMatch,
       suggestedMatch,

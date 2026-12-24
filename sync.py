@@ -223,6 +223,10 @@ def _resolve_role_override(rid, ctx):
             row = _apply_override_patch(patch, merge_base)
             return row, {"source": "explicit", "fp": override_fingerprint(row), "at": ctx["now"]}
     state = _classify_stored_override(rid, ctx["cur_ov"], ctx["cur_meta"])
+    if rid in ctx["ordered"] and state[1] in ("explicit", "legacy"):
+        # A failed catalog check must not silently suspend a device choice and reintroduce
+        # the replaced shared default. Installation checks the actual pin and the list tail.
+        return state[0], ctx["cur_meta"].get(rid)
     if rid in ctx["ordered"] and state[1] == "auto":
         # A previous auto match is not an explicit device choice. Keep suspended manual pins.
         return None, (_make_suspended_meta(state[2], state[3] or ctx["now"]) if state[2] else None)
@@ -485,7 +489,17 @@ def call_cli(cli, home, *args):
         raise RuntimeError("Paseo returned non-JSON output; check CLI compatibility") from exc
 
 
+def runtime_choices(profile, ordered):
+    """Device settings replace slot one, exactly as in the engineering selector."""
+    yield profile
+    for candidate in (ordered or [])[1:]:
+        if candidate_key(candidate) != candidate_key(profile):
+            yield candidate
+
+
 def _model_failure(profile, candidate, providers, models, *, ordered):
+    if ordered and not route_candidate(candidate):
+        return "Invalid model candidate"
     provider = candidate["provider"]
     meta = providers.get(provider)
     if not meta:
@@ -540,7 +554,7 @@ def check_runtime(cli, home, host, profiles, candidates=None):
     for profile in profiles:
         ordered = (candidates or {}).get(profile["id"])
         # Keep the actual device settings. The engineering selector chooses the live model.
-        for candidate in [profile, *(ordered or [])]:
+        for candidate in runtime_choices(profile, ordered):
             try:
                 issue = _model_failure(profile, candidate, available, models, ordered=bool(ordered))
             except RuntimeError:

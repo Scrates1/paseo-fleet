@@ -140,6 +140,8 @@ export function validateRoleAvailability(
   // Reject only if a role has NO available model at all and no explicit/mirrored override resolves it.
   const unresolvable = inspection.blockers.filter((b) => {
     if (explicitOverrides[b.profileId]?.model) return false;
+    if (explicitOverrides[b.profileId] === null &&
+        inspection.roleStatuses.some(role => role.id === b.profileId && role.defaultAvailable)) return false;
     if (autoAdapt && b.autoMatch?.model) return false;
     if (
       explicitOverrides[b.profileId] !== null &&

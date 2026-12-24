@@ -376,6 +376,38 @@ test("ordered profiles use only catalog-compatible choices without rewriting mod
   assert.equal((await inspect([], defaults)).blockers[0].autoMatch?.model, "gpt-not-listed");
 });
 
+test("a device override replaces slot one without dropping distinct reasoning options or changing mode", async () => {
+  const { inspectHostViaRpc } = await import("../shared/remote-ops.ts");
+  const { validateRoleAvailability } = await import("../server/hub-host-overrides.ts");
+  const { modelCandidateSequence } = await import("../shared/role-routes.ts");
+  const role = { ...profiles[0], modeId: "review" };
+  const current = { ...role, model: "gpt-old" };
+  const low = { ...primary, thinkingOptionId: "low" };
+  const models = [{ id: primary.model, thinkingOptions: [{ id: "high" }] }];
+  const inspect = (overrideRecord = undefined, list = [primary, low]) => inspectHostViaRpc({
+    config: { get: async () => ({ config: { agentProfiles: [current] } }) },
+  }, [role], [], {
+    cachedCatalog: { catalog: { codex: models }, providers: [{ id: "codex", available: true, modes: [{ id: "review" }] }] },
+    roleRoutes: { ...defaults, modelCandidates: { one: list } }, overrideRecord,
+  });
+  const blocked = await inspect();
+  assert.equal(blocked.roleStatuses[0].state, "blocked");
+  assert.throws(() => validateRoleAvailability(blocked, {}, true), /不可用|缺少/);
+  assert.doesNotThrow(() => validateRoleAvailability(blocked, { one: null }, false));
+  assert.equal((await inspect(undefined, [primary, backup])).roleStatuses[0].state, "blocked");
+  const explicit = { authoritative: true, roles: { one: { source: "explicit", override: { model: current.model } } } };
+  assert.equal((await inspect(explicit)).roleStatuses[0].state, "blocked");
+  assert.equal((await inspect({ authoritative: true, roles: {} })).roleStatuses[0].state, "drifted");
+  models.push({ id: current.model, thinkingOptions: [{ id: "high" }] });
+  assert.equal((await inspect(explicit)).roleStatuses[0].state, "adapted");
+  models.pop();
+  models[0].thinkingOptions.push({ id: "low" });
+  assert.equal((await inspect(explicit)).roleStatuses[0].state, "adapted");
+  assert.deepEqual(modelCandidateSequence(role, [primary, low]), [role, { ...low, modeId: role.modeId }]);
+  const same = { ...role, ...low };
+  assert.deepEqual(modelCandidateSequence(same, [primary, low]), [same]);
+});
+
 test("a malformed private override cannot be silently erased by unrelated publication", async t => {
   const dir = mkdtempSync(join(tmpdir(), "fleet-bad-routes-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

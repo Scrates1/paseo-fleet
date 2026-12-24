@@ -79,6 +79,56 @@ class SyncTests(unittest.TestCase):
         return {p.relative_to(self.root).as_posix(): p.read_bytes()
                 for p in self.root.rglob("*") if p.is_file() and p.name != "apply.lock"}
 
+    def test_device_head_replaces_default_for_preview_apply_and_crash_recovery(self):
+        primary = {"provider": "codex", "model": "gpt-main", "thinkingOptionId": "high"}
+        backup = {**primary, "thinkingOptionId": "low"}
+        pin = {"provider": "codex", "model": "gpt-old", "thinkingOptionId": "high"}
+        ordered = [primary, backup]
+        self.bundle["profiles"][0].update(primary, modeId="review")
+        self.bundle["files"][sync.ROUTE_FILE] = json.dumps({
+            "version": 1, "roles": {role: ["shared"] for role in sync.ROUTE_ROLES},
+            "modelCandidates": {"shared": ordered},
+        })
+        self.host["profile_overrides"] = {"shared": pin}
+        self.host["profile_override_meta"] = {"shared": {"source": "explicit", "fp": sync.override_fingerprint(pin)}}
+        intents = {"current_ok": {"shared": False}, "default_ok": {"shared": True}}
+        payload = {"bundle": self.bundle, "override_intents": intents}
+        catalog = [{"id": "gpt-main", "thinkingOptionIds": ["high"]}]
+
+        def cli_call(cli, home, *args):
+            if args == ("provider", "models", "codex"):
+                return catalog
+            return self.fake_cli(cli, home, *args)
+
+        before = self.snapshot()
+        with patch.object(sync, "call_cli", cli_call):
+            for apply in (False, True):
+                with self.assertRaisesRegex(RuntimeError, "no compatible model candidate for shared"):
+                    sync.install(self.bundle, self.host, apply=apply)
+            self.assertEqual(self.snapshot(), before)
+            self.assertEqual(sync.resolve_host_overrides(self.host, payload, ["shared"])[0], {"shared": pin})
+            unsupported = {**self.host, "profile_overrides": {"shared": {**pin, "model": "test-model"}}}
+            catalog.append({"id": "test-model", "thinkingOptionIds": ["high"]})
+            with self.assertRaisesRegex(RuntimeError, "no compatible model candidate"):
+                sync.install(self.bundle, unsupported)
+            catalog.pop()
+            catalog.append({"id": "gpt-old", "thinkingOptionIds": ["high"]})
+            self.assertEqual(sync.install(self.bundle, self.host)["status"], "preview")
+            catalog.pop()
+            catalog[0]["thinkingOptionIds"].append("low")
+            self.fail_first_reload = True
+            with self.assertRaisesRegex(RuntimeError, "validation failure"):
+                sync.install(self.bundle, self.host, apply=True)
+            catalog[0]["thinkingOptionIds"].remove("low")
+            with self.assertRaisesRegex(RuntimeError, "no compatible model candidate for shared"):
+                sync.recover(self.host)
+            self.assertTrue((self.home / "shared-config/pending.json").exists())
+            catalog[0]["thinkingOptionIds"].append("low")
+            self.assertEqual(sync.recover(self.host)["status"], "recovered")
+            self.assertEqual(sync.read_json(self.config)["daemon"]["agentProfiles"][-1]["model"], "gpt-old")
+        self.assertEqual(list(sync.runtime_choices(backup, ordered)), [backup])
+        self.assertEqual(list(sync.runtime_choices(primary, ordered)), [primary, backup])
+
     def test_ordered_candidates_use_one_catalog_per_provider_without_persisting_the_fallback(self):
         primary = {"provider": "codex", "model": "gpt-main", "thinkingOptionId": "high"}
         backup = {"provider": "gemini", "model": "gemini-pro", "thinkingOptionId": "low"}
@@ -97,6 +147,8 @@ class SyncTests(unittest.TestCase):
                     {"provider": "gemini", "status": "available", "modeIds": modes}]
             if args == ("provider", "models", "gemini"):
                 return [{"id": backup["model"], "thinkingOptionIds": ["low"]}]
+            if args == ("provider", "models", "codex"):
+                return [{"id": "gpt-device", "thinkingOptionIds": ["low"]}]
             return self.fake_cli(cli, home, *args)
 
         before = self.snapshot()
@@ -116,12 +168,12 @@ class SyncTests(unittest.TestCase):
             profile = sync.read_json(self.config)["daemon"]["agentProfiles"][-1]
             self.assertEqual(profile, self.bundle["profiles"][0])
             self.assertNotIn("modelCandidates", profile)
-            self.host["profile_overrides"] = {"shared": {"model": "test-model", "thinkingOptionId": "low"}}
+            self.host["profile_overrides"] = {"shared": {"model": "gpt-device", "thinkingOptionId": "low"}}
             calls.clear()
             self.assertEqual(sync.install(self.bundle, self.host, apply=True)["status"], "applied")
             self.assertNotIn(("provider", "models", "gemini"), calls)
             profile = sync.read_json(self.config)["daemon"]["agentProfiles"][-1]
-            self.assertEqual(profile["model"], "test-model")
+            self.assertEqual(profile["model"], "gpt-device")
             self.assertEqual(profile["modeId"], "review")
             self.assertEqual(profile["notes"], "Preserve")
 

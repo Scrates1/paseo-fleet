@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { KitProfile } from "./kit-profile.ts";
+import type { KitProfile, KitProfileOverride } from "./kit-profile.ts";
 
 export const ROUTE_ROLES = ["coordinator", "triage", "explorer", "redteam", "worker", "reviewer"] as const;
 export type RouteRole = (typeof ROUTE_ROLES)[number];
@@ -22,8 +22,18 @@ export const ModelCandidateEntrySchema = safeObject.pipe(z.strictObject({
 })).refine(isRouteCandidate, "Unknown or prohibited model");
 export type ModelCandidateEntry = z.infer<typeof ModelCandidateEntrySchema>;
 
-export function modelCandidateKey(entry: Pick<KitProfile, "provider" | "model" | "thinkingOptionId">) {
+export function modelCandidateKey(entry: KitProfileOverride) {
   return JSON.stringify([entry.provider, entry.model, entry.thinkingOptionId ?? null]);
+}
+
+// The live device head replaces slot one. The permission mode belongs to the role.
+export function modelCandidateSequence(
+  head: KitProfileOverride & { provider: string },
+  ordered: readonly ModelCandidateEntry[],
+) {
+  const key = modelCandidateKey(head);
+  const tail = ordered.slice(1).filter(entry => modelCandidateKey(entry) !== key);
+  return [head, ...tail.map(entry => ({ ...entry, modeId: head.modeId }))];
 }
 
 export const ModelCandidatesSchema = z.array(ModelCandidateEntrySchema).min(1).max(50)

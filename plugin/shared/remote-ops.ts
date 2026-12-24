@@ -9,7 +9,7 @@ import type {
   InspectHostOptions,
   HostInspectionResult,
 } from "./remote-ops-types.ts";
-import { pickAutoModel, pickSuggestedModel, normalizeOptionalModeId } from "./remote-ops-models.ts";
+import { isPendingModel, pickAutoModel, pickSuggestedModel, normalizeOptionalModeId } from "./remote-ops-models.ts";
 import { discoverProvidersAndCatalog } from "./remote-ops-catalog.ts";
 import { DEFAULT_SHARED_PROFILES } from "./manifest.ts";
 
@@ -81,6 +81,22 @@ export function inspectMountedSkills(prompt: string, expectedSkills?: readonly s
   return { paseoHome: release?.[1]?.trim(), installedDigest, skillMounted };
 }
 
+// A live model can be usable for a manual pin without being eligible for automatic reuse.
+function pendingWithoutPin(
+  current: KitProfileOverride & { provider: string },
+  profile: KitProfile,
+  catalog: HostInspectionResult["catalog"],
+  record: InspectHostOptions["overrideRecord"],
+  defaultOk: boolean,
+): boolean {
+  if (!current.model || (defaultOk && current.provider === profile.provider && current.model === profile.model)) return false;
+  const label = catalog[current.provider]?.find(m => m.id === current.model)?.label;
+  if (!isPendingModel(current.provider, current.model, label)) return false;
+  const entry = record?.authoritative ? record.roles[profile.id] : undefined;
+  const pin = entry && entry.source !== "auto" ? entry.override : undefined;
+  return !pin || (pin.provider ?? profile.provider) !== current.provider || (pin.model ?? profile.model) !== current.model;
+}
+
 export async function inspectHostViaRpc(
   api: RemoteApi,
   expectedProfiles: readonly KitProfile[] = DEFAULT_SHARED_PROFILES,
@@ -126,7 +142,9 @@ export async function inspectHostViaRpc(
     const expMode = normalizeOptionalModeId(p.modeId);
     const actMode = normalizeOptionalModeId(current?.modeId);
     const defaultOk = available(p);
-    const currentOk = Boolean(current && available(current));
+    const currentAvailable = Boolean(current && available(current));
+    const currentOk = Boolean(current && currentAvailable &&
+      !pendingWithoutPin(current, p, catalog, options?.overrideRecord, defaultOk));
     const providerSame = Boolean(current && current.provider === p.provider);
     const expectedProviderMeta = providerMetaById.get(p.provider);
     const expectedProviderModes = expectedProviderMeta?.modes ?? [];
@@ -196,6 +214,7 @@ export async function inspectHostViaRpc(
                 ? "synced"
                 : "adapted",
       defaultAvailable: defaultOk,
+      currentAvailable,
       autoMatch,
       suggestedMatch,
     });

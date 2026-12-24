@@ -2,6 +2,7 @@ import React from "react";
 import { Pressable, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
+import { isPendingModel } from "../shared/remote-ops-models.ts";
 import type { SuggestedModelMatch } from "../shared/contracts.ts";
 import {
   formatProviderLabel,
@@ -149,12 +150,13 @@ export function initialHostDraftForRole(
         ? role.provider
         : hostCatalog.providers[0]?.id ?? role.provider;
     const provEntry = hostCatalog.providers.find((p) => p.id === prov);
+    const eligible = provEntry?.models.filter(m => !isPendingModel(prov, m.id, m.label));
     const autoModel =
       prov === role.provider && rs.autoMatch?.model
-        ? provEntry?.models.find((m) => m.id === rs.autoMatch!.model)
+        ? eligible?.find((m) => m.id === rs.autoMatch!.model)
         : null;
     const picked =
-      autoModel ?? provEntry?.models.find((m) => m.isDefault) ?? provEntry?.models[0];
+      autoModel ?? eligible?.find((m) => m.isDefault) ?? eligible?.[0];
     const modeMeta = resolveProviderModeMetaFromCatalog(hostCatalog, prov);
     return {
       mode: "custom",

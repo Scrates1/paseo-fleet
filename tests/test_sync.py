@@ -1042,6 +1042,43 @@ sync.install(**p, apply=True)
         self.assertEqual(meta_f["r1"]["source"], "auto")
         self.assertEqual(sum_f["r1"]["source"], "auto")
 
+    def test_pending_model_is_never_auto_or_a_partial_patch_base(self):
+        profiles = [{"id": "r1", "name": "Worker", "provider": "openai", "model": "gpt-5"}]
+        pending = {"provider": "openai", "model": "deepseek-flash", "thinkingOptionId": "high"}
+        manual = {"provider": "codex", "model": "gpt-4"}
+        stored = {
+            "profile_overrides": {"r1": pending},
+            "profile_override_meta": {"r1": {
+                "source": "auto", "fp": sync.override_fingerprint(pending), "suspended": manual,
+            }},
+        }
+        intents = {"default_ok": {"r1": False}, "current_ok": {"r1": True},
+                   "auto": {"r1": pending}, "base": {"r1": pending}}
+
+        def resolve(host, **patch):
+            return sync.resolve_host_overrides(host, self._override_payload(profiles, {**intents, **patch}), ["r1"])
+
+        for auto in ({}, {"r1": pending}, {"r1": {"provider": "Deep-Seek", "model": "flash"}}):
+            ov, meta, summary = resolve(stored, auto=auto)
+            self.assertEqual(ov, {})
+            self.assertEqual(meta["r1"]["suspended"], manual)
+            self.assertEqual(summary["r1"], {"source": "explicit", "suspended": manual})
+        self.assertEqual(sync.effective_profiles({"profiles": profiles}, stored), profiles)
+        self.assertEqual(resolve({}, explicit={"r1": {"thinkingOptionId": "low"}})[0],
+                         {"r1": {"thinkingOptionId": "low"}})
+        safe = {"provider": "openai", "model": "gpt-4"}
+        ov, meta, _ = resolve(stored, auto={"r1": safe})
+        self.assertEqual(ov["r1"], safe)
+        self.assertEqual(meta["r1"]["suspended"], manual)
+        self.assertEqual(meta["r1"]["source"], "auto")
+        ov, meta, _ = resolve(stored, explicit={"r1": pending})
+        self.assertEqual(meta["r1"]["source"], "explicit")
+        explicit = {"profile_overrides": ov, "profile_override_meta": meta}
+        self.assertEqual(resolve(explicit, auto={"r1": safe})[0]["r1"], pending)
+        ov, meta, _ = resolve(explicit, current_ok={"r1": False})
+        self.assertEqual(ov, {})
+        self.assertEqual(meta["r1"]["suspended"], pending)
+
     def test_g4_auto_heal_partial_explicit_patch_and_provider_feature_drop(self):
         prof = [{"id": "r1", "name": "Worker", "provider": "antigravity", "model": "gemini-4-neon"}]
         auto_row = {"provider": "codex", "model": "gpt-5.4-mini", "thinkingOptionId": "high"}

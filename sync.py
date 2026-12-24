@@ -36,6 +36,17 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
+def _automatic_override(row, profile):
+    """A pending provider/model must never supply an automatic override or patch base."""
+    if not isinstance(row, dict):
+        return None
+    for key in ("provider", "model"):
+        value = row.get(key) or (profile or {}).get(key)
+        if isinstance(value, str) and re.search(r"deep[ _-]?seek", value, re.I):
+            return None
+    return row
+
+
 def effective_profiles(bundle, host):
     profiles = copy.deepcopy(bundle["profiles"])
     if not profiles or not isinstance(profiles, list):
@@ -59,6 +70,9 @@ def effective_profiles(bundle, host):
             raise ValueError("A host override must be an object")
         if "id" in changes:
             raise ValueError("A host override cannot change a profile ID")
+        meta = host.get("profile_override_meta")
+        if isinstance(meta, dict) and _classify_stored_override(profile["id"], overrides, meta)[1] == "auto":
+            changes = _automatic_override(changes, profile) or {}
         if (
             isinstance(changes.get("provider"), str)
             and changes["provider"].strip()
@@ -162,7 +176,7 @@ def _resolve_implicit_override(rid, state, ctx):
     existing, source, prev_suspended, prev_at = state
     def_ok = ctx["default_ok"].get(rid)
     cur_ok = ctx["current_ok"].get(rid)
-    auto_row = ctx["auto_map"].get(rid)
+    auto_row = _automatic_override(ctx["auto_map"].get(rid), ctx["bundle_by_id"].get(rid))
     has_auto = isinstance(auto_row, dict)
     now = ctx["now"]
 
@@ -201,16 +215,23 @@ def _resolve_implicit_override(rid, state, ctx):
 
 
 def _resolve_role_override(rid, ctx):
+    profile = ctx["bundle_by_id"].get(rid)
+    state = _classify_stored_override(rid, ctx["cur_ov"], ctx["cur_meta"])
+    existing, source, suspended, at = state
+    if source == "auto" and _automatic_override(existing, profile) is None:
+        # Discard the old automatic selection without losing a suspended manual pin.
+        existing = None
+        state = (None, None, suspended, at)
     explicit = ctx["explicit"]
     if rid in explicit:
         patch = explicit[rid]
         if patch is None:
             return None, None
         if isinstance(patch, dict):
-            merge_base = ctx["cur_ov"].get(rid) or ctx["auto_map"].get(rid) or ctx["base_map"].get(rid)
+            merge_base = (existing or _automatic_override(ctx["auto_map"].get(rid), profile)
+                          or _automatic_override(ctx["base_map"].get(rid), profile))
             row = _apply_override_patch(patch, merge_base)
             return row, {"source": "explicit", "fp": override_fingerprint(row), "at": ctx["now"]}
-    state = _classify_stored_override(rid, ctx["cur_ov"], ctx["cur_meta"])
     return _resolve_implicit_override(rid, state, ctx)
 
 

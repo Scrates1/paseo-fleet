@@ -9061,3 +9061,20 @@ test('Quota actions are explicit and discard late or mismatched device responses
     expectedHookOrder = null;
   }
 });
+
+test('role editor fallback skips pending default models while leaving them in the manual catalog', () => {
+  const role = { id: 'worker', name: 'Worker', provider: 'openai', model: 'gpt-5' };
+  const catalog = { openai: [
+    { id: 'flash', label: 'DeepSeek Flash', isDefault: true, thinkingOptions: [] },
+    { id: 'gpt-4', thinkingOptions: [] },
+  ] };
+  const host = makeHostModel({
+    serverId: 'srv_pending', label: 'device', catalog,
+    providers: [{ id: 'openai', available: true, status: 'ready', modes: [] }],
+    roleStatuses: [{ id: 'worker', state: 'blocked', expectedProvider: 'openai', expectedModel: 'gpt-5' }],
+  });
+  const draft = initialHostDraftForRole(host, role);
+  assert.equal(draft.mode, 'custom');
+  assert.equal(draft.config.model, 'gpt-4');
+  assert.equal(catalog.openai.length, 2);
+});

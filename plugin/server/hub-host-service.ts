@@ -238,7 +238,10 @@ export abstract class HubHostService extends HubKitService {
     const kit = await this.getExpectedKit(policy);
     const startedAt = refreshProviders.length ? undefined : new Date().toISOString();
     const rawInspection = await this.withHostClient(paseo, input.targetServerId, (api) =>
-      inspectHostViaRpc(api, kit.profiles, kit.skills, { refreshProviders }),
+      inspectHostViaRpc(api, kit.profiles, kit.skills, {
+        refreshProviders,
+        overrideRecord: this.overrideStore.get(input.targetServerId),
+      }),
     );
     const inspectedAt = startedAt ?? new Date().toISOString();
     const active = !this.disposed && this.hostGen(input.targetServerId) === gen;
@@ -334,11 +337,13 @@ export abstract class HubHostService extends HubKitService {
     const snapshot = input.snapshotOverride ?? (await this.ensureSnapshot(Boolean(input.forceRefresh)));
     this.assertPushHostActive(input.targetServerId, gen);
     return this.withHostClient(paseo, input.targetServerId, async (api) => {
-      const inspection = await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills);
+      const mirroredRecord = this.overrideStore.get(input.targetServerId);
+      const inspection = await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills, {
+        overrideRecord: mirroredRecord,
+      });
       this.assertPushHostActive(input.targetServerId, gen);
       const explicitOverrides = input.profileOverrides ?? {};
       const autoAdapt = input.autoAdaptModels !== false;
-      const mirroredRecord = this.overrideStore.get(input.targetServerId);
 
       validateRoleAvailability(inspection, explicitOverrides, autoAdapt, mirroredRecord);
 
@@ -379,6 +384,7 @@ export abstract class HubHostService extends HubKitService {
       const rawRefreshed =
         !this.disposed && this.hostGen(input.targetServerId) === gen
           ? await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills, {
+              overrideRecord: this.overrideStore.get(input.targetServerId),
               cachedCatalog: { catalog: inspection.catalog, providers: inspection.providers },
             }).catch(() => null)
           : null;

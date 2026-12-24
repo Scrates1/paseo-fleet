@@ -67,8 +67,12 @@ function inferModelTier(modelId: string): string | null {
   return null;
 }
 
+export function isPendingModel(provider: string, model: string, label = "") {
+  return /deep[ _-]?seek/i.test([provider, model, label].join("/"));
+}
+
 function automaticCandidates(provider: string, models: ModelCandidate[] = []) {
-  return models.filter(m => !/deep[ _-]?seek/i.test(provider + "/" + m.id + "/" + (m.label ?? "")));
+  return models.filter(m => !isPendingModel(provider, m.id, m.label));
 }
 
 export function pickAutoModel(

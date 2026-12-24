@@ -788,3 +788,41 @@ test("Review regression (Lens A): role IDs matching sensitive substrings (secret
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("an available DeepSeek installation cannot become an automatic override, but a manual pin survives",
+  { skip: process.platform === "win32" }, async () => {
+    const sid = "srv_pending";
+    const target = makeRealTargetHarness(sid, {
+      providers: [{ id: "openai", available: true }],
+      models: { openai: [{ id: "deepseek-flash", thinkingOptions: ["high"] }] },
+    });
+    const worker = { id: "worker", name: "Worker", provider: "openai", model: "gpt-5", thinkingOptionId: "high" };
+    const pin = { provider: "openai", model: "deepseek-flash", thinkingOptionId: "high" };
+    const snap = makeSnapshot("a".repeat(40), [worker]);
+    const { hub, paseo, overrideStore, leases } = makeHubContext(target, sid, () => snap);
+    const request = { targetServerId: sid, clientInstanceId: "fixture" };
+    try {
+      writeFileSync(join(target.paseoHome, "config.json"), JSON.stringify({
+        daemon: { agentProfiles: [{ ...worker, ...pin }] },
+      }));
+      await assert.rejects(hub.pushHost(paseo, request), { code: "MODEL_OVERRIDE_REQUIRED" });
+      assert.deepEqual(target.readHostJson(), {});
+      target.catalog.models.openai.push({ id: "gpt-4", thinkingOptions: ["high"] });
+      const fallback = await hub.pushHost(paseo, request);
+      assert.equal(fallback.appliedOverrides.worker?.model, "gpt-4");
+      assert.equal(target.readConfig().daemon.agentProfiles[0].model, "gpt-4");
+      assert.equal(overrideStore.get(sid)?.roles.worker?.source, "auto");
+
+      await hub.pushHost(paseo, { ...request, profileOverrides: { worker: pin } });
+      target.catalog.models.openai.pop();
+      const next = await hub.pushHost(paseo, request);
+      assert.deepEqual(next.appliedOverrides, {});
+      assert.equal(next.inspection?.blockers.length, 0);
+      assert.equal(target.readConfig().daemon.agentProfiles[0].model, "deepseek-flash");
+      assert.equal(overrideStore.get(sid)?.roles.worker?.source, "explicit");
+    } finally {
+      hub.dispose();
+      leases.clear();
+      target.cleanup();
+    }
+  });

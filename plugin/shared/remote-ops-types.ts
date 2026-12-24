@@ -1,5 +1,5 @@
 import type { KitProfileOverride } from "./kit-profile.ts";
-import type { OverrideSource } from "./contracts-overrides.ts";
+import type { HostOverrideRecord, OverrideSource } from "./contracts-overrides.ts";
 
 export interface AutoModelMatch {
   provider: string;
@@ -31,6 +31,7 @@ export interface RoleInspection {
   actualModeId?: string | null;
   state: "synced" | "adapted" | "drifted" | "missing" | "blocked";
   defaultAvailable?: boolean;
+  currentAvailable?: boolean;
   autoMatch?: AutoModelMatch | null;
   suggestedMatch?: SuggestedModelMatch | null;
   overrideSource?: OverrideSource | null;
@@ -105,6 +106,7 @@ export interface HostInspectionResult {
 }
 
 export interface InspectHostOptions {
+  overrideRecord?: HostOverrideRecord | null;
   refreshProviders?: string[];
   refreshTimeoutMs?: number;
   snapshotTimeoutMs?: number;

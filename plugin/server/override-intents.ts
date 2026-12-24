@@ -1,3 +1,4 @@
+import { isPendingModel } from "../shared/remote-ops-models.ts";
 import type { HostOverrideRecord } from "../shared/contracts-overrides.ts";
 import type { KitProfileOverride } from "../shared/kit-profile.ts";
 import type { HostInspectionResult } from "../shared/remote-ops.ts";
@@ -19,30 +20,13 @@ interface PushOverridePayloads {
   appliedOverrides: Record<string, KitProfileOverride | null>;
 }
 
-function copyOverridesMap(source: Record<string, KitProfileOverride | null>): Record<string, KitProfileOverride> {
-  const out: Record<string, KitProfileOverride> = {};
-  for (const [roleId, entry] of Object.entries(source)) {
-    if (entry && typeof entry === "object") {
-      out[roleId] = { ...entry };
-    }
-  }
-  return out;
-}
-
-function buildAutoOverrides(
-  snapshot: HubSnapshot,
-  inspection: HostInspectionResult,
-  autoAdapt: boolean,
-): Record<string, KitProfileOverride> {
-  if (!autoAdapt) return {};
-  const auto = copyOverridesMap(inspection.autoMatchedOverrides);
-  for (const role of inspection.roleStatuses) {
-    if (role.defaultAvailable === false && inspection.detectedOverrides[role.id] && !(role.id in auto)) {
-      auto[role.id] = { ...inspection.detectedOverrides[role.id] };
-    }
-  }
-  validateHostOverrides(snapshot, inspection, auto, {});
-  return auto;
+function automaticOverride(inspection: HostInspectionResult, roleId: string, entry?: KitProfileOverride) {
+  if (!entry) return undefined;
+  const role = inspection.roleStatuses.find(r => r.id === roleId);
+  const provider = entry.provider ?? role?.expectedProvider ?? "";
+  const model = entry.model ?? role?.expectedModel ?? "";
+  const label = inspection.catalog[provider]?.find(m => m.id === model)?.label;
+  return isPendingModel(provider, model, label) ? undefined : { ...entry };
 }
 
 interface BuildExplicitOverridesInput {
@@ -77,7 +61,11 @@ function buildExplicitOverrides({
     if (isFullReplace) {
       explicitOut[roleId] = { ...patch };
     } else {
-      const mergeBase = mirroredHostRecord?.roles[roleId]?.override ?? autoMap[roleId] ?? baseMap[roleId];
+      const stored = mirroredHostRecord?.roles[roleId];
+      const prior = stored?.source === "auto"
+        ? automaticOverride(inspection, roleId, stored.override)
+        : stored?.override;
+      const mergeBase = prior ?? autoMap[roleId] ?? baseMap[roleId];
       explicitOut[roleId] = mergeBase ? { ...mergeBase, ...patch } : { ...patch };
     }
   }
@@ -95,10 +83,18 @@ export function buildPushOverridePayloads(
   const default_ok: Record<string, boolean> = {};
   const current_ok: Record<string, boolean> = {};
   const legacyProfileOverrides: Record<string, KitProfileOverride | null> = {};
+  const base: Record<string, KitProfileOverride> = {};
+  const auto: Record<string, KitProfileOverride> = {};
 
   for (const role of inspection.roleStatuses) {
+    const detected = automaticOverride(inspection, role.id, inspection.detectedOverrides[role.id]);
+    if (detected) base[role.id] = detected;
+    if (autoAdapt && role.defaultAvailable === false) {
+      const match = automaticOverride(inspection, role.id, inspection.autoMatchedOverrides[role.id]) ?? detected;
+      if (match) auto[role.id] = { ...match };
+    }
     default_ok[role.id] = Boolean(role.defaultAvailable);
-    const liveOk = role.state === "synced" || role.state === "adapted";
+    const liveOk = role.currentAvailable ?? (role.state === "synced" || role.state === "adapted");
     const mirroredOk = !role.installed && isMirroredPinResolvingBlocker(role.id, inspection, mirroredHostRecord);
     current_ok[role.id] = liveOk || mirroredOk;
     if (role.state === "synced" || role.state === "drifted" || (role.state === "missing" && role.defaultAvailable)) {
@@ -106,8 +102,7 @@ export function buildPushOverridePayloads(
     }
   }
 
-  const base = copyOverridesMap(inspection.detectedOverrides);
-  const auto = buildAutoOverrides(snapshot, inspection, autoAdapt);
+  validateHostOverrides(snapshot, inspection, auto, {});
   const explicit = buildExplicitOverrides({
     snapshot,
     inspection,

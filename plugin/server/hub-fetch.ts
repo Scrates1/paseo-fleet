@@ -118,7 +118,7 @@ async function cloneFreshMirrorAtomic(
         allowLocalForTesting: opts?.allowLocalForTesting,
       });
     }
-    const snapshot = composeLayeredSnapshot(repository, branch, privateLayer, upstreamResult);
+    const snapshot = composeLayeredSnapshot(repository, branch, privateLayer, upstreamResult, { readingExisting: true });
     await atomicSwapMirrorDir(key, mirrorRoot, slug, stagingDir, checkoutDir);
     return snapshot;
   } finally {
@@ -264,7 +264,7 @@ export async function readCachedMirrorSnapshot(
     if (!upstreamResult) return null;
   }
   try {
-    return composeLayeredSnapshot(repository, branch, privateLayer, upstreamResult);
+    return composeLayeredSnapshot(repository, branch, privateLayer, upstreamResult, { readingExisting: true });
   } catch {
     return null;
   }
@@ -393,7 +393,7 @@ async function loadMirrorSnapshot({
           allowLocalForTesting,
         });
       }
-      snapshot = composeLayeredSnapshot(repository, branch, privateLayer, upstreamResult);
+      snapshot = composeLayeredSnapshot(repository, branch, privateLayer, upstreamResult, { readingExisting: true });
     } else {
       if (
         incrementalErr instanceof UpstreamFetchError ||

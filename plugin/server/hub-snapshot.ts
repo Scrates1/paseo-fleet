@@ -38,7 +38,7 @@ export function composeLayeredSnapshot(
   branch: string,
   privateLayer: RawLayerData,
   upstreamResult: UpstreamMirrorResult | null,
-  opts?: { locale?: ExtendsLocale },
+  opts?: { locale?: ExtendsLocale; readingExisting?: boolean },
 ): HubSnapshot {
   const { cleanProfiles, profileOrigins, disabledUpstreamProfiles } = composeProfiles(privateLayer, upstreamResult);
 
@@ -47,7 +47,14 @@ export function composeLayeredSnapshot(
     upstreamResult,
   );
 
-  const routes = applyRoleRoutes(effectiveFiles, cleanProfiles, privateLayer.roleRoutes);
+  // Older kits could hide profiles before the upstream skill shipped default routes.
+  // Verify those IDs on fetch only. Keep the actual bundle and UI profiles filtered so
+  // dispatch sees unresolved entries and editors must repair them before publication.
+  const inherited = opts?.readingExisting && !privateLayer.roleRoutes && skillOrigins["paseo-engineering"] === "upstream";
+  const knownProfiles = inherited
+    ? [...cleanProfiles, ...disabledUpstreamProfiles.filter(p => !p.missingFromUpstream)]
+    : cleanProfiles;
+  const routes = applyRoleRoutes(effectiveFiles, knownProfiles, privateLayer.roleRoutes);
   const effectiveSkillSet = new Set(effectiveSkills);
   let effectivePrompt: string | undefined;
   let promptDroppedWarning: { warning: string; warningCode: "UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED" } | undefined;

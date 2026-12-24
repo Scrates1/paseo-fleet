@@ -9,7 +9,10 @@ import "./setup.ts";
 
 const { HubKitPublishInputSchema, HubKitGetOutputSchema } = await import("../shared/contracts.ts");
 const { ROUTE_ROLES, validateRoleRoutes, isRouteCandidate } = await import("../shared/role-routes.ts");
-const { buildCompressedPushPayload, composeLayeredSnapshot, fetchHubSnapshot, publishHubKit } =
+const {
+  buildCompressedPushPayload, composeLayeredSnapshot, fetchHubSnapshot, publishHubKit,
+  clearHubSnapshotCache, readCachedMirrorSnapshot,
+} =
   await import("../server/hub-sync.ts");
 const { HubManager } = await import("../server/hub-manager.ts");
 const { EnrollmentLeaseCoordinator, ObservationStore } = await import("../server/coordinator.ts");
@@ -125,12 +128,14 @@ function fixture(dir: string, name: string, doc: object, skills = false) {
   return { bare, update, read: () => JSON.parse(git(bare, "show", "HEAD:profiles.json")) };
 }
 
-test("two local Git layers preserve role edits, block stale upstream and reset without shadowing the skill", async t => {
+function layeredHub(t, disabled: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "fleet-routes-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const upstream = fixture(dir, "upstream", { ...common, profiles }, true);
   const ext = { repository: upstream.bare, branch: "main", locale: "en" };
-  const own = fixture(dir, "own", { ...common, profiles: [], extends: ext });
+  const own = fixture(dir, "own", {
+    ...common, profiles: [], extends: ext, ...(disabled.length ? { disabled_upstream_profiles: disabled } : {}),
+  });
   const opts = { repository: own.bare, branch: "main", mirrorRoot: join(dir, "mirrors"), allowLocalForTesting: true };
   const policy = { ...PolicySchema.parse({ branch: "main" }), repository: own.bare };
   const hub = new HubManager({
@@ -144,7 +149,75 @@ test("two local Git layers preserve role edits, block stale upstream and reset w
   });
   t.after(() => hub.dispose());
   const api = { hosts: { list: async () => ({ self: { serverId: "hub", label: "hub" }, hosts: [] }) } };
-  let kit = HubKitGetOutputSchema.parse(await hub.getKit(api, { forceRefresh: true }));
+  const read = async () => HubKitGetOutputSchema.parse(await hub.getKit(api, { forceRefresh: true }));
+  return { own, upstream, opts, ext, hub, api, dir, read };
+}
+
+test("inherited defaults remain editable after upgrading a kit with an explicitly hidden candidate", async t => {
+  const { own, upstream, opts, hub, api, dir, read } = layeredHub(t, ["two"]);
+  const before = await read();
+  assert.deepEqual(before.roleRoutes, defaults);
+  const file = join(dir, "upstream", "skills", path);
+  const changed = JSON.stringify(routes) + "\n";
+  writeFileSync(file, changed);
+  upstream.update({ ...common, profiles });
+  const kit = await read();
+  assert.equal(kit.writable, true, kit.error ?? "");
+  assert.equal(kit.baseRevision, before.baseRevision);
+  assert.notEqual(kit.effectiveRevision, before.effectiveRevision);
+  assert.deepEqual(kit.roleRoutes, routes);
+  assert.equal(kit.roleRoutesOverridden, false);
+  assert.deepEqual(kit.profiles.map(p => p.id), ["one"]);
+  assert.deepEqual(kit.disabledUpstreamProfiles.map(p => p.id), ["two"]);
+  assert.throws(() => validateRoleRoutes(kit.roleRoutes, kit.profiles), /two.*worker/);
+  clearHubSnapshotCache();
+  const cached = await readCachedMirrorSnapshot(own.bare, "main", opts.mirrorRoot, "git", opts);
+  assert.equal(cached?.bundle.files[path], changed);
+  assert.deepEqual(cached?.bundle.profiles.map(p => p.id), ["one"]);
+  const publish = (base, payload) => hub.publishKit(api, HubKitPublishInputSchema.parse({
+    baseRevision: base.baseRevision, enablePaseoTools: true, ...payload,
+  }));
+  const save = (base, roleRoutes) => publish(base, { roleRoutes, roleRoutesBaseRevision: base.effectiveRevision });
+  assert.equal((await save(before, defaults)).code, "CONFLICT");
+  assert.equal((await save(kit, routes)).code, "VALIDATION_ERROR");
+  assert.equal((await publish(kit, { profileOrder: ["one"] })).code, "VALIDATION_ERROR");
+  assert.equal(git(own.bare, "rev-parse", "HEAD"), kit.baseRevision);
+  const fixed = await save(kit, defaults);
+  assert.ok(fixed.ok, fixed.message);
+  assert.equal(fixed.kit.roleRoutesOverridden, true);
+  assert.deepEqual(own.read().disabled_upstream_profiles, ["two"]);
+  assert.deepEqual(own.read().role_routes, defaults);
+  assert.equal((await save(fixed.kit, null)).code, "VALIDATION_ERROR");
+  const restored = await publish(fixed.kit, { disabledUpstreamProfiles: [] });
+  assert.ok(restored.ok, restored.message);
+  const reset = await save(restored.kit, null);
+  assert.ok(reset.ok, reset.message);
+  assert.deepEqual(reset.kit.roleRoutes, routes);
+  assert.equal(reset.kit.roleRoutesOverridden, false);
+  assert.equal((await publish(reset.kit, { disabledUpstreamProfiles: ["two"] })).code, "VALIDATION_ERROR");
+});
+
+test("existing hidden profiles do not excuse private overrides, missing upstream IDs or prohibited models", async t => {
+  const { upstream, own, opts, dir } = layeredHub(t, ["two"]);
+  const fetch = () => fetchHubSnapshot({ ...opts, forceRefresh: true });
+  const raw = own.read();
+  own.update({ ...raw, role_routes: routes });
+  await assert.rejects(fetch(), /two.*worker/);
+  own.update(raw);
+  const file = join(dir, "upstream", "skills", path);
+  writeFileSync(file, JSON.stringify(routes));
+  upstream.update({ ...common, profiles: [profiles[0]] });
+  await assert.rejects(fetch(), /two.*worker/);
+  upstream.update({ ...common, profiles: [profiles[0], { ...profiles[1], model: "claude-sonnet" }] });
+  await assert.rejects(fetch(), /two.*worker/);
+  writeFileSync(file, JSON.stringify({ ...routes, version: 2 }));
+  upstream.update({ ...common, profiles });
+  await assert.rejects(fetch(), /role-routes.json/);
+});
+
+test("two local Git layers preserve role edits, block stale upstream and reset without shadowing the skill", async t => {
+  const { own, upstream, opts, ext, hub, api, read } = layeredHub(t);
+  let kit = await read();
   assert.equal(kit.writable, true, kit.error ?? "");
   assert.deepEqual(kit.roleRoutes, defaults);
   const edit = extra => HubKitPublishInputSchema.parse({ baseRevision: kit.baseRevision, enablePaseoTools: true, ...extra });

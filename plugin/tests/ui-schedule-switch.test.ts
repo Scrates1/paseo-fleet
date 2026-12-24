@@ -494,6 +494,21 @@ test('Dispatch priorities offer only eligible IDs, support compact navigation, u
     press('派单优先级');
     press('编辑共享配置 coder');
     assert.equal(edited, 'coder');
+    // A new upstream skill may reference a profile hidden in the overlay before this editor existed.
+    uiHook.locale = 'en';
+    kit.roleRoutesOverridden = false;
+    kit.roleRoutes = { ...routes, roles: { ...routes.roles, worker: ['hidden', 'coder', 'review'] } };
+    press('Dispatch priorities');
+    assert.match(textOf(render(Harness)), /Missing or ineligible configuration/);
+    assert.ok(button('Save to Repo').disabled);
+    press('Remove hidden from this priority list');
+    assert.doesNotMatch(textOf(render(Harness)), /Missing or ineligible configuration/);
+    assert.ok(!button('Save to Repo').disabled);
+    press('Cancel');
+    press('Discard & Back');
+    kit.roleRoutes = routes;
+    kit.roleRoutesOverridden = true;
+    uiHook.locale = 'zh-CN';
     kit.writable = false;
     press('派单优先级');
     assert.match(textOf(render(Harness)), /只读预览/);

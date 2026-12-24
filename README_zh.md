@@ -216,7 +216,9 @@ Paseo Fleet 会从 Hub 后台服务进程探测 Git 写入权限。只读模式�
 <details>
 <summary><strong>不同电脑可用的模型或厂商不一样怎么办？</strong></summary>
 
-可以在角色上配置同厂商的 `fallbackModels` 自动降级适配，也可以进入 **「同步设备」** 点选该设备，原地覆写任意角色的模型/厂商/模式。覆写仅保存在该设备的 `$HOME/.paseo-shared/host.json`，不会修改 Git 仓库默认值。
+进入**角色**，打开要编辑的角色。工程技能支持多模型时，可以添加候选模型、设置推理强度并按优先级排序。保存后首项成为角色默认模型，原有指令和权限模式保留。同步会核对目标设备的模型目录，没有兼容候选时会提示受影响的角色。设备上显式设置的模型仍优先使用。
+
+模型列表按角色 ID 保存在 `profiles.json` 的 `role_routes.modelCandidates` 中，与六项职责列表和界面排序相互独立。没有设置候选列表的角色保留原有 `fallbackModels` 行为。若只想调整一台电脑，在**同步设备**中选择该设备，覆写仅保存在该设备的 `$HOME/.paseo-shared/host.json`。
 
 </details>
 

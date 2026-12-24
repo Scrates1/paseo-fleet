@@ -216,7 +216,9 @@ To stream a snapshot without Git, Paseo Fleet opens an ephemeral terminal inside
 <details>
 <summary><strong>What if two machines have different providers or models available?</strong></summary>
 
-Add same-provider candidates to `fallbackModels` on a role for automatic adaptation, or open **Devices (`同步设备`)** → select the host → override any role's provider/model/mode locally. Overrides are written only to that machine's `$HOME/.paseo-shared/host.json` and never touch your Git repository.
+In **Roles**, open the role you want to edit. On a supported Paseo Engineering kit, add models, set reasoning options, and arrange them in priority order. Saving updates the role's default to the first entry and keeps its instructions and permission mode. Sync checks the listed choices against the device catalog. If none is compatible, it reports the affected role. An explicit device override still takes precedence.
+
+The ordered list lives in `profiles.json` under `role_routes.modelCandidates`, keyed by role ID. It is separate from the six responsibility lists and the display order. Roles without a list keep their existing `fallbackModels` behavior. To change just one machine, open **Synced Devices** and select the host. Local overrides stay in that machine's `$HOME/.paseo-shared/host.json`.
 
 </details>
 

@@ -58,6 +58,11 @@ export interface RolesViewProps {
   onReloadKit: () => Promise<boolean>;
 }
 
+function profileSubtitle(kit: HubKitGetOutput | null, id: string, model: string, t: TranslateFn) {
+  const map = kit?.roleRoutes?.modelCandidates;
+  return map && Object.hasOwn(map, id) ? [model, t("models.count", { count: map[id].length })] : [model];
+}
+
 function RoleListActions({
   t, colors, reorder, kit, profiles, loading, writable, hubSupported, isCheckingWritable, hiddenRestore, onOpenCreateRole,
 }: Pick<RolesViewProps,
@@ -70,7 +75,8 @@ function RoleListActions({
     <>
       {kit?.roleRoutes && (
         <ActionButton
-          label={t("routing.title")}
+          label={t(kit.roleRoutes.modelCandidates ? "models.mapping" : "routing.title")}
+          variant={kit.roleRoutes.modelCandidates ? "ghost" : "secondary"}
           disabled={loading || Boolean(hiddenRestore?.confirmRoleId || hiddenRestore?.publish.isActive)}
           onPress={reorder.priority.open}
           colors={colors}
@@ -78,7 +84,7 @@ function RoleListActions({
       )}
       {canReorder && (
         <ActionButton
-          label={t("roles.reorderRoles")}
+          label={t(kit?.roleRoutes?.modelCandidates ? "models.display" : "roles.reorderRoles")}
           testActionLabel={t("roles.reorderA11y")}
           variant="secondary"
           onPress={reorder.enter}
@@ -450,7 +456,7 @@ export function RolesView({
                 t,
               );
 
-              const subtitleParts = [`${provLabel} · ${modelLabel}`];
+              const subtitleParts = profileSubtitle(kit, role.id, `${provLabel} · ${modelLabel}`, t);
               if (role.modeId) {
                 const modeEntry = provMeta?.modes?.find((m) => m.id === role.modeId);
                 subtitleParts.push(

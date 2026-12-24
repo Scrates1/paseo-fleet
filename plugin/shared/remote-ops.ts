@@ -81,6 +81,51 @@ function inspectMountedSkills(prompt: string, expectedSkills?: readonly string[]
   return { paseoHome: release?.[1]?.trim(), installedDigest, skillMounted };
 }
 
+function candidateSet(options?: InspectHostOptions) {
+  return new Map(Object.entries(options?.roleRoutes?.modelCandidates ?? {}));
+}
+
+type AvailabilityCheck = (profile: KitProfileOverride & { provider: string }) => boolean;
+
+function createAvailabilityCheck(
+  catalog: HostInspectionResult["catalog"],
+  metadata: Map<string, HostInspectionResult["providers"][number]>,
+): AvailabilityCheck {
+  return p => {
+    const models = catalog[p.provider];
+    if (!models) return false;
+    const modelOk = models.some(
+      m => m.id === p.model && (!p.thinkingOptionId || m.thinkingOptions.some(t => t.id === p.thinkingOptionId)),
+    );
+    if (!modelOk) return false;
+    const modes = metadata.get(p.provider)?.modes ?? [];
+    const mode = normalizeOptionalModeId(p.modeId);
+    return !mode || !modes.length || modes.some(m => m.id === mode);
+  };
+}
+
+function configuredAvailable(
+  profile: KitProfile,
+  choices: ReturnType<typeof candidateSet>,
+  available: AvailabilityCheck,
+) {
+  const candidates = choices.get(profile.id);
+  if (!candidates) return available(profile);
+  return candidates.some(item => available({ ...item, modeId: profile.modeId }));
+}
+
+function inspectionState(
+  installed: boolean,
+  currentOk: boolean,
+  defaultOk: boolean,
+  exactMatch: boolean,
+): RoleInspection["state"] {
+  if (!defaultOk && !currentOk) return "blocked";
+  if (!installed) return "missing";
+  if (!currentOk) return "drifted";
+  return exactMatch ? "synced" : "adapted";
+}
+
 export async function inspectHostViaRpc(
   api: RemoteApi,
   expectedProfiles: readonly KitProfile[] = DEFAULT_SHARED_PROFILES,
@@ -88,11 +133,13 @@ export async function inspectHostViaRpc(
   options?: InspectHostOptions,
 ): Promise<HostInspectionResult> {
   const { config } = await api.config.get();
+  const choices = candidateSet(options);
   const expectedIds = new Set(expectedProfiles.map((p) => p.id));
   const activeProfiles = config.agentProfiles ?? [];
   const needed = new Set<string>(
     [
       ...expectedProfiles.map((p) => p.provider),
+      ...Array.from(choices.values()).flat().map(entry => entry.provider),
       ...activeProfiles.filter((x) => expectedIds.has(x.id)).map((x) => x.provider),
     ].filter((x): x is string => typeof x === "string" && x.length > 0),
   );
@@ -100,20 +147,7 @@ export async function inspectHostViaRpc(
   const { catalog, providers, refreshOutcome } = await discoverProvidersAndCatalog(api, needed, options);
   const providerMetaById = new Map(providers.map((entry) => [entry.id, entry]));
 
-  const available = (p: KitProfileOverride & { provider: string }) => {
-    const models = catalog[p.provider];
-    if (!models) return false;
-    const modelOk = models.some(
-      (m) =>
-        m.id === p.model &&
-        (!p.thinkingOptionId || m.thinkingOptions.some((t) => t.id === p.thinkingOptionId)),
-    );
-    if (!modelOk) return false;
-    const pModes = providerMetaById.get(p.provider)?.modes ?? [];
-    const pMode = normalizeOptionalModeId(p.modeId);
-    if (pMode && pModes.length > 0 && !pModes.some((m) => m.id === pMode)) return false;
-    return true;
-  };
+  const available = createAvailabilityCheck(catalog, providerMetaById);
 
   const blockers: ModelBlocker[] = [];
   const roleStatuses: RoleInspection[] = [];
@@ -125,8 +159,8 @@ export async function inspectHostViaRpc(
     const actThink = current?.thinkingOptionId ?? null;
     const expMode = normalizeOptionalModeId(p.modeId);
     const actMode = normalizeOptionalModeId(current?.modeId);
-    const defaultOk = available(p);
-    const currentOk = Boolean(current && available(current));
+    const candidates = choices.get(p.id);
+    const defaultOk = configuredAvailable(p, choices, available);
     const providerSame = Boolean(current && current.provider === p.provider);
     const expectedProviderMeta = providerMetaById.get(p.provider);
     const expectedProviderModes = expectedProviderMeta?.modes ?? [];
@@ -142,6 +176,7 @@ export async function inspectHostViaRpc(
         actThink === expThink &&
         (actMode === expMode || !expModeIncompatible),
     );
+    const currentOk = Boolean(current && (exactMatch && candidates ? defaultOk : available(current)));
     const providerCandidates: ModelCandidate[] = (catalog[p.provider] ?? []).map((m) => ({
       ...m,
       thinkingOptions: m.thinkingOptions ?? [],
@@ -149,10 +184,10 @@ export async function inspectHostViaRpc(
     let autoMatch: AutoModelMatch | null = null;
     let suggestedMatch: SuggestedModelMatch | null = null;
     if (!defaultOk && !currentOk) {
-      autoMatch = pickAutoModel(p, providerCandidates, expectedProviderMeta);
+      autoMatch = candidates ? null : pickAutoModel(p, providerCandidates, expectedProviderMeta);
       if (autoMatch) {
         autoMatchedOverrides[p.id] = autoMatch;
-      } else {
+      } else if (!candidates) {
         suggestedMatch = pickSuggestedModel(p, catalog, providers, providerMetaById);
       }
       blockers.push({
@@ -185,16 +220,7 @@ export async function inspectHostViaRpc(
       actualModel: current?.model ?? null,
       actualThinking: actThink,
       actualModeId: actMode,
-      state:
-        !defaultOk && !currentOk
-          ? "blocked"
-          : !current
-            ? "missing"
-            : !currentOk
-              ? "drifted"
-              : exactMatch
-                ? "synced"
-                : "adapted",
+      state: inspectionState(Boolean(current), currentOk, defaultOk, exactMatch),
       defaultAvailable: defaultOk,
       autoMatch,
       suggestedMatch,

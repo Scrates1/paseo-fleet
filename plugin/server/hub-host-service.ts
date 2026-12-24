@@ -222,7 +222,7 @@ export abstract class HubHostService extends HubKitService {
     const kit = await this.getExpectedKit(policy);
     const startedAt = refreshProviders.length ? undefined : new Date().toISOString();
     const rawInspection = await this.withHostClient(paseo, input.targetServerId, (api) =>
-      inspectHostViaRpc(api, kit.profiles, kit.skills, { refreshProviders }),
+      inspectHostViaRpc(api, kit.profiles, kit.skills, { refreshProviders, roleRoutes: kit.roleRoutes }),
     );
     const inspectedAt = startedAt ?? new Date().toISOString();
     const active = !this.disposed && this.hostGen(input.targetServerId) === gen;
@@ -318,7 +318,9 @@ export abstract class HubHostService extends HubKitService {
     const snapshot = input.snapshotOverride ?? (await this.ensureSnapshot(Boolean(input.forceRefresh)));
     this.assertPushHostActive(input.targetServerId, gen);
     return this.withHostClient(paseo, input.targetServerId, async (api) => {
-      const inspection = await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills);
+      const inspection = await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills, {
+        roleRoutes: snapshot.roleRoutes,
+      });
       this.assertPushHostActive(input.targetServerId, gen);
       const explicitOverrides = input.profileOverrides ?? {};
       const autoAdapt = input.autoAdaptModels !== false;
@@ -363,6 +365,7 @@ export abstract class HubHostService extends HubKitService {
       const rawRefreshed =
         !this.disposed && this.hostGen(input.targetServerId) === gen
           ? await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills, {
+              roleRoutes: snapshot.roleRoutes,
               cachedCatalog: { catalog: inspection.catalog, providers: inspection.providers },
             }).catch(() => null)
           : null;
@@ -444,6 +447,7 @@ export abstract class HubHostService extends HubKitService {
             fetchedAt: null,
             error: null,
             ...(cached.profiles ? { profiles: cached.profiles } : {}),
+            ...(cached.roleRoutes ? { roleRoutes: cached.roleRoutes } : {}),
             ...(cached.skills ? { skills: cached.skills } : {}),
             ...(cached.enablePaseoTools !== undefined ? { enablePaseoTools: cached.enablePaseoTools } : {}),
             ...(cached.extends !== undefined ? { extends: cached.extends } : {}),

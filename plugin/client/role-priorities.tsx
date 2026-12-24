@@ -20,7 +20,7 @@ function PriorityHeader({ t, colors, reorder, draft, syncableTargetsCount: count
     <View style={{ gap: 10 }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <Text accessibilityRole="header" style={{ fontSize: 20, fontWeight: "600", color: colors.foreground }}>
-          {t("routing.title")}
+          {t(draft.routes.modelCandidates ? "models.mapping" : "routing.title")}
         </Text>
         <QuietTag text={t(draft.overridden || reorder.dirty ? "routing.custom" : "routing.defaults")} colors={colors} />
         {reorder.dirty && <QuietTag text={t("common.unsavedChanges")} tone="warning" colors={colors} />}
@@ -36,7 +36,7 @@ function PriorityHeader({ t, colors, reorder, draft, syncableTargetsCount: count
             variant="primary" disabled={!canSave} onPress={() => void reorder.save(count > 0)} colors={colors} />
         </View>
       </View>
-      <Text style={{ fontSize: 13, lineHeight: 19, color: colors.foregroundMuted }}>{t("routing.hint")}</Text>
+      <Text style={{ fontSize: 13, lineHeight: 19, color: colors.foregroundMuted }}>{t(draft.routes.modelCandidates ? "models.mappingHint" : "routing.hint")}</Text>
       {draft.discarding && (
         <InlineBanner tone="warning" message={t("routing.discard")} colors={colors} actions={
           <>
@@ -172,7 +172,7 @@ function PriorityList(props: PriorityProps) {
         <FormSelectRow label={t("routing.add")} value="" options={options} open={!locked && draft.picker}
           disabled={locked || full || !options.length}
           placeholder={t(full ? "routing.limit" : options.length ? "routing.pick" : "routing.none")}
-          accessibilityLabel={t("routing.add")} helperText={t("routing.addHelp")}
+          accessibilityLabel={t("routing.add")} helperText={t(draft.routes.modelCandidates ? "models.mappingAdd" : "routing.addHelp")}
           onToggle={() => change({ type: "picker" })} onSelect={(id) => change({ type: "add", id })}
           colors={colors} compact={compact} />
       </HairlineList>
@@ -193,7 +193,7 @@ export function RolePriorities(props: PriorityProps) {
     <View style={{ gap: 16 }}>
       <PriorityHeader {...props} />
       {draft.reset ? (
-        <InlineBanner tone="warning" message={t("routing.resetHint")} colors={colors} actions={
+        <InlineBanner tone="warning" message={t(draft.routes.modelCandidates ? "models.mappingReset" : "routing.resetHint")} colors={colors} actions={
           <ActionButton label={t("routing.undo")} disabled={!reorder.priority.canEdit || draft.discarding}
             colors={colors} onPress={() => reorder.priority.change({ type: "reset" })} />
         } />

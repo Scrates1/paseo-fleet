@@ -4,6 +4,7 @@ import { formatProviderLabel } from "../shared/remote-ops.ts";
 import type { KitProfile } from "./kit-model.ts";
 import { clearCatalogRefresh, ModelCatalogHeaderBar, SelectedModelCoverageHint } from "./model-catalog-hints.tsx";
 import { ModelConfigForm } from "./model-config-form.tsx";
+import { RoleModelFields } from "./role-model-fields.tsx";
 import type { RoleEditorInputs } from "./role-edit-layout.tsx";
 import { initialHostDraftForRole, RoleHostsSection } from "./role-hosts-section.tsx";
 import { ActionButton, HairlineList, SectionHeader } from "./ui-primitives.tsx";
@@ -15,11 +16,7 @@ interface RoleDefaultFieldsProps
 
 export function RoleDefaultFields(inputs: RoleDefaultFieldsProps) {
   const { t, roleForm, setRoleForm, setFormError } = inputs.draft;
-  const { colors, writable, compact } = inputs.props;
-  const { modelValue, showCoverageHint, selectedProvAvail, inspectedCount, selectedProvMeta } =
-    inputs.details;
-  const { fleetProviderCatalog } = inputs.navigation;
-  const { existingRole } = inputs;
+  const { colors, writable } = inputs.props;
   return (
     <>
       <View style={{ gap: 6 }}>
@@ -48,6 +45,18 @@ export function RoleDefaultFields(inputs: RoleDefaultFieldsProps) {
         />
       </View>
 
+      {inputs.draft.models.supported ? <RoleModelFields {...inputs} /> : <LegacyModelFields {...inputs} />}
+    </>
+  );
+}
+
+function LegacyModelFields(inputs: RoleDefaultFieldsProps) {
+  const { t, setRoleForm, setFormError } = inputs.draft;
+  const { colors, writable, compact } = inputs.props;
+  const { modelValue, showCoverageHint, selectedProvAvail, inspectedCount, selectedProvMeta } = inputs.details;
+  const { fleetProviderCatalog } = inputs.navigation;
+  const { existingRole } = inputs;
+  return (
       <View style={{ gap: 6 }}>
         <SectionHeader title={t("roleEdit.defaultConfigSection")} colors={colors} />
         <ModelCatalogHeaderBar
@@ -116,7 +125,6 @@ export function RoleDefaultFields(inputs: RoleDefaultFieldsProps) {
           </Text>
         )}
       </View>
-    </>
   );
 }
 

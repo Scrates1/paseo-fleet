@@ -343,7 +343,7 @@ function buildModelOptions(currentModels: readonly FleetCatalogModel[], t: Trans
   });
 }
 
-function buildModeOptions(
+export function buildModeOptions(
   modeMeta: ReturnType<typeof resolveProviderModeMetaFromCatalog>,
   t: TranslateFn,
 ): FormSelectOption[] {

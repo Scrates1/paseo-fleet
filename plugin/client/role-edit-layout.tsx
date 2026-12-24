@@ -41,6 +41,7 @@ export function renderRoleSections(sources: RoleEditorInputs) {
             variant="secondary"
             size="sm"
             onPress={() => {
+              sources.draft.models.discard();
               setRoleForm({ ...existingRole });
               setFormError(null);
             }}

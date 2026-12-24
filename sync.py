@@ -36,6 +36,15 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
+def _device_overrides(bundle, host, overrides):
+    metadata = host.get("profile_override_meta")
+    if not isinstance(metadata, dict) or not overrides:
+        return overrides
+    ordered = validate_bundle_routes(bundle)
+    return {pid: patch for pid, patch in overrides.items()
+            if pid not in ordered or _classify_stored_override(pid, overrides, metadata)[1] != "auto"}
+
+
 def effective_profiles(bundle, host):
     profiles = copy.deepcopy(bundle["profiles"])
     if not profiles or not isinstance(profiles, list):
@@ -50,6 +59,7 @@ def effective_profiles(bundle, host):
         raise ValueError("profile_overrides must be an object")
     if set(overrides) - set(ids):
         raise ValueError("Override refers to an unknown profile ID")
+    overrides = _device_overrides(bundle, host, overrides)
     for profile in profiles:
         orig_provider = profile.get("provider")
         changes = overrides.get(profile["id"])
@@ -75,6 +85,8 @@ def effective_profiles(bundle, host):
                 profile[key] = {**(profile.get(key) or {}), **value}
             else:
                 profile[key] = value
+        if "modelCandidates" in profile or "role_routes" in profile:
+            raise ValueError("Keep engineering routes outside CLI profiles")
         for key in ("id", "name", "provider", "model"):
             if not isinstance(profile.get(key), str) or not profile[key].strip():
                 raise ValueError(f"Profile requires a nonempty {key}")
@@ -211,6 +223,9 @@ def _resolve_role_override(rid, ctx):
             row = _apply_override_patch(patch, merge_base)
             return row, {"source": "explicit", "fp": override_fingerprint(row), "at": ctx["now"]}
     state = _classify_stored_override(rid, ctx["cur_ov"], ctx["cur_meta"])
+    if rid in ctx["ordered"] and state[1] == "auto":
+        # A previous auto match is not an explicit device choice. Keep suspended manual pins.
+        return None, (_make_suspended_meta(state[2], state[3] or ctx["now"]) if state[2] else None)
     return _resolve_implicit_override(rid, state, ctx)
 
 
@@ -222,13 +237,16 @@ def resolve_host_overrides(stored_host, payload, valid_ids):
     intents = intents if isinstance(intents, dict) else {}
     bundle = payload.get("bundle") if isinstance(payload, dict) and isinstance(payload.get("bundle"), dict) else {}
     bundle_by_id = {p["id"]: p for p in (bundle.get("profiles") or []) if isinstance(p, dict) and p.get("id")}
+    ordered = validate_bundle_routes(bundle)
+    auto = intents.get("auto") if isinstance(intents.get("auto"), dict) else {}
     ctx = {
+        "ordered": ordered,
         "cur_ov": cur_ov,
         "cur_meta": cur_meta,
         "explicit": intents.get("explicit") if isinstance(intents.get("explicit"), dict) else {},
         "default_ok": intents.get("default_ok") if isinstance(intents.get("default_ok"), dict) else {},
         "current_ok": intents.get("current_ok") if isinstance(intents.get("current_ok"), dict) else {},
-        "auto_map": intents.get("auto") if isinstance(intents.get("auto"), dict) else {},
+        "auto_map": {rid: row for rid, row in auto.items() if rid not in ordered},
         "base_map": intents.get("base") if isinstance(intents.get("base"), dict) else {},
         "bundle_by_id": bundle_by_id,
         "now": datetime.now(timezone.utc).isoformat(),
@@ -467,7 +485,28 @@ def call_cli(cli, home, *args):
         raise RuntimeError("Paseo returned non-JSON output; check CLI compatibility") from exc
 
 
-def check_runtime(cli, home, host, profiles):
+def _model_failure(profile, candidate, providers, models, *, ordered):
+    provider = candidate["provider"]
+    meta = providers.get(provider)
+    if not meta:
+        return f"Provider unavailable: {provider}"
+    hits = [m for m in models(provider) if m.get("id") == candidate["model"]]
+    if not hits or (ordered and len(hits) != 1):
+        return f"Model unavailable: {provider}/{candidate['model']}"
+    model = hits[-1]
+    thinking = candidate.get("thinkingOptionId")
+    if thinking and thinking not in (model.get("thinkingOptionIds") or []):
+        return f"Thinking option unavailable for {profile['id']}: {thinking}"
+    if ordered:
+        mode = profile.get("modeId")
+        if not route_active(model):
+            return f"Model disabled: {provider}/{candidate['model']}"
+        if mode and any("modeIds" in row and mode not in (row.get("modeIds") or []) for row in (meta, model)):
+            return f"Mode unavailable for {profile['id']}: {mode}"
+    return None
+
+
+def check_runtime(cli, home, host, profiles, candidates=None):
     status = call_cli(cli, home, "daemon", "status")
     if status.get("connectedDaemon") != "reachable":
         raise RuntimeError("Target daemon is not reachable")
@@ -480,23 +519,40 @@ def check_runtime(cli, home, host, profiles):
     # Query the provider endpoint instead of treating omitted details as failure.
     providers = call_cli(cli, home, "provider", "ls")
     available = {
-        p["provider"]
+        p["provider"]: p
         for p in providers
         if p.get("status") in ("available", "ready", "loading")
         and p.get("enabled") is not False
         and str(p.get("enabled", "")).lower() != "disabled"
     }
-    for provider in sorted({p["provider"] for p in profiles}):
-        if provider not in available:
-            raise RuntimeError(f"Provider unavailable: {provider}")
-        models = {m["id"]: m for m in call_cli(cli, home, "provider", "models", provider)}
-        for profile in (p for p in profiles if p["provider"] == provider):
-            model = models.get(profile["model"])
-            if model is None:
-                raise RuntimeError(f"Model unavailable: {provider}/{profile['model']}")
-            thinking = profile.get("thinkingOptionId")
-            if thinking and thinking not in model.get("thinkingOptionIds", []):
-                raise RuntimeError(f"Thinking option unavailable for {profile['id']}: {thinking}")
+    inventory = {}
+
+    def models(provider):
+        if provider not in inventory:
+            try:
+                inventory[provider] = call_cli(cli, home, "provider", "models", provider)
+            except RuntimeError as error:
+                inventory[provider] = error
+        if isinstance(inventory[provider], RuntimeError):
+            raise inventory[provider]
+        return inventory[provider]
+
+    for profile in profiles:
+        ordered = (candidates or {}).get(profile["id"])
+        # Keep the actual device settings. The engineering selector chooses the live model.
+        for candidate in [profile, *(ordered or [])]:
+            try:
+                issue = _model_failure(profile, candidate, available, models, ordered=bool(ordered))
+            except RuntimeError:
+                if not ordered:
+                    raise
+                issue = "Provider catalog unavailable"
+            if not issue:
+                break
+        else:
+            if ordered:
+                raise RuntimeError(f"Model unavailable: no compatible model candidate for {profile['id']}: {issue}")
+            raise RuntimeError(issue)
     return {"serverId": status.get("serverId"), "version": status.get("daemonVersion")}
 
 
@@ -879,7 +935,8 @@ def set_field(cli, home, path, value):
 def _resolve_transaction_runtime(cli, home, pinned_host, pending, *, rolling_back=False, verified_runtime=None):
     if not rolling_back and verified_runtime is not None:
         return verified_runtime
-    return check_runtime(cli, home, pinned_host, [] if rolling_back else pending["profiles"])
+    return check_runtime(cli, home, pinned_host, [] if rolling_back else pending["profiles"],
+                         pending.get("model_candidates"))
 
 
 def resume_transaction(cli, home, host, rollback=False, *, verified_runtime=None):
@@ -976,6 +1033,7 @@ def recover(host, rollback=False):
 
 
 def install(bundle, host, apply=False):
+    candidates = validate_bundle_routes(bundle)
     home = host_home(host)
     cli = get_cli(host)
     state = home / "shared-config"
@@ -983,7 +1041,7 @@ def install(bundle, host, apply=False):
         if (state / "pending.json").exists():
             return installation_status(host)
         plan = plan_install(bundle, host)
-        runtime = check_runtime(cli, home, host, plan["profiles"])
+        runtime = check_runtime(cli, home, host, plan["profiles"], candidates)
         marker = state / "installed.json"
         previous = read_json(marker) if marker.exists() else None
         changed = bool(plan["files"] or plan["entries"] or plan["needs_target_sync"] or previous != plan["record"])
@@ -996,7 +1054,7 @@ def install(bundle, host, apply=False):
         if (state / "pending.json").exists():
             recovery = resume_transaction(cli, home, host)
         profiles = effective_profiles(bundle, host)
-        runtime = check_runtime(cli, home, host, profiles)
+        runtime = check_runtime(cli, home, host, profiles, candidates)
         # Re-plan after slow provider checks so concurrent UI edits are preserved cleanly without wedging pending.json.
         plan = plan_install(bundle, host)
         marker = state / "installed.json"
@@ -1022,6 +1080,8 @@ def install(bundle, host, apply=False):
                    "entries": plan["entries"],
                    "skill_hashes": {p: hashlib.sha256(s.encode("utf-8")).hexdigest()
                                    for p, s in bundle["files"].items()}}
+        if candidates:
+            pending["model_candidates"] = candidates
         atomic_write(state / "pending.json", json_bytes(pending))
         resume_transaction(cli, home, host, verified_runtime=runtime)
         return report
@@ -1031,14 +1091,18 @@ ROUTE_FILE = "paseo-engineering/role-routes.json"
 ROUTE_ROLES = ("coordinator", "triage", "explorer", "redteam", "worker", "reviewer")
 
 
+def route_active(profile):
+    return (profile.get("archivedAt") is None and profile.get("archived", False) is False
+            and profile.get("disabled", False) is False and profile.get("status", "available") == "available"
+            and str(profile.get("enabled", True)).lower() in ("enabled", "true"))
+
+
 def route_candidate(profile):
     # Mirror the Hub's static model allowlist. Dispatch rechecks live device settings.
     source, model = profile.get("provider"), profile.get("model")
     if not isinstance(model, str) or not isinstance(source, str):
         return False
-    if (profile.get("archivedAt") is not None or profile.get("archived", False) is not False
-            or profile.get("disabled", False) is not False or profile.get("status", "available") != "available"
-            or str(profile.get("enabled", True)).lower() not in ("enabled", "true")):
+    if not route_active(profile):
         return False
     if re.search("claude|anthropic|opus|sonnet|haiku|fallback|orchestrator|auto", model):
         return False
@@ -1048,18 +1112,51 @@ def route_candidate(profile):
             and bool(re.fullmatch(r"(gpt|chatgpt|codex|o[0-9]+)(-[a-z0-9._-]+)?", model)))
 
 
+def route_id(value):
+    return (isinstance(value, str) and value not in ("__proto__", "prototype", "constructor")
+            and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", value))
+
+
+def candidate_key(entry):
+    return entry["provider"], entry["model"], entry.get("thinkingOptionId")
+
+
+def ordered_models(raw):
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid modelCandidates")
+    result = {}
+    for pid, entries in raw.items():
+        if not route_id(pid) or not isinstance(entries, list) or not 1 <= len(entries) <= 50:
+            raise ValueError("Invalid model candidate list")
+        distinct = set()
+        result[pid] = []
+        for entry in entries:
+            if (not isinstance(entry, dict) or set(entry) - {"provider", "model", "thinkingOptionId"}
+                    or not route_candidate(entry) or
+                    ("thinkingOptionId" in entry and not route_id(entry["thinkingOptionId"]))):
+                raise ValueError(f"Invalid model candidate for {pid}")
+            key = candidate_key(entry)
+            if key in distinct:
+                raise ValueError(f"Duplicate model candidate for {pid}")
+            distinct.add(key)
+            result[pid].append({k: entry[k] for k in ("provider", "model", "thinkingOptionId") if k in entry})
+    return result
+
+
 def ordered_routes(raw):
-    if (not isinstance(raw, dict) or set(raw) != {"version", "roles"}
+    if (not isinstance(raw, dict) or set(raw) - {"modelCandidates"} != {"version", "roles"}
             or type(raw["version"]) is not int or raw["version"] != 1
             or not isinstance(raw["roles"], dict) or set(raw["roles"]) != set(ROUTE_ROLES)):
         raise ValueError("Invalid engineering role routes")
     roles = {name: raw["roles"][name] for name in ROUTE_ROLES}
     for role, ids in roles.items():
         if (not isinstance(ids, list) or not 1 <= len(ids) <= 50
-                or not all(isinstance(pid, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", pid)
-                           for pid in ids) or len(set(ids)) != len(ids)):
+                or not all(route_id(pid) for pid in ids) or len(set(ids)) != len(ids)):
             raise ValueError(f"Invalid candidate list for {role}")
-    return {"version": 1, "roles": roles}
+    result = {"version": 1, "roles": roles}
+    if "modelCandidates" in raw:
+        result["modelCandidates"] = ordered_models(raw["modelCandidates"])
+    return result
 
 
 def compose_local_routes(bundle, files):
@@ -1070,21 +1167,47 @@ def compose_local_routes(bundle, files):
         return
     defaults = ordered_routes(json.loads(files[ROUTE_FILE]))
     if "role_routes" in bundle:
-        routes = ordered_routes(bundle.pop("role_routes"))
+        override = ordered_routes(bundle.pop("role_routes"))
+        if "modelCandidates" in override and "modelCandidates" not in defaults:
+            raise ValueError("Upgrade the engineering skill to support model candidates")
+        routes = {**defaults, **override}
         files[ROUTE_FILE] = json.dumps(routes, ensure_ascii=False, indent=2) + "\n"
-    else:
-        routes = defaults
-    profiles = {p["id"]: p for p in bundle["profiles"]}
-    if len(profiles) != len(bundle["profiles"]):
+
+
+def validate_bundle_routes(bundle):
+    if "role_routes" in bundle or "modelCandidates" in bundle:
+        raise ValueError("Routes must be compiled into the engineering skill in a published bundle")
+    files = bundle.get("files")
+    if not isinstance(files, dict) or ROUTE_FILE not in files:
+        return {}
+    routes = ordered_routes(json.loads(files[ROUTE_FILE]))
+    # A read-only compatibility record may describe an inherited, explicitly hidden profile.
+    # It must stay out of effective_profiles, the CLI and the live selection inventory.
+    hidden = bundle.get("hidden_route_profiles", [])
+    if not isinstance(hidden, list) or any(
+            not isinstance(p, dict) or set(p) - {"id", "provider", "model", "thinkingOptionId"}
+            or not route_id(p.get("id")) for p in hidden):
+        raise ValueError("Invalid hidden route profiles")
+    known = [*bundle["profiles"], *hidden]
+    profiles = {p["id"]: p for p in known}
+    if len(profiles) != len(known):
         raise ValueError("Duplicate profile IDs")
     for role, ids in routes["roles"].items():
         for pid in ids:
             if pid not in profiles or not route_candidate(profiles[pid]):
                 raise ValueError(f"Invalid candidate {pid} for {role}")
+    candidates = routes.get("modelCandidates", {})
+    for pid, entries in candidates.items():
+        profile = profiles.get(pid)
+        if not profile or not route_candidate(profile) or candidate_key(profile) != candidate_key(entries[0]):
+            raise ValueError(f"First candidate must match the default for {pid}")
+    return candidates
 
 
 def load_bundle(root):
     bundle = read_json(root / "profiles.json")
+    if "hidden_route_profiles" in bundle:
+        raise ValueError("Only a composed Hub bundle may describe hidden upstream profiles")
     if bundle.get("version") != 1 or not isinstance(bundle.get("enable_paseo_tools"), bool):
         raise ValueError("Unsupported profiles.json version or missing enable_paseo_tools")
     skills_root = root / "skills"
@@ -1110,6 +1233,7 @@ def load_bundle(root):
             files[rel] = full.read_text(encoding="utf-8")
     compose_local_routes(bundle, files)
     bundle["files"] = files
+    validate_bundle_routes(bundle)
     return bundle
 
 

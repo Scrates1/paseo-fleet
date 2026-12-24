@@ -33,7 +33,7 @@ export function RoleHeaderActions(inputs: RoleHeaderActionsProps) {
           label={t("provenance.convertToOverride")}
           variant="secondary"
           size="sm"
-          disabled={publish.isRunning}
+          disabled={publish.isRunning || inputs.draft.models.blocked}
           onPress={() => void executeSave(syncableHosts.length > 0, true)}
           colors={colors}
         />
@@ -43,7 +43,7 @@ export function RoleHeaderActions(inputs: RoleHeaderActionsProps) {
           label={t("provenance.resetToUpstream")}
           variant="secondary"
           size="sm"
-          disabled={publish.isRunning}
+          disabled={publish.isRunning || inputs.draft.models.blocked}
           onPress={() => setConfirmAction("reset")}
           colors={colors}
         />
@@ -191,12 +191,18 @@ interface RoleFooterProps
   existingRole: KitProfile | null;
 }
 
+function removalHintKey(inputs: RoleFooterProps) {
+  if (!inputs.details.inPriority) return "common.keepAtLeastOne";
+  return inputs.draft.models.supported ? "models.referenced" : "routing.referenced";
+}
+
 export function RoleFooter(inputs: RoleFooterProps) {
   const { confirmAction, t, setConfirmAction, isCreate, publish } = inputs.draft;
   const { colors, writable } = inputs.props;
   const { syncableHosts, isUpstreamRole, isOverrideRole, canRemoveOrHide, isPrivateRole } =
     inputs.details;
-  const removalHint = inputs.details.inPriority ? "routing.referenced" : "common.keepAtLeastOne";
+  const removalHint = removalHintKey(inputs);
+  const removalDisabled = !canRemoveOrHide || publish.isRunning || inputs.draft.models.blocked;
   const { executeHideUpstream, executeDelete, executeSave } = inputs.commands;
   const { bothDirty, showSaveRepoOnlyBtn, isSavingAsOverride, canSubmit, primaryLabel } = inputs.options;
   const { dirtyHostServerIds, hasUnsaved, requestClose } = inputs.navigation;
@@ -307,7 +313,7 @@ export function RoleFooter(inputs: RoleFooterProps) {
                 variant="ghost"
                 tone="danger"
                 size="sm"
-                disabled={!canRemoveOrHide || publish.isRunning}
+                disabled={removalDisabled}
                 onPress={() => setConfirmAction("hide")}
                 colors={colors}
               />
@@ -326,7 +332,7 @@ export function RoleFooter(inputs: RoleFooterProps) {
                 variant="ghost"
                 tone="danger"
                 size="sm"
-                disabled={!canRemoveOrHide || publish.isRunning}
+                disabled={removalDisabled}
                 onPress={() => setConfirmAction("delete")}
                 colors={colors}
               />

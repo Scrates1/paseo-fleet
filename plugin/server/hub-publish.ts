@@ -32,7 +32,7 @@ import { ensureUpstreamMirror } from "./hub-upstream.ts";
 import { KitWriteError } from "./hub-write-error.ts";
 import { buildProfileOverlay } from "./hub-publish-profiles.ts";
 import { applySkillOverlay } from "./hub-publish-skills.ts";
-import { verifyRouteRevision } from "./hub-role-routes.ts";
+import { publishRoleRoutes, verifyRouteRevision } from "./hub-role-routes.ts";
 
 function validateProfilesForSync(
   profiles: readonly Record<string, unknown>[],
@@ -498,7 +498,7 @@ function writePublishOverlay(
   const { nextPrivateProfilesArray, workingDisabledProfiles, finalProfileOrder } = buildProfileOverlay(edits, layers);
   const skillOverlay = applySkillOverlay(edits, layers, skillsRoot);
 
-  const routes = edits.roleRoutes === undefined ? layers.prevPrivateLayer?.roleRoutes : edits.roleRoutes;
+  const routes = publishRoleRoutes(edits, layers);
   const sortedDisabledProfiles = [...workingDisabledProfiles].sort();
   const sortedDisabledSkills = [...skillOverlay.workingDisabledSkills].sort();
   const profilesDoc: Record<string, unknown> = {

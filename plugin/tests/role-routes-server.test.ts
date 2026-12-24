@@ -260,6 +260,122 @@ test("two local Git layers preserve role edits, block stale upstream and reset w
   assert.equal(git(own.bare, "rev-parse", "HEAD"), kit.baseRevision);
 });
 
+const primary = { provider: "codex", model: "gpt-code", thinkingOptionId: "high" };
+const backup = { provider: "gemini", model: "gemini-pro" };
+const ordered = { ...defaults, modelCandidates: { one: [primary, backup] } };
+
+test("model candidate contracts reject unsupported fields, duplicate tuples, dangerous keys and mismatched defaults", () => {
+  const accepts = modelCandidates => HubKitPublishInputSchema.safeParse({
+    baseRevision: rev, enablePaseoTools: true, roleRoutes: { ...defaults, modelCandidates }, roleRoutesBaseRevision: rev,
+  }).success;
+  assert.ok(accepts({}));
+  assert.ok(accepts({ one: [primary, { ...primary, thinkingOptionId: "low" }] }));
+  for (const invalid of [
+    null, [], { one: [] }, { one: [null] }, { one: [primary, primary] }, { one: [primary, { ...primary }] },
+    { one: [{ ...primary, ["__proto__"]: "unexpected" }] },
+    { one: [{ ...primary, modeId: "admin" }] }, { one: [{ ...backup, prompt: "changed" }] },
+    { one: [{ ...backup, thinkingOptionId: null }] }, { one: [{ ...backup, thinkingOptionId: "bad id" }] },
+    { one: [{ ...backup, thinkingOptionId: "constructor" }] }, { one: [{ ...backup, model: "gemini-auto" }] },
+    { one: [{ ...primary, provider: "acp" }] }, { one: [{ ...backup, model: "claude" }] },
+    { "bad/id": [primary] }, { constructor: [primary] }, { prototype: [primary] }, { ["__proto__"]: [primary] },
+    { one: Array.from({ length: 51 }, (_, i) => ({ ...backup, model: "gemini-" + i })) },
+  ]) assert.equal(accepts(invalid), false, JSON.stringify(invalid));
+  assert.deepEqual(validateRoleRoutes(ordered, profiles), ordered);
+  for (const row of [backup, { ...primary, thinkingOptionId: "low" }, { ...primary, model: "gpt-other" }]) {
+    assert.throws(() => validateRoleRoutes({ ...defaults, modelCandidates: { one: [row] } }, profiles));
+  }
+  assert.throws(() => validateRoleRoutes({ ...defaults, modelCandidates: { missing: [backup] } }, profiles));
+  assert.equal(HubKitPublishInputSchema.safeParse({
+    baseRevision: rev, enablePaseoTools: true, upsertedProfiles: [{ ...profiles[0], modelCandidates: [primary] }],
+  }).success, false);
+});
+
+test("model list, default and reasoning commit together and old responsibility edits preserve private lists", async t => {
+  const { own, upstream, opts, hub, api, dir, read } = layeredHub(t);
+  const publish = (base, payload) => hub.publishKit(api, HubKitPublishInputSchema.parse({
+    baseRevision: base.baseRevision, enablePaseoTools: true, ...payload,
+    ...(payload.roleRoutes !== undefined ? { roleRoutesBaseRevision: base.effectiveRevision } : {}),
+  }));
+  const legacy = await read();
+  assert.equal((await publish(legacy, { roleRoutes: ordered })).code, "VALIDATION_ERROR");
+  const oldOverride = await publish(legacy, { roleRoutes: routes });
+  assert.ok(oldOverride.ok, oldOverride.message);
+  writeFileSync(join(dir, "upstream", "skills", path), JSON.stringify({ ...defaults, modelCandidates: {} }));
+  upstream.update({ ...common, profiles });
+  const supported = await read();
+  assert.deepEqual(supported.roleRoutes, { ...routes, modelCandidates: {} });
+  assert.equal((await publish(oldOverride.kit, { roleRoutes: ordered })).code, "CONFLICT");
+  const next = { ...routes, modelCandidates: { one: [backup, primary] } };
+  const nextProfile = { ...profiles[0], ...backup, thinkingOptionId: undefined, modeId: "review", notes: "Preserve" };
+  assert.equal((await publish(supported, { roleRoutes: next })).code, "VALIDATION_ERROR");
+  const saved = await publish(supported, { roleRoutes: next, upsertedProfiles: [nextProfile] });
+  assert.ok(saved.ok, saved.message);
+  assert.deepEqual(own.read().role_routes, next);
+  assert.equal(own.read().profiles[0].modeId, "review");
+  assert.equal(own.read().profiles[0].notes, "Preserve");
+  assert.equal(own.read().profiles[0].modelCandidates, undefined);
+  assert.equal((await publish(supported, { roleRoutes: ordered })).code, "CONFLICT");
+  assert.equal((await publish(saved.kit, { upsertedProfiles: [profiles[0]] })).code, "VALIDATION_ERROR");
+  const oldEditor = await publish(saved.kit, { roleRoutes: defaults });
+  assert.ok(oldEditor.ok, oldEditor.message);
+  assert.deepEqual(oldEditor.kit.roleRoutes.modelCandidates, next.modelCandidates);
+  const oldEdit = await publish(oldEditor.kit, { roleRoutes: routes });
+  const reset = await publish(oldEdit.kit, { roleRoutes: null });
+  assert.ok(reset.ok, reset.message);
+  assert.deepEqual(reset.kit.roleRoutes, { ...defaults, modelCandidates: next.modelCandidates });
+  assert.equal(reset.kit.roleRoutesOverridden, false);
+  const snapshot = await fetchHubSnapshot({ ...opts, forceRefresh: true });
+  assert.deepEqual(JSON.parse(snapshot.bundle.files[path]), reset.kit.roleRoutes);
+  const revert = await publish(reset.kit, { resetProfiles: ["one"], roleRoutes: { ...defaults, modelCandidates: {} } });
+  assert.ok(revert.ok, revert.message);
+  assert.deepEqual(revert.kit.profiles, profiles);
+  const extra = { id: "extra", name: "Additional", ...backup };
+  const extraRoutes = { ...defaults, modelCandidates: { extra: [backup, primary] } };
+  const added = await publish(revert.kit, { roleRoutes: extraRoutes, upsertedProfiles: [extra] });
+  assert.ok(added.ok, added.message);
+  assert.equal((await publish(added.kit, { deletedProfiles: ["extra"] })).code, "VALIDATION_ERROR");
+  const removed = await publish(added.kit, { deletedProfiles: ["extra"], roleRoutes: revert.kit.roleRoutes });
+  assert.ok(removed.ok, removed.message);
+  assert.deepEqual(removed.kit.profiles, profiles);
+  assert.deepEqual(removed.kit.roleRoutes.modelCandidates, {});
+});
+
+test("ordered profiles use only catalog-compatible choices without rewriting mode or pinning an automatic match", async () => {
+  const { inspectHostViaRpc } = await import("../shared/remote-ops.ts");
+  const { buildPushOverridePayloads } = await import("../server/override-intents.ts");
+  const { validateRoleAvailability } = await import("../server/hub-host-overrides.ts");
+  const role = { ...profiles[0], modeId: "review", fallbackModels: ["gpt-not-listed"] };
+  const snapshot = { roleRoutes: ordered, bundle: { profiles: [role] } };
+  const cachedCatalog = {
+    catalog: {
+      codex: [{ id: "gpt-not-listed", thinkingOptions: [] }],
+      gemini: [{ id: "gemini-pro", thinkingOptions: [] }],
+    },
+    providers: [
+      { id: "codex", available: true, modes: [{ id: "review" }] },
+      { id: "gemini", available: true, modes: [{ id: "review" }] },
+    ],
+  };
+  const inspect = (current, roleRoutes = ordered) => inspectHostViaRpc({
+    config: { get: async () => ({ config: { agentProfiles: current } }) },
+  }, [role], [], { cachedCatalog, roleRoutes });
+  const ok = await inspect([role]);
+  assert.equal(ok.roleStatuses[0].state, "synced");
+  assert.deepEqual(ok.autoMatchedOverrides, {});
+  assert.deepEqual(buildPushOverridePayloads(snapshot, ok, {}, true).overrideIntents.auto, {});
+  const pin = { provider: "codex", model: "gpt-not-listed", thinkingOptionId: null, modeId: "review" };
+  assert.deepEqual(buildPushOverridePayloads(snapshot, ok, { one: pin }, true).overrideIntents.explicit, { one: pin });
+  cachedCatalog.providers[1].modes = [{ id: "full-access" }];
+  const blocked = await inspect([]);
+  assert.equal(blocked.roleStatuses[0].state, "blocked");
+  assert.equal(blocked.blockers[0].autoMatch, null);
+  assert.throws(() => validateRoleAvailability(blocked, {}, true), /不可用|缺少/);
+  assert.deepEqual(buildPushOverridePayloads(snapshot, {
+    ...blocked, autoMatchedOverrides: { one: pin }, detectedOverrides: { one: pin },
+  }, {}, true).overrideIntents.auto, {});
+  assert.equal((await inspect([], defaults)).blockers[0].autoMatch?.model, "gpt-not-listed");
+});
+
 test("a malformed private override cannot be silently erased by unrelated publication", async t => {
   const dir = mkdtempSync(join(tmpdir(), "fleet-bad-routes-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

@@ -51,9 +51,8 @@ export function composeLayeredSnapshot(
   // Verify those IDs on fetch only. Keep the actual bundle and UI profiles filtered so
   // dispatch sees unresolved entries and editors must repair them before publication.
   const inherited = opts?.readingExisting && !privateLayer.roleRoutes && skillOrigins["paseo-engineering"] === "upstream";
-  const knownProfiles = inherited
-    ? [...cleanProfiles, ...disabledUpstreamProfiles.filter(p => !p.missingFromUpstream)]
-    : cleanProfiles;
+  const hidden = inherited ? disabledUpstreamProfiles.filter(p => !p.missingFromUpstream) : [];
+  const knownProfiles = hidden.length ? [...cleanProfiles, ...hidden] : cleanProfiles;
   const routes = applyRoleRoutes(effectiveFiles, knownProfiles, privateLayer.roleRoutes);
   const effectiveSkillSet = new Set(effectiveSkills);
   let effectivePrompt: string | undefined;
@@ -127,6 +126,12 @@ export function composeLayeredSnapshot(
     enable_paseo_tools: privateLayer.enablePaseoTools,
     profiles: cleanProfiles,
     files: effectiveFiles,
+    // Validation metadata only. Never reinstall a hidden profile to satisfy an inherited default.
+    ...(routes.roleRoutes && hidden.length ? {
+      hidden_route_profiles: hidden.map(({ id, provider, model, thinkingOptionId }) => ({
+        id, provider, model, ...(thinkingOptionId ? { thinkingOptionId } : {}),
+      })),
+    } : {}),
     source_revision: sourceRevision,
     ...(effectivePrompt !== undefined ? { append_system_prompt: effectivePrompt } : {}),
     ...(effectiveSkillTargets !== undefined ? { skill_targets: effectiveSkillTargets } : {}),

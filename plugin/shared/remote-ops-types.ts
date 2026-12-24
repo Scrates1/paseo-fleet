@@ -1,3 +1,4 @@
+import type { RoleRoutes } from "./role-routes.ts";
 import type { KitProfileOverride } from "./kit-profile.ts";
 import type { OverrideSource } from "./contracts-overrides.ts";
 
@@ -105,6 +106,7 @@ export interface HostInspectionResult {
 }
 
 export interface InspectHostOptions {
+  roleRoutes?: RoleRoutes;
   refreshProviders?: string[];
   refreshTimeoutMs?: number;
   snapshotTimeoutMs?: number;

@@ -99,6 +99,9 @@ export function validateLayerProfiles(profiles: unknown[], allowEmpty: boolean):
       throw new KitValidationError("Invalid profile entry in profiles.json");
     }
     const rec = p as HubProfile;
+    if ("modelCandidates" in rec || "role_routes" in rec) {
+      throw new KitValidationError("模型候选应保存在 role_routes，不可写入角色属性。");
+    }
     for (const key of ["id", "name", "provider", "model"] as const) {
       if (typeof rec[key] !== "string" || !rec[key].trim()) {
         throw new KitValidationError(`Profile requires a nonempty ${key}`);

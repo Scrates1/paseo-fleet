@@ -38,6 +38,7 @@ export interface HubSourceSummary {
   fetchedAt: string | null;
   error: string | null;
   profiles?: c.HubKitGetOutput["profiles"];
+  roleRoutes?: c.HubKitGetOutput["roleRoutes"];
   skills?: string[];
   enablePaseoTools?: boolean;
   extends?: c.ExtendsConfig | null;

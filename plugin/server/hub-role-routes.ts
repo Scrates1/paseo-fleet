@@ -12,6 +12,22 @@ export function parseRoleRoutes(raw: unknown): RoleRoutes {
   return parsed.data;
 }
 
+// Previous clients only edit responsibilities. Omitting the map (even when resetting
+// responsibilities) must never erase independent model choices made by a newer client.
+export function publishRoleRoutes(edits: PublishHubKitOptions, layers: PublishLayers) {
+  const previous = layers.prevPrivateLayer?.roleRoutes;
+  const change = edits.roleRoutes;
+  if (change === undefined) return previous;
+  if (change?.modelCandidates !== undefined || !previous?.modelCandidates) return change;
+  if (change) return { ...change, modelCandidates: previous.modelCandidates };
+  if (!Object.keys(previous.modelCandidates).length) return null;
+  const source = layers.prevPrivateLayer?.files[ROLE_ROUTES_FILE] ??
+    layers.nextUpstreamResult?.layer.files[ROLE_ROUTES_FILE];
+  if (!source) throw new KitValidationError("请先恢复支持候选模型的工程技能。");
+  const defaults = parseRoleRoutes(JSON.parse(source));
+  return { ...defaults, modelCandidates: previous.modelCandidates };
+}
+
 export function applyRoleRoutes(
   files: Record<string, string>,
   profiles: HubProfile[],
@@ -30,13 +46,18 @@ export function applyRoleRoutes(
   }
   let roleRoutes: RoleRoutes;
   try {
-    roleRoutes = validateRoleRoutes(override ?? defaults, profiles);
+    if (defaults.modelCandidates === undefined && override?.modelCandidates !== undefined) {
+      throw Error("请先升级工程技能，再保存角色候选模型。");
+    }
+    roleRoutes = validateRoleRoutes({ ...defaults, ...override }, profiles);
   } catch (err) {
     throw new KitValidationError(err instanceof Error ? err.message : "角色候选配置无效");
   }
   // Only mutate the composed file map. Inherited files remain byte-identical after a reset.
   if (override !== undefined) files[ROLE_ROUTES_FILE] = JSON.stringify(roleRoutes, null, 2) + "\n";
-  return { roleRoutes, roleRoutesOverridden: override !== undefined };
+  const roleRoutesOverridden = override !== undefined &&
+    (defaults.modelCandidates === undefined || JSON.stringify(roleRoutes.roles) !== JSON.stringify(defaults.roles));
+  return { roleRoutes, roleRoutesOverridden };
 }
 
 export function verifyRouteRevision(edits: PublishHubKitOptions, layers: PublishLayers): void {

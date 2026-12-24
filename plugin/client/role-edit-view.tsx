@@ -28,6 +28,7 @@ export interface RoleEditViewProps extends Pick<HostCatalogProps, "fleetCatalog"
   initialDraft?: Partial<KitProfile> | null;
   kit: HubKitGetOutput | null;
   writable: boolean;
+  remoteChanged?: boolean;
   isCheckingWritable: boolean;
   hubAutoPush?: boolean;
   hostModels: readonly HostViewModel[];
@@ -192,7 +193,7 @@ export function RoleEditBody(props: RoleEditViewProps) {
             compact={compact}
             onRetryAllFailed={() => void publish.retryFailed()}
             onRetryHostWithAnchor={(sid) => void publish.retryFailed(sid, true)}
-            onRetryGit={() => void publish.retryGit()}
+            onRetryGit={draft.models.stale || !writable ? undefined : () => void publish.retryGit()}
             onCopyBackup={handleCopyRoleBackup}
             onReloadRemote={() => {
               void onReloadKit().then((ok) => {

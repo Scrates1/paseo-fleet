@@ -5,19 +5,46 @@ export const ROUTE_ROLES = ["coordinator", "triage", "explorer", "redteam", "wor
 export type RouteRole = (typeof ROUTE_ROLES)[number];
 export const ROUTE_PROFILE_ID_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
-const orderedCandidates = z.array(z.string().regex(ROUTE_PROFILE_ID_RE)).min(1).max(50)
+const allowedKey = (value: string) => !["constructor", "prototype", "__proto__"].includes(value);
+const routeId = z.string().regex(ROUTE_PROFILE_ID_RE).refine(allowedKey);
+
+// Strict object parsers may silently discard __proto__ before reporting unexpected keys.
+const safeObject = z.unknown().refine(raw =>
+  !!raw && typeof raw === "object" && !Array.isArray(raw) &&
+  [null, Object.prototype].includes(Object.getPrototypeOf(raw)) && Object.keys(raw).every(allowedKey),
+  { abort: true },
+);
+
+export const ModelCandidateEntrySchema = safeObject.pipe(z.strictObject({
+  provider: z.string(),
+  model: z.string(),
+  thinkingOptionId: routeId.optional(),
+})).refine(isRouteCandidate, "Unknown or prohibited model");
+export type ModelCandidateEntry = z.infer<typeof ModelCandidateEntrySchema>;
+
+export function modelCandidateKey(entry: Pick<KitProfile, "provider" | "model" | "thinkingOptionId">) {
+  return JSON.stringify([entry.provider, entry.model, entry.thinkingOptionId ?? null]);
+}
+
+export const ModelCandidatesSchema = z.array(ModelCandidateEntrySchema).min(1).max(50)
+  .refine(entries => new Set(entries.map(modelCandidateKey)).size === entries.length, "Duplicate model candidate");
+
+const candidateMap = safeObject.pipe(z.record(routeId, ModelCandidatesSchema));
+
+const orderedCandidates = z.array(routeId).min(1).max(50)
   .refine(ids => new Set(ids).size === ids.length, "A candidate may occur only once per role");
-export const RoleRoutesSchema = z.strictObject({
+export const RoleRoutesSchema = safeObject.pipe(z.strictObject({
   version: z.literal(1),
-  roles: z.strictObject({
+  roles: safeObject.pipe(z.strictObject({
     coordinator: orderedCandidates,
     triage: orderedCandidates,
     explorer: orderedCandidates,
     redteam: orderedCandidates,
     worker: orderedCandidates,
     reviewer: orderedCandidates,
-  }),
-});
+  })),
+  modelCandidates: candidateMap.optional(),
+}));
 export type RoleRoutes = z.infer<typeof RoleRoutesSchema>;
 
 // Match the engineering skill's provider/model allowlist without assigning quality scores.
@@ -47,6 +74,13 @@ export function validateRoleRoutes(value: unknown, profiles: readonly KitProfile
       const profile = byId.get(id);
       if (!profile) throw Error('候选配置 ' + id + ' 仍被 ' + role + ' 引用。请先移除该引用，再删除或停用配置。');
       if (!isRouteCandidate(profile)) throw Error('配置 ' + id + ' 不能用于 ' + role + '。请检查服务商、模型和启用状态。');
+    }
+  }
+  for (const [id, entries] of Object.entries(parsed.data.modelCandidates ?? {})) {
+    const profile = byId.get(id);
+    if (!profile || !isRouteCandidate(profile)) throw Error("模型候选引用了不存在或未启用的角色 " + id + "。");
+    if (modelCandidateKey(profile) !== modelCandidateKey(entries[0])) {
+      throw Error("请同时更新角色 " + id + " 的默认模型、推理选项与首个候选。");
     }
   }
   return parsed.data;

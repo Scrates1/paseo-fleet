@@ -41,6 +41,7 @@ export function DashboardRoleDetail(
       roleId={roleEditor.mode === "edit" ? roleEditor.roleId : null}
       initialDraft={roleEditor.mode === "create" ? roleEditor.initialDraft : undefined}
       kit={kitStore.kit}
+      remoteChanged={Boolean(kitStore.remoteUpdateNotice)}
       writable={kitStore.writable}
       isCheckingWritable={kitStore.isCheckingWritable}
       hubAutoPush={values.hubAutoPush}

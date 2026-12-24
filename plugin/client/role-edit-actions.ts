@@ -15,9 +15,11 @@ import {
   type OtherBlockedRoleInfo,
   initialHostDraftForRole,
 } from "./role-hosts-section.tsx";
+import type { RoleModels } from "./role-models.ts";
 import type { KitPublishController } from "./use-kit-publish.ts";
 
 export function createRoleValidation({
+  preserveReasoning,
   kit,
   roleForm,
   effectiveRoleId,
@@ -28,6 +30,7 @@ export function createRoleValidation({
 }: {
   kit: HubKitGetOutput | null;
   roleForm: KitProfile;
+  preserveReasoning: boolean;
   effectiveRoleId: string;
   existingRole: KitProfile | null;
   setFormError: React.Dispatch<React.SetStateAction<string | null>>;
@@ -52,7 +55,8 @@ export function createRoleValidation({
     const normalized = stripTransientOrigin(normalizeRoleForSave(candidate));
     const provEntry = fleetProviderCatalog.providers.find((p) => p.id === normalized.provider);
     const savedModelObj = provEntry?.models.find((m) => m.id === normalized.model);
-    if (savedModelObj && savedModelObj.thinkingOptions.length === 0) {
+    // Preserve a role's chosen level when its cached device catalog lacks options.
+    if (!preserveReasoning && savedModelObj && savedModelObj.thinkingOptions.length === 0) {
       delete normalized.thinkingOptionId;
     }
     const modeMeta = resolveProviderModeMetaFromCatalog(fleetProviderCatalog, normalized.provider);
@@ -110,6 +114,7 @@ export function createOverridePatchBuilder({ t }: { t: TranslateFn }) {
 }
 
 interface RoleSaveActionInputs {
+  models: RoleModels;
   publish: KitPublishController;
   kit: HubKitGetOutput | null;
   setFormError: React.Dispatch<React.SetStateAction<string | null>>;
@@ -136,6 +141,7 @@ interface RoleSaveActionInputs {
 }
 
 export function createRoleSaveAction({
+  models,
   publish,
   kit,
   setFormError,
@@ -170,6 +176,10 @@ export function createRoleSaveAction({
       return;
     }
 
+    if (needsGit && models.blocked) {
+      setFormError(t(models.stale ? "models.stale" : models.editor ? "models.pending" : "roleEdit.readOnlyCannotEdit"));
+      return;
+    }
     if (needsGit && !writable) {
       setFormError(resolvedReadOnlyMsg ?? t("roleEdit.readOnlyCannotEdit"));
       return;
@@ -199,6 +209,7 @@ export function createRoleSaveAction({
       publishInput = {
         baseRevision: kit.baseRevision,
         enablePaseoTools: kit.enablePaseoTools,
+        ...models.fields(normalized.id),
         upsertedProfiles: [normalized],
         upsertedSkills: [],
         deletedSkills: [],
@@ -349,6 +360,7 @@ export function createAutoFillAction({
 }
 
 export function createRoleRemovalActions({
+  models,
   publish,
   kit,
   existingRole,
@@ -364,6 +376,7 @@ export function createRoleRemovalActions({
   publish: KitPublishController;
   kit: HubKitGetOutput | null;
   existingRole: KitProfile | null;
+  models: RoleModels;
   canRemoveOrHide: boolean;
   setConfirmAction: React.Dispatch<React.SetStateAction<RoleConfirmAction>>;
   setPendingLeave: React.Dispatch<React.SetStateAction<PendingLeaveAction | null>>;
@@ -374,7 +387,7 @@ export function createRoleRemovalActions({
   writable: RoleEditViewProps["writable"];
 }) {
   async function executeDelete(withFleetPush: boolean) {
-    if (publish.isRunning || !kit || !existingRole || !kit.baseRevision || !canRemoveOrHide) return;
+    if (models.blocked || publish.isRunning || !kit || !existingRole || !kit.baseRevision || !canRemoveOrHide) return;
     setConfirmAction(null);
     setPendingLeave(null);
     const delId = existingRole.id;
@@ -383,6 +396,7 @@ export function createRoleRemovalActions({
     const publishInput: KitPublishInputDraft = {
       baseRevision: kit.baseRevision,
       enablePaseoTools: kit.enablePaseoTools,
+      ...models.fields(delId, true),
       deletedProfiles: [delId],
       upsertedSkills: [],
       deletedSkills: [],
@@ -405,13 +419,14 @@ export function createRoleRemovalActions({
   }
 
   async function executeResetToUpstream(withFleetPush: boolean) {
-    if (publish.isRunning || !kit || !existingRole || !kit.baseRevision || !writable) return;
+    if (models.blocked || publish.isRunning || !kit || !existingRole || !kit.baseRevision || !writable) return;
     setConfirmAction(null);
     setPendingLeave(null);
     const targetId = existingRole.id;
     const publishInput: KitPublishInputDraft = {
       baseRevision: kit.baseRevision,
       enablePaseoTools: kit.enablePaseoTools,
+      ...models.fields(targetId, true),
       resetProfiles: [targetId],
       upsertedSkills: [],
       deletedSkills: [],
@@ -434,7 +449,7 @@ export function createRoleRemovalActions({
   }
 
   async function executeHideUpstream(withFleetPush: boolean) {
-    if (publish.isRunning || !kit || !existingRole || !kit.baseRevision || !canRemoveOrHide) return;
+    if (models.blocked || publish.isRunning || !kit || !existingRole || !kit.baseRevision || !canRemoveOrHide) return;
     setConfirmAction(null);
     setPendingLeave(null);
     const hideId = existingRole.id;
@@ -444,6 +459,7 @@ export function createRoleRemovalActions({
     const publishInput: KitPublishInputDraft = {
       baseRevision: kit.baseRevision,
       enablePaseoTools: kit.enablePaseoTools,
+      ...models.fields(hideId, true),
       disabledUpstreamProfiles: nextDisabled,
       upsertedSkills: [],
       deletedSkills: [],

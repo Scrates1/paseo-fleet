@@ -613,6 +613,324 @@ test('Dispatch priorities sync once to eligible hosts and lock changes during pu
   }
 });
 
+function roleCandidatesFixture() {
+  const kit = routeFixture();
+  kit.profiles[0].notes = 'Shared instructions';
+  kit.roleRoutes.modelCandidates = {
+    coder: [
+      { provider: 'codex', model: 'gpt-5', thinkingOptionId: 'high' },
+      { provider: 'gemini', model: 'gemini-pro', thinkingOptionId: 'medium' },
+    ],
+    backup: [{ provider: 'gemini', model: 'gemini-lab' }],
+  };
+  return kit;
+}
+
+function openRoleCandidates(roleId: string | null = 'coder') {
+  const kit = roleCandidatesFixture();
+  const props = {
+    open: true, kit, roleId, writable: true, isCheckingWritable: false, hostModels: [],
+    fleetCatalog: makeSampleFleetCatalog(), rpc: uiHook.rpc, compact: false, colors: FALLBACK_COLORS,
+    closeHandlerRef: { current: null }, onClose: () => {}, onPublishBusyChange: () => {},
+    onGitPublished: () => {}, onPushHost: async () => ({ ok: true, message: 'ok' }),
+    onClearHostRoleOverride: () => {}, onReloadKit: async () => true,
+    toast: { show: () => {}, error: () => {} }, remoteChanged: false,
+  };
+  states = [];
+  expectedHookOrder = null;
+  const draw = () => render(RoleEditBody, props);
+  const button = (label: string) => {
+    const matches = collect(draw(), (el) => el.type === 'Pressable' && el.props.accessibilityLabel === label);
+    assert.equal(matches.length, 1, 'Expected a single action for ' + label);
+    return matches[0].props;
+  };
+  const click = (label: string) => {
+    const item = button(label);
+    assert.ok(!item.disabled, label);
+    item.onPress();
+  };
+  const editor = () => {
+    const matches = collect(draw(), (el) => el.type === ModelConfigForm && el.props.showModeField === false);
+    assert.equal(matches.length, 1);
+    return matches[0].props;
+  };
+  return { props, kit, draw, button, click, editor };
+}
+
+test('Role candidates reorder and remove the first entry, preserving role settings and revisions across conflicts', async () => {
+  const previous = uiHook.locale;
+  uiHook.locale = 'en';
+  const { kit, draw, button, click, props } = openRoleCandidates();
+  const before = structuredClone(kit);
+  const writes: Record<string, unknown>[] = [];
+  rpcHandler = (name, input) => {
+    assert.equal(name, 'paseoshared.hub.kit.publish');
+    writes.push(input);
+    return { ok: false, code: 'CONFLICT', message: 'Changed' };
+  };
+  try {
+    const initial = textOf(draw());
+    expectedHookOrder = [...hookOrderLog];
+    assert.match(initial, /Candidate models/);
+    assert.match(initial, /Add model/);
+    assert.ok(button('Save and sync role').disabled);
+    click('Move model 2 up');
+    assert.ok(!button('Save and sync role').disabled);
+    props.remoteChanged = true;
+    assert.ok(button('Save and sync role').disabled);
+    props.remoteChanged = false;
+    kit.effectiveRevision = 'b'.repeat(40);
+    assert.ok(button('Save and sync role').disabled);
+    kit.effectiveRevision = before.effectiveRevision;
+    click('Save and sync role');
+    await new Promise((done) => setImmediate(done));
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].baseRevision, before.baseRevision);
+    assert.equal(writes[0].roleRoutesBaseRevision, before.effectiveRevision);
+    const routes = structuredClone(before.roleRoutes);
+    routes.modelCandidates.coder.reverse();
+    assert.deepEqual(writes[0].roleRoutes, routes);
+    assert.deepEqual(writes[0].upsertedProfiles, [{ ...before.profiles[0], ...routes.modelCandidates.coder[0] }]);
+    assert.equal(writes[0].profiles, undefined);
+    assert.deepEqual(kit, before);
+    const [progress] = collect(draw(), (el) => el.type?.name === 'PublishProgressPanel');
+    progress.props.onBackToEdit();
+    assert.ok(textOf(draw()).indexOf('gemini-pro') < textOf(draw()).indexOf('gpt-5'));
+    click('Remove model 1');
+    assert.ok(button('Remove model 1').disabled);
+    assert.ok(!button('Save and sync role').disabled);
+    click('Save and sync role');
+    await new Promise((done) => setImmediate(done));
+    routes.modelCandidates.coder.shift();
+    assert.deepEqual(writes[1].roleRoutes, routes);
+    assert.deepEqual(writes[1].upsertedProfiles, [before.profiles[0]]);
+  } finally {
+    uiHook.locale = previous;
+    states = [];
+    expectedHookOrder = null;
+    rpcHandler = null;
+  }
+});
+
+test('Role candidates support inline add, duplicate rejection, reasoning levels and independent permission mode', async () => {
+  const previous = uiHook.locale;
+  uiHook.locale = 'en';
+  const { kit, draw, props, button, click, editor } = openRoleCandidates();
+  const original = structuredClone(kit);
+  const writes: Record<string, unknown>[] = [];
+  rpcHandler = (_name, input) => {
+    writes.push(input);
+    return { ok: false, code: 'CONFLICT', message: 'Changed' };
+  };
+  try {
+    props.compact = true;
+    click('Add model');
+    assert.equal(editor().value.model, '');
+    assert.ok(button('Apply model').disabled);
+    assert.ok(button('Save and sync role').disabled);
+    editor().onChange({ provider: 'codex', model: 'gpt-5', thinkingOptionId: 'high', modeId: 'full-access' });
+    assert.match(textOf(draw()), /already listed/);
+    assert.ok(button('Apply model').disabled);
+    editor().onChange({ provider: 'codex', model: 'gpt-auto', thinkingOptionId: '', modeId: 'full-access' });
+    assert.match(textOf(draw()), /not eligible/);
+    assert.ok(button('Apply model').disabled);
+    editor().onChange({ provider: 'codex', model: 'gpt-5', thinkingOptionId: 'xhigh', modeId: 'full-access' });
+    click('Apply model');
+    assert.match(textOf(draw()), /xhigh/);
+    click('Edit model 3');
+    editor().onChange({ provider: 'antigravity', model: 'gemini-flash', modeId: 'full-access', thinkingOptionId: '' });
+    assert.equal(editor().value.model, '', 'a provider switch must never accept an automatic model suggestion');
+    assert.equal(editor().value.modeId, 'auto-review');
+    editor().onChange({ provider: 'antigravity', model: 'gemini-custom', modeId: 'full-access', thinkingOptionId: '' });
+    click('Apply model');
+    click('Move model 3 up');
+    click('Move model 2 up');
+    assert.match(textOf(draw()), /does not support permission mode "auto-review"/);
+    button('Save and sync role').onPress();
+    assert.equal(writes.length, 0);
+    click('Move model 1 down');
+    click('Save and sync role');
+    await new Promise((done) => setImmediate(done));
+    const routes = structuredClone(original.roleRoutes);
+    routes.modelCandidates.coder.splice(1, 0, { provider: 'antigravity', model: 'gemini-custom' });
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].roleRoutes, routes);
+    assert.deepEqual(writes[0].upsertedProfiles, [original.profiles[0]]);
+    assert.deepEqual(kit, original);
+  } finally {
+    uiHook.locale = previous;
+    states = [];
+    expectedHookOrder = null;
+    rpcHandler = null;
+  }
+});
+
+test('Role candidates differentiate a pinned single model from mapping defaults, read-only and legacy servers', async () => {
+  const previous = uiHook.locale;
+  uiHook.locale = 'zh-CN';
+  const writes: Record<string, unknown>[] = [];
+  rpcHandler = (_name, input) => {
+    writes.push(input);
+    return { ok: false, code: 'CONFLICT', message: 'Changed' };
+  };
+  try {
+    const inherited = openRoleCandidates('review');
+    inherited.kit.roleRoutes.modelCandidates = {};
+    const init = textOf(inherited.draw());
+    assert.match(init, /候选模型/);
+    assert.match(init, /按职责映射/);
+    inherited.click('仅用此模型');
+    assert.match(textOf(inherited.draw()), /双向额度降级/);
+    inherited.click('保存并同步角色');
+    await new Promise((done) => setImmediate(done));
+    assert.deepEqual(writes[0].roleRoutes, { ...inherited.kit.roleRoutes, modelCandidates: {
+      review: [{ provider: 'antigravity', model: 'gemini-pro', thinkingOptionId: 'medium' }],
+    } });
+    const custom = openRoleCandidates('backup');
+    assert.match(textOf(custom.draw()), /关联职责/);
+    custom.click('恢复按职责映射');
+    assert.match(textOf(custom.draw()), /保留首项/);
+    custom.click('保存并同步角色');
+    await new Promise((done) => setImmediate(done));
+    const routes = structuredClone(custom.kit.roleRoutes);
+    delete routes.modelCandidates.backup;
+    assert.deepEqual(writes[1].roleRoutes, routes);
+    const locked = openRoleCandidates();
+    locked.props.writable = false;
+    assert.ok(locked.button('添加模型').disabled);
+    assert.ok(locked.button('移除第 1 个模型').disabled);
+    const legacy = openRoleCandidates();
+    delete legacy.kit.roleRoutes.modelCandidates;
+    assert.doesNotMatch(textOf(legacy.draw()), /候选模型/);
+    assert.equal(collect(legacy.draw(), (el) => el.type === ModelConfigForm).length, 1);
+  } finally {
+    uiHook.locale = previous;
+    states = [];
+    expectedHookOrder = null;
+    rpcHandler = null;
+  }
+});
+
+test('Role candidates remove just the affected entry on delete, hide and reset, and never attach another list to a duplicate', async () => {
+  const previous = uiHook.locale;
+  uiHook.locale = 'en';
+  const writes: Record<string, unknown>[] = [];
+  rpcHandler = (_name, input) => {
+    writes.push(input);
+    return { ok: false, code: 'CONFLICT', message: 'Changed' };
+  };
+  try {
+    for (const action of ['delete', 'hide', 'reset']) {
+      const { kit, click, draw } = openRoleCandidates('backup');
+      if (action !== 'delete') {
+        kit.extends = { repository: TEST_REPO, branch: 'main' };
+        kit.profileOrigins = { backup: action === 'hide' ? 'upstream' : 'override' };
+      }
+      if (action === 'delete') {
+        click('Delete role backup');
+        click('Confirm delete role backup');
+      } else if (action === 'hide') {
+        click('Hide Upstream Item backup');
+        click('Hide Upstream Item');
+      } else {
+        click('Reset to Upstream');
+        const confirm = collect(draw(), (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Reset to Upstream');
+        assert.equal(confirm.length, 2);
+        confirm[1].props.onPress();
+      }
+      await new Promise((done) => setImmediate(done));
+      const payload = writes.at(-1)!;
+      const field = action === 'delete' ? 'deletedProfiles' : action === 'hide' ? 'disabledUpstreamProfiles' : 'resetProfiles';
+      assert.deepEqual(payload[field], ['backup']);
+      const routes = structuredClone(kit.roleRoutes);
+      delete routes.modelCandidates.backup;
+      assert.deepEqual(payload.roleRoutes, routes);
+      assert.equal(payload.roleRoutesBaseRevision, kit.effectiveRevision);
+    }
+    const duplicate = openRoleCandidates(null);
+    Object.assign(duplicate.props, { initialDraft: { ...duplicate.kit.profiles[0], name: 'Clone' } });
+    assert.doesNotMatch(textOf(duplicate.draw()), /gemini-pro/);
+    duplicate.click('Add model');
+    duplicate.editor().onChange({ provider: 'codex', model: 'gpt-clone', modeId: 'full-access', thinkingOptionId: '' });
+    duplicate.click('Apply model');
+    duplicate.click('Save and sync role');
+    await new Promise((done) => setImmediate(done));
+    const created = writes[3].upsertedProfiles as { id: string; modeId: string }[];
+    assert.equal(created[0].modeId, 'auto-review');
+    assert.notEqual(created[0].id, 'coder');
+    const routes = structuredClone(duplicate.kit.roleRoutes);
+    routes.modelCandidates[created[0].id] = [routes.modelCandidates.coder[0], { provider: 'codex', model: 'gpt-clone' }];
+    assert.deepEqual(writes[3].roleRoutes, routes);
+  } finally {
+    uiHook.locale = previous;
+    states = [];
+    expectedHookOrder = null;
+    rpcHandler = null;
+  }
+});
+
+test('Role candidates keep mappings, display order and candidate models independent and enforce the per-role limit', async () => {
+  const previous = uiHook.locale;
+  uiHook.locale = 'en';
+  const { kit, button } = openRoleCandidates();
+  kit.profiles = kit.profiles.filter((profile: {id: string}) => profile.id !== 'not an id');
+  const rows = kit.roleRoutes.modelCandidates.coder;
+  while (rows.length < 50) rows.push({ provider: 'codex', model: 'gpt-example-' + rows.length });
+  assert.ok(button('Add model').disabled);
+  const writes: Record<string, unknown>[] = [];
+  rpcHandler = (_name, input) => {
+    writes.push(input);
+    return { ok: false, code: 'CONFLICT', message: 'Changed' };
+  };
+  let ctrl: ReturnType<typeof useRoleReorderController>;
+  function Harness() {
+    ctrl = useRoleReorderController({
+      kit, writable: true, hostModels: [], rpc: uiHook.rpc, onPublishBusyChange: () => {},
+      onGitPublished: () => {}, onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    return RolesView({
+      kit, writable: true, profiles: kit.profiles, loading: false, revalidating: false,
+      loadError: null, isCheckingWritable: false, hubSupported: true, hostModels: [],
+      fleetCatalog: makeSampleFleetCatalog(), remoteUpdateNotice: null, syncableTargetsCount: 0,
+      reorder: ctrl, compact: false, colors: FALLBACK_COLORS, onOpenCreateRole: () => {},
+      onOpenEditRole: () => {}, onDuplicateRole: () => {}, onRetryLoad: () => {},
+      onApplyRemoteUpdate: () => {}, onDismissRemoteUpdate: () => {}, onReloadKit: async () => true,
+    });
+  }
+  states = [];
+  try {
+    const initial = textOf(render(Harness));
+    assert.match(initial, /Role mappings/);
+    assert.match(initial, /Display order/);
+    assert.match(initial, /50 models/);
+    assert.doesNotMatch(initial, /Dispatch priorities/);
+    ctrl!.priority.open();
+    assert.match(textOf(render(Harness)), /Edit a role to change its model priority/);
+    ctrl!.priority.change({ type: 'move', id: 'review', delta: -1 });
+    render(Harness);
+    await ctrl!.save(false);
+    const expected = structuredClone(kit.roleRoutes);
+    expected.roles.worker.reverse();
+    assert.deepEqual(writes[0].roleRoutes, expected);
+    render(Harness);
+    ctrl!.cancel();
+    render(Harness);
+    ctrl!.enter();
+    render(Harness);
+    ctrl!.move(1, -1);
+    render(Harness);
+    await ctrl!.save(false);
+    assert.ok(writes[1].profileOrder);
+    assert.equal(writes[1].roleRoutes, undefined);
+  } finally {
+    uiHook.locale = previous;
+    states = [];
+    expectedHookOrder = null;
+    rpcHandler = null;
+  }
+});
+
 function makeSampleKit(overrides: Partial<any> = {}): any {
   const rev = overrides.baseRevision ?? 'a'.repeat(40);
   return {

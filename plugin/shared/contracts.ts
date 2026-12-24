@@ -215,6 +215,7 @@ export function sanitizeKitProfile(input: unknown): KitProfile & { name: string 
   const out: KitProfile & { name: string } = { id: pid, name, provider, model };
   for (const [k, v] of Object.entries(cleaned)) {
     if (k === "id" || k === "name" || k === "provider" || k === "model") continue;
+    if (k === "modelCandidates" || k === "role_routes") throw Error("Use role_routes for model candidates");
     if (k === "modeId") {
       if (v === null || v === undefined) continue;
       if (typeof v !== "string") throw Error("Profile modeId must be a string");

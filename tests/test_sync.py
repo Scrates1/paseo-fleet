@@ -79,6 +79,52 @@ class SyncTests(unittest.TestCase):
         return {p.relative_to(self.root).as_posix(): p.read_bytes()
                 for p in self.root.rglob("*") if p.is_file() and p.name != "apply.lock"}
 
+    def test_ordered_candidates_use_one_catalog_per_provider_without_persisting_the_fallback(self):
+        primary = {"provider": "codex", "model": "gpt-main", "thinkingOptionId": "high"}
+        backup = {"provider": "gemini", "model": "gemini-pro", "thinkingOptionId": "low"}
+        roles = {role: ["shared"] for role in sync.ROUTE_ROLES}
+        routes = {"version": 1, "roles": roles, "modelCandidates": {
+            "shared": [primary, {**primary, "model": "gpt-secondary"}, backup]}}
+        self.bundle["profiles"][0].update(primary, modeId="review", notes="Preserve")
+        self.bundle["files"][sync.ROUTE_FILE] = json.dumps(routes)
+        calls = []
+        modes = ["full-access"]
+
+        def catalog(cli, home, *args):
+            calls.append(args)
+            if args == ("provider", "ls"):
+                return self.fake_cli(cli, home, *args) + [
+                    {"provider": "gemini", "status": "available", "modeIds": modes}]
+            if args == ("provider", "models", "gemini"):
+                return [{"id": backup["model"], "thinkingOptionIds": ["low"]}]
+            return self.fake_cli(cli, home, *args)
+
+        before = self.snapshot()
+        with patch.object(sync, "call_cli", catalog):
+            with self.assertRaisesRegex(RuntimeError, "no compatible model candidate for shared"):
+                sync.install(self.bundle, self.host, apply=True)
+            self.assertEqual(self.snapshot(), before)
+            modes[:] = ["review"]
+            self.fail_first_reload = True
+            calls.clear()
+            with self.assertRaisesRegex(RuntimeError, "validation failure"):
+                sync.install(self.bundle, self.host, apply=True)
+            self.assertEqual(calls.count(("provider", "models", "codex")), 1)
+            self.assertEqual(calls.count(("provider", "models", "gemini")), 1)
+            self.assertTrue((self.home / "shared-config/pending.json").exists())
+            self.assertEqual(sync.recover(self.host)["status"], "recovered")
+            profile = sync.read_json(self.config)["daemon"]["agentProfiles"][-1]
+            self.assertEqual(profile, self.bundle["profiles"][0])
+            self.assertNotIn("modelCandidates", profile)
+            self.host["profile_overrides"] = {"shared": {"model": "test-model", "thinkingOptionId": "low"}}
+            calls.clear()
+            self.assertEqual(sync.install(self.bundle, self.host, apply=True)["status"], "applied")
+            self.assertNotIn(("provider", "models", "gemini"), calls)
+            profile = sync.read_json(self.config)["daemon"]["agentProfiles"][-1]
+            self.assertEqual(profile["model"], "test-model")
+            self.assertEqual(profile["modeId"], "review")
+            self.assertEqual(profile["notes"], "Preserve")
+
     def test_preview_does_not_write_or_expose_credentials(self):
         before = self.snapshot()
         with patch.object(sync, "call_cli", self.fake_cli):
@@ -953,6 +999,28 @@ sync.install(**p, apply=True)
             "override_intents": {"protocol": 2, **intents},
         }
 
+    def test_ordered_roles_never_inherit_a_previous_automatic_match_as_an_explicit_pin(self):
+        primary = {"provider": "codex", "model": "gpt-main"}
+        pin = {"provider": "codex", "model": "gpt-outside"}
+        payload = self._override_payload([{"id": "r1", "name": "Worker", **primary}], {
+            "default_ok": {"r1": False}, "current_ok": {"r1": True}, "auto": {"r1": pin},
+        })
+        payload["bundle"]["files"][sync.ROUTE_FILE] = json.dumps({
+            "version": 1, "roles": {role: ["r1"] for role in sync.ROUTE_ROLES}, "modelCandidates": {"r1": [primary]},
+        })
+        stored = {"profile_overrides": {"r1": pin}, "profile_override_meta": {"r1": {
+            "source": "auto", "fp": sync.override_fingerprint(pin), "suspended": primary}}}
+        overrides, meta, _ = sync.resolve_host_overrides(stored, payload, ["r1"])
+        self.assertEqual(overrides, {})
+        self.assertEqual(meta["r1"]["suspended"], primary)
+        self.assertEqual(sync.effective_profiles(payload["bundle"], stored)[0]["model"], "gpt-main")
+        self.assertEqual(stored["profile_overrides"]["r1"], pin)
+        stored["profile_override_meta"]["r1"]["source"] = "explicit"
+        self.assertEqual(sync.effective_profiles(payload["bundle"], stored)[0]["model"], "gpt-outside")
+        self.assertEqual(sync.resolve_host_overrides(stored, payload, ["r1"])[0], {"r1": pin})
+        del stored["profile_override_meta"]
+        self.assertEqual(sync.resolve_host_overrides(stored, payload, ["r1"])[0], {"r1": pin})
+
     def test_g1_ghost_pin_and_g2_explicit_pin_equal_to_default(self):
         # G1: Kit default moves A -> B; host has no stored override -> converges to B with empty overrides/meta.
         prof_b = [{"id": "r1", "name": "Worker", "provider": "antigravity", "model": "gemini-4-neon"}]
@@ -1271,6 +1339,38 @@ class RoleRoutesTests(unittest.TestCase):
             self.load()
         del self.doc["role_routes"]
         self.assertEqual(self.load()["files"], {})
+
+    def test_legacy_overlays_inherit_support_and_bundles_validate_first_model_and_hidden_ids(self):
+        primary = {"provider": "codex", "model": "gpt-code"}
+        other = {"provider": "gemini", "model": "gemini-pro", "thinkingOptionId": "high"}
+        routes = {**self.routes, "modelCandidates": {"one": [primary, other]}}
+        self.doc["role_routes"] = routes
+        with self.assertRaises(ValueError):
+            self.load()
+        self.file.write_text(json.dumps({**self.defaults, "modelCandidates": {}}), encoding="utf-8")
+        self.doc["role_routes"] = self.routes
+        self.assertEqual(json.loads(self.load()["files"][sync.ROUTE_FILE])["modelCandidates"], {})
+        self.doc["role_routes"] = routes
+        bundle = self.load()
+        self.assertEqual(sync.validate_bundle_routes(bundle), routes["modelCandidates"])
+        self.assertNotIn("role_routes", bundle)
+        hidden = bundle["profiles"].pop()
+        with self.assertRaises(ValueError):
+            sync.validate_bundle_routes(bundle)
+        bundle["hidden_route_profiles"] = [hidden]
+        self.assertEqual(sync.validate_bundle_routes(bundle), routes["modelCandidates"])
+        self.assertEqual(len(bundle["profiles"]), 1)
+        for mapping in [None, [], {"missing": [primary]}, {"__proto__": [primary]}, {"prototype": [primary]},
+                        {"one": [other]}, {"one": []}, {"one": [primary, primary]},
+                        {"one": [{**primary, "thinkingOptionId": "high"}]}, {"one": [primary, None]},
+                        {"one": [primary, {**other, "modeId": "write"}]},
+                        {"one": [primary, {**other, "model": "gemini-auto"}]},
+                        {"one": [primary, {**other, "thinkingOptionId": None}]},
+                        {"one": [primary, {**other, "thinkingOptionId": "constructor"}]},
+                        {"one": [primary, {**other, "instructions": "changed"}]}]:
+            bundle["files"][sync.ROUTE_FILE] = json.dumps({**routes, "modelCandidates": mapping})
+            with self.assertRaises(ValueError):
+                sync.install(bundle, {})
 
     def test_checkout_rejects_invalid_or_unavailable_candidates(self):
         self.doc["role_routes"] = copy.deepcopy(self.routes)

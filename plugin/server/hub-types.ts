@@ -92,6 +92,7 @@ export interface HubSnapshotBundle {
   enable_paseo_tools: boolean;
   profiles: HubProfile[];
   files: Record<string, string>;
+  hidden_route_profiles?: Array<Pick<KitProfile, "id" | "provider" | "model" | "thinkingOptionId">>;
   source_revision: string;
   append_system_prompt?: string;
   skill_targets?: string[];
@@ -121,6 +122,7 @@ export interface HubSnapshot {
 
 export interface CachedMirrorSummary {
   sourceRevision: string | null;
+  roleRoutes?: RoleRoutes;
   privateRevision?: string | null;
   profiles?: HubProfile[];
   skills?: string[];

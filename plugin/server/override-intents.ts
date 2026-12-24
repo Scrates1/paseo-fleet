@@ -36,7 +36,10 @@ function buildAutoOverrides(
 ): Record<string, KitProfileOverride> {
   if (!autoAdapt) return {};
   const auto = copyOverridesMap(inspection.autoMatchedOverrides);
+  const ordered = new Set(Object.keys(snapshot.roleRoutes?.modelCandidates ?? {}));
+  for (const id of ordered) delete auto[id];
   for (const role of inspection.roleStatuses) {
+    if (ordered.has(role.id)) continue;
     if (role.defaultAvailable === false && inspection.detectedOverrides[role.id] && !(role.id in auto)) {
       auto[role.id] = { ...inspection.detectedOverrides[role.id] };
     }

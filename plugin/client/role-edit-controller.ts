@@ -20,6 +20,7 @@ import {
   createRoleValidation,
 } from "./role-edit-actions.ts";
 import { pickDefaultCreateConfig, stripTransientOrigin } from "./role-edit-model.ts";
+import { useRoleModels } from "./role-models.ts";
 import type { PendingLeaveAction, RoleConfirmAction, RoleEditViewProps } from "./role-edit-view.tsx";
 import {
   type HostOverrideDraft,
@@ -36,6 +37,8 @@ export function useRoleDraft({
   trialLocale,
   kit,
   roleId,
+  writable,
+  remoteChanged,
   fleetCatalog = emptyCatalog,
   initialDraft,
   rpc,
@@ -99,7 +102,11 @@ export function useRoleDraft({
     toast,
     t,
   });
+  const models = useRoleModels({
+    kit, roleId, writable, remoteChanged, roleForm, setRoleForm, setFormError, busy: publish.isActive,
+  });
   return {
+    models,
     refresh: { state: modelRefresh, setState: setModelRefresh },
     existingRole,
     hydratedHostIdsRef,
@@ -246,6 +253,7 @@ export function useRoleNavigation(
   }: RoleEditViewProps,
   {
     t,
+    models,
     existingRole,
     roleForm,
     stableFallbackIdRef,
@@ -272,13 +280,14 @@ export function useRoleNavigation(
     return generateRoleId(String(roleForm.name ?? ""), existingIds, stableFallbackIdRef.current);
   }, [existingRole, roleForm.id, roleForm.name, kit?.profiles, kit?.disabledUpstreamProfiles]);
 
-  const sharedDirty = useMemo(() => {
+  const profileDirty = useMemo(() => {
     if (isCreate) {
       return Boolean(String(roleForm.name ?? "").trim() || String(roleForm.notes ?? "").trim());
     }
     if (!existingRole) return false;
     return !areRolesEqual(existingRole, { ...roleForm, id: existingRole.id });
   }, [isCreate, existingRole, roleForm]);
+  const sharedDirty = profileDirty || models.dirty || (isCreate && models.defaultChanged) || Boolean(models.editor);
 
   const dirtyHostServerIds = useMemo(() => {
     if (isCreate || !existingRole) return [];
@@ -472,6 +481,7 @@ export function createRoleCommands(sources: {
     roleForm,
     effectiveRoleId,
     existingRole,
+    preserveReasoning: sources.draft.models.supported,
     setFormError,
     t,
     fleetProviderCatalog,
@@ -480,6 +490,7 @@ export function createRoleCommands(sources: {
   const buildHostOverridePatch = createOverridePatchBuilder({ t });
 
   const executeSave = createRoleSaveAction({
+    models: sources.draft.models,
     publish,
     kit,
     setFormError,
@@ -517,6 +528,7 @@ export function createRoleCommands(sources: {
   });
 
   const { executeDelete, executeResetToUpstream, executeHideUpstream } = createRoleRemovalActions({
+    models: sources.draft.models,
     publish,
     kit,
     existingRole,
@@ -551,7 +563,7 @@ export function createRoleCommands(sources: {
 }
 
 export function getRoleSaveOptions(
-  { isCreate, roleForm, t, existingRole }: ReturnType<typeof useRoleDraft>,
+  { isCreate, roleForm, t, existingRole, models }: ReturnType<typeof useRoleDraft>,
   { sharedDirty, dirtyHostServerIds }: ReturnType<typeof useRoleNavigation>,
   { writable, compact, canvasWidth, initialDraft }: RoleEditViewProps,
   { modelValue, isUpstreamRole, syncableHosts, managedHosts }: ReturnType<typeof useRoleDetails>,
@@ -602,7 +614,7 @@ export function getRoleSaveOptions(
     bothDirty,
     showSaveRepoOnlyBtn,
     isSavingAsOverride,
-    canSubmit,
+    canSubmit: canSubmit && (onlyHostOverridesDirty || !models.blocked),
     primaryLabel,
     pageTitle,
     useTwoCol,

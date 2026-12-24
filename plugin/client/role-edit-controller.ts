@@ -543,11 +543,15 @@ export function createRoleCommands(sources: {
   });
 
   function handleCopyRoleBackup() {
-    const payload = JSON.stringify(
-      stripTransientOrigin(normalizeRoleForSave({ ...roleForm, id: effectiveRoleId })),
-      null,
-      2,
-    );
+    const profile = stripTransientOrigin(normalizeRoleForSave({ ...roleForm, id: effectiveRoleId }));
+    const { list, previousModelCandidates } = sources.draft.models;
+    // Clipboard-only envelope. Never put routing fields into a shared profile.
+    const backup = list
+      ? { version: 1, profile, modelCandidates: list }
+      : previousModelCandidates
+        ? { version: 1, profile, restoreRoleMapping: true, previousModelCandidates }
+        : profile;
+    const payload = JSON.stringify(backup, null, 2);
     void copyText(payload)
       .then(() => toast.show(t("roleEdit.copiedRoleJson")))
       .catch(() => toast.error(t("common.copyFailed")));

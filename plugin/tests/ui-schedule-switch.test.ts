@@ -754,6 +754,57 @@ test('Role candidates reorder and remove the first entry, preserving role settin
   }
 });
 
+test('Role candidates conflict backups keep ordered alternatives and pending resets separate from the saved profile', async () => {
+  const previous = uiHook.locale;
+  uiHook.locale = 'en';
+  copiedTexts.length = 0;
+  const writes: Record<string, unknown>[] = [];
+  rpcHandler = (_name, input) => {
+    writes.push(input);
+    return { ok: false, code: 'CONFLICT', message: 'Changed' };
+  };
+  async function copyConflict(role: ReturnType<typeof openRoleCandidates>) {
+    role.click('Save and sync role');
+    await new Promise((done) => setImmediate(done));
+    const [panel] = collect(role.draw(), (el) => el.type?.name === 'PublishProgressPanel');
+    assert.equal(panel.props.state.gitError.code, 'CONFLICT');
+    panel.props.onCopyBackup();
+    panel.props.onBackToEdit();
+    return JSON.parse(copiedTexts.at(-1)!);
+  }
+  try {
+    const role = openRoleCandidates();
+    const original = structuredClone(role.kit);
+    const profile = original.profiles[0];
+    const [first, second] = original.roleRoutes.modelCandidates.coder;
+    const alternate = { provider: 'codex', model: 'gpt-backup', thinkingOptionId: 'xhigh' };
+    role.click('Add model');
+    role.editor().onChange({ ...alternate, modeId: 'full-access' });
+    role.click('Apply model');
+    role.click('Move model 3 up');
+    const ordered = [first, alternate, second];
+    assert.deepEqual(await copyConflict(role), { version: 1, profile, modelCandidates: ordered });
+    role.click('Use role mapping');
+    assert.deepEqual(await copyConflict(role), {
+      version: 1, profile, restoreRoleMapping: true, previousModelCandidates: ordered,
+    });
+    assert.deepEqual(role.kit, original);
+    assert.deepEqual(writes[0].upsertedProfiles, [profile]);
+    assert.deepEqual(writes[1].upsertedProfiles, [profile]);
+    const plain = openRoleCandidates('review');
+    const oldProfile = plain.kit.profiles[1];
+    const [name] = collect(plain.draw(), (el) => el.type === 'TextInput' && el.props.value === oldProfile.name);
+    name.props.onChangeText('Edited name');
+    assert.deepEqual(await copyConflict(plain), { ...oldProfile, name: 'Edited name' });
+  } finally {
+    uiHook.locale = previous;
+    copiedTexts.length = 0;
+    states = [];
+    expectedHookOrder = null;
+    rpcHandler = null;
+  }
+});
+
 test('Role candidates support inline add, duplicate rejection, reasoning levels and independent permission mode', async () => {
   const previous = uiHook.locale;
   uiHook.locale = 'en';

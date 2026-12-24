@@ -65,6 +65,7 @@ export function useRoleModels(inputs: Inputs) {
   const [source, setSource] = useState(() => snapshot(kit, roleId));
   const [initialDefault] = useState(() => modelCandidateKey(entryFor(roleForm)));
   const [list, setList] = useState(source?.original);
+  const [beforeReset, setBeforeReset] = useState<Entry[] | undefined>(undefined);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [modeOpen, setModeOpen] = useState(false);
   useEffect(() => {
@@ -94,6 +95,8 @@ export function useRoleModels(inputs: Inputs) {
       const { provider, model, thinkingOptionId } = next[0];
       setRoleForm((old) => ({ ...old, provider, model, thinkingOptionId }));
     }
+    // Keep the last locally edited order for recovery, even after switching to role mapping.
+    if (!next && list) setBeforeReset(list);
     setList(next);
     setEditor(null);
     setFormError(null);
@@ -148,12 +151,14 @@ export function useRoleModels(inputs: Inputs) {
 
   function discard() {
     setList(source?.original);
+    setBeforeReset(undefined);
     setEditor(null);
     setModeOpen(false);
   }
 
   return {
     supported, stale, blocked, locked, mapped, rows, dirty, list, defaultChanged, editor, issue, canPin, modeOpen, setModeOpen,
+    previousModelCandidates: !list && dirty ? beforeReset : undefined,
     start, update, confirm, reorder, discard, fields, cancel: () => setEditor(null),
     toggle: () => {
       if (!editor && (list || canPin)) apply(list ? undefined : rows);

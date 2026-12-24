@@ -148,6 +148,7 @@ export function DashboardDeviceDetail(page: DashboardPageProps & { managedModel:
   return (
     <DeviceManageBody
       key={managedModel.host.serverId}
+      rpc={page.workspace.rpc}
       open
       initialTab={fleet.managedHost?.initialTab ?? "models"}
       model={managedModel}

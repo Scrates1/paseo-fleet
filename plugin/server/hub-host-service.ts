@@ -1,3 +1,4 @@
+import { readDeviceQuota } from "../shared/remote-ops-quota.ts";
 import { executeHubSnapshotPush, inspectHostViaRpc } from "../shared/remote-ops.ts";
 import type { HostInspectionResult } from "../shared/remote-ops.ts";
 import { normalizeRefreshProviders } from "../shared/remote-ops-catalog.ts";
@@ -43,6 +44,21 @@ export abstract class HubHostService extends HubKitService {
   protected abstract pruneExpiredPendingRegs(): void;
   protected abstract scheduleAutoAlignHost(paseo: PaseoApi, serverId: string, label: string): void;
   protected abstract ensurePendingAutoAlignWatcher(): void;
+
+  async deviceQuota(paseo: PaseoApi, input: { targetServerId: string; refresh: boolean }) {
+    const serverId = input.targetServerId;
+    const gen = this.hostGen(serverId);
+    const assertActive = () => this.assertPushHostActive(serverId, gen);
+    try {
+      assertActive();
+      const projection = await this.withHostClient(paseo, serverId, api =>
+        readDeviceQuota(api, this.localRpc(), input, assertActive));
+      assertActive();
+      return { serverId, projection };
+    } catch {
+      return { serverId, projection: { version: 1 as const, pools: [] } };
+    }
+  }
 
   async listHosts(paseo: PaseoApi, input: { refreshSnapshot?: boolean } = {}) {
     this.bindRuntime(paseo);

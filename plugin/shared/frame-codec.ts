@@ -1,3 +1,4 @@
+import { quotaSource } from "./quota-launcher.ts";
 // Portable SHA256, Base64, canonical JSON, framed transport, and Hub snapshot push launcher.
 // Shared code must stay free of Node builtins so it runs in both server and client bundles.
 const K = [
@@ -459,6 +460,7 @@ function remoteLauncher(
   options: { requestId: string; stateDir?: string; [key: string]: unknown },
   source: string,
   prefix: string,
+  isolated = false,
 ) {
   assertSafeAnchor(directory);
   checkId(options.requestId);
@@ -466,9 +468,12 @@ function remoteLauncher(
   const compactOptions: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(options)) if (v !== undefined) compactOptions[k] = v;
   const data = base64(new TextEncoder().encode(JSON.stringify(compactOptions)));
+  const checkFlags = isolated ? "-ISB " : "";
+  const flags = isolated ? "-ISB" : "-B";
   const code =
     prefix +
-    `\no=json.loads(base64.b64decode('${data}'))\nraw_state=Path(o.get('stateDir') or Path.home()/'.paseo-shared').expanduser()\nif raw_state.is_symlink(): raise RuntimeError('Symlinks are not allowed for state directory')\nstate=raw_state.resolve()\n` +
+    `\no=json.loads(base64.b64decode('${data}'))\n` +
+    (isolated ? "" : `raw_state=Path(o.get('stateDir') or Path.home()/'.paseo-shared').expanduser()\nif raw_state.is_symlink(): raise RuntimeError('Symlinks are not allowed for state directory')\nstate=raw_state.resolve()\n`) +
     remoteFrame +
     source;
   const encoded = base64(compressSource(code));
@@ -480,11 +485,11 @@ function remoteLauncher(
       command: "/bin/sh",
       args: [
         "-c",
-        `for p in python3.14 python3.13 python3.12 python3.11 python3.10 python3 "$HOME/anaconda3/bin/python3" "$HOME/miniconda3/bin/python3" "$HOME/.pyenv/shims/python3"; do if "$p" -c 'import sys;sys.exit(sys.version_info < (3,10))' 2>/dev/null; then exec "$p" -B -c ${quote(wrapper)}; fi; done; echo PYTHON_MISSING; exit 1`,
+        `${isolated ? "cd /usr/bin || exit 1; " : ""}for p in python3.14 python3.13 python3.12 python3.11 python3.10 python3 "$HOME/anaconda3/bin/python3" "$HOME/miniconda3/bin/python3" "$HOME/.pyenv/shims/python3"; do if "$p" ${checkFlags}-c 'import sys;sys.exit(sys.version_info < (3,10))' 2>/dev/null; then exec "$p" ${flags} -c ${quote(wrapper)}; fi; done; echo PYTHON_MISSING; exit 1`,
       ],
     });
   }
-  const ps = `$code='${wrapper.replace(/'/g, "''")}'; $candidates=@(Get-Command python3.14,python3.13,python3.12,python3.11,python3.10,python3,python,py -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -and $_.Source -notmatch '\\\\Microsoft\\\\WindowsApps\\\\' }); foreach($p in $candidates){ $extra=@(); if([IO.Path]::GetFileName($p.Source) -eq 'py.exe'){$extra=@('-3')}; & $p.Source @extra -c 'import sys;sys.exit(sys.version_info < (3,10))' 2>$null; if($LASTEXITCODE -eq 0){ & $p.Source @extra -B -c $code; exit $LASTEXITCODE } }; Write-Output 'PYTHON_MISSING'; exit 1`;
+  const ps = `${isolated ? "Set-Location -LiteralPath $env:SystemRoot; " : ""}$code='${wrapper.replace(/'/g, "''")}'; $candidates=@(Get-Command python3.14,python3.13,python3.12,python3.11,python3.10,python3,python,py -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -and $_.Source -notmatch '\\\\Microsoft\\\\WindowsApps\\\\' }); foreach($p in $candidates){ $extra=@(); if([IO.Path]::GetFileName($p.Source) -eq 'py.exe'){$extra=@('-3')}; & $p.Source @extra ${checkFlags}-c 'import sys;sys.exit(sys.version_info < (3,10))' 2>$null; if($LASTEXITCODE -eq 0){ & $p.Source @extra ${flags} -c $code; exit $LASTEXITCODE } }; Write-Output 'PYTHON_MISSING'; exit 1`;
   const bytes = new Uint8Array(ps.length * 2);
   for (let i = 0; i < ps.length; i++) {
     bytes[i * 2] = ps.charCodeAt(i) & 255;
@@ -506,4 +511,12 @@ export function buildRemotePushLauncher(directory: string, options: PushOptions)
     osPart + pushSource,
     pushCommon,
   );
+}
+
+export function buildQuotaLauncher(
+  directory: string,
+  options: { requestId: string; serverId: string; home: string; digest: string; refresh: boolean },
+) {
+  const { requestId, serverId, home, digest, refresh } = options;
+  return remoteLauncher(directory, { requestId, serverId, home, digest, refresh }, quotaSource, pushCommon, true);
 }

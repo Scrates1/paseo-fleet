@@ -420,6 +420,15 @@ test('Dispatch priorities preserve ordered references through conflicts, commit 
 });
 
 test('Dispatch priorities offer only eligible IDs, support compact navigation, undo and confirm dirty exits', () => {
+  const prevSettings = settingsState;
+  settingsState = {
+    status: 'ready', values: { preferDeepSeekFlashHigh: true }, revision: 'pref',
+    save: async (values: unknown, revision: string) => {
+      assert.equal(revision, 'pref');
+      settingsState = { ...settingsState, values };
+      return true;
+    },
+  };
   const kit = routeFixture();
   const routes = kit.roleRoutes;
   let compact = false;
@@ -461,6 +470,11 @@ test('Dispatch priorities offer only eligible IDs, support compact navigation, u
     };
     press('Dispatch priorities');
     const initial = textOf(render(Harness));
+    assert.match(initial, /DeepSeek Flash · high .*pending integration/);
+    press('Clear preference');
+    assert.deepEqual(settingsState.values, { preferDeepSeekFlashHigh: false });
+    assert.match(textOf(render(Harness)), /preference off/);
+    assert.deepEqual(kit.roleRoutes.roles.worker, ['coder', 'review']);
     assert.match(initial, /gpt-5/);
     assert.match(initial, /Mode auto-review.*Reasoning high/);
     assert.doesNotMatch(initial, /[\u4e00-\u9fff]/);
@@ -514,6 +528,7 @@ test('Dispatch priorities offer only eligible IDs, support compact navigation, u
     assert.match(textOf(render(Harness)), /只读预览/);
     assert.ok(button('上移角色 review').disabled);
   } finally {
+    settingsState = prevSettings;
     uiHook.locale = previous;
     states = [];
     expectedHookOrder = null;
@@ -9000,4 +9015,49 @@ test('Catalog refresh keeps separate pending checks for two providers on one dev
   for (const effect of effectCallbacks) effect();
   props.model = model;
   assert.doesNotMatch(textOf(draw()), /snapshot only/, 'changing devices clears the refresh map');
+});
+
+test('Quota actions are explicit and discard late or mismatched device responses', async () => {
+  const { useDeviceQuota } = await import('../client/device-quota.tsx');
+  const inputs: unknown[] = [];
+  let finish!: (result: unknown) => void;
+  const rpc: import('../shared/remote-api.ts').Rpc = async (contract, input) => {
+    assert.equal(contract.name, 'paseoshared.hub.quota');
+    inputs.push(input);
+    return contract.output.parse(await new Promise(resolve => { finish = resolve; }));
+  };
+  let quota!: ReturnType<typeof useDeviceQuota>;
+  function draw(serverId: string) {
+    const model = makeHostModel({ serverId, label: serverId });
+    render(() => { quota = useDeviceQuota({ rpc, model }); });
+    return quota;
+  }
+  const response = (serverId: string) => ({ serverId, projection: { version: 1, pools: [{
+    source: 'codex', pool: 'codex', state: 'available',
+    fetchedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString(),
+  }] } });
+  states = [];
+  expectedHookOrder = null;
+  try {
+    draw('one');
+    expectedHookOrder = [...hookOrderLog];
+    assert.deepEqual(inputs, []);
+    const first = quota.read(false);
+    const late = finish;
+    const second = draw('two').read(true);
+    finish(response('two'));
+    await second;
+    late(response('one'));
+    await first;
+    assert.deepEqual(inputs, [{ targetServerId: 'one', refresh: false }, { targetServerId: 'two', refresh: true }]);
+    assert.equal(draw('two').active?.pools[0].state, 'available');
+    assert.equal(draw('one').active, null);
+    const wrong = draw('two').read(false);
+    finish(response('one'));
+    await wrong;
+    assert.deepEqual(draw('two').active?.pools, []);
+  } finally {
+    states = [];
+    expectedHookOrder = null;
+  }
 });

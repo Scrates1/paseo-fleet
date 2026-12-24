@@ -33,7 +33,7 @@ export type {
   UpstreamLayerInfo,
 } from "./contracts-push-shared.ts";
 
-export const OperationSchema = z.enum(["hub_push"]);
+export const OperationSchema = z.enum(["hub_push", "quota"]);
 export type Operation = z.infer<typeof OperationSchema>;
 
 const id = contractIdSchema;

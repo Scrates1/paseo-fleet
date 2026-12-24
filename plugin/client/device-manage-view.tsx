@@ -1,3 +1,5 @@
+import type { Rpc } from "../shared/remote-api.ts";
+import { DeviceQuota, useDeviceQuota } from "./device-quota.tsx";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { View } from "react-native";
 import type { KitProfileOverride } from "../shared/kit-profile.ts";
@@ -20,6 +22,7 @@ import { ActionButton, InlineBanner, QuietTag, StatusIndicator } from "./ui-prim
 
 export interface DeviceManageViewProps extends Pick<HostCatalogProps, "fleetCatalog" | "onRefreshHostModels"> {
   open?: boolean;
+  rpc: Rpc;
   initialTab: HostManageTab;
   model: HostViewModel;
   compact: boolean;
@@ -66,6 +69,7 @@ export interface DeviceManageViewProps extends Pick<HostCatalogProps, "fleetCata
  */
 export function DeviceManageBody(props: DeviceManageViewProps) {
   const draft = useDeviceDraft(props);
+  const quota = useDeviceQuota(props);
   const {
     t,
     busyThis,
@@ -250,6 +254,7 @@ export function DeviceManageBody(props: DeviceManageViewProps) {
       {tab === "manage" && (
         <View style={{ width: "100%", maxWidth: compact ? undefined : 880, gap: 14 }}>
           <DeviceSyncControls draft={draft} />
+          <DeviceQuota quota={quota} t={t} colors={colors} locked={hostLocked} />
 
           {/* Collapsible Technical Details */}
           <DeviceDiagnostics draft={draft} copyDiagnostics={actions.copyDiagnostics} />

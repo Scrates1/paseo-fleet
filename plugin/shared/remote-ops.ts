@@ -48,7 +48,7 @@ function extractManagedPromptBlock(prompt: string): string | null {
   return prompt.slice(firstStart + PROMPT_START.length, firstEnd);
 }
 
-function inspectMountedSkills(prompt: string, expectedSkills?: readonly string[]) {
+export function inspectMountedSkills(prompt: string, expectedSkills?: readonly string[]) {
   const managedBlock = extractManagedPromptBlock(prompt);
   const release = managedBlock
     ? /读取\s+([^\r\n<>"'`]+?)[\\/]shared-config[\\/]releases[\\/]([a-f0-9]{64})[\\/]skills[\\/]/.exec(

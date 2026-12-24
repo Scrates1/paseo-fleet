@@ -1,5 +1,6 @@
+import { hubQuotaRpc } from "./shared/contracts-quota.ts";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { policySettings } from "./shared/settings.ts";
+import { policySettings, workerTargetSettings } from "./shared/settings.ts";
 import * as c from "./shared/contracts.ts";
 import { hubPushStartRpc, hubPushStatusRpc } from "./shared/contracts-push.ts";
 import { EnrollmentLeaseCoordinator, HostOverrideStore, ObservationStore } from "./server/coordinator.ts";
@@ -7,6 +8,7 @@ import { HubManager } from "./server/hub-manager.ts";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(policySettings);
+  server.registerSettings(workerTargetSettings);
   const leases = new EnrollmentLeaseCoordinator();
   const store = new ObservationStore();
   const overrideStore = new HostOverrideStore();
@@ -41,6 +43,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(c.hubHostsAddRpc, (q, ctx) => hub.addHost(ctx.paseo, q));
   server.handle(c.hubHostsRemoveRpc, (q, ctx) => hub.removeHost(ctx.paseo, q));
   server.handle(c.hubInspectRpc, (q, ctx) => hub.inspectHost(ctx.paseo, q));
+  server.handle(hubQuotaRpc, (q, ctx) => hub.deviceQuota(ctx.paseo, q));
   server.handle(c.hubPushRpc, (q, ctx) => hub.pushHost(ctx.paseo, q));
   server.handle(hubPushStartRpc, (q, ctx) => hub.startPushHost(ctx.paseo, q));
   server.handle(hubPushStatusRpc, (q, ctx) => hub.getPushHostStatus(ctx.paseo, q));

@@ -1,3 +1,4 @@
+import { hubQuotaRpc } from "../shared/contracts-quota.ts";
 import type { z } from "zod";
 import { useMemo } from "react";
 import * as pluginClient from "@getpaseo/plugin/client";
@@ -65,6 +66,7 @@ export function useManagerRpc(): Rpc {
   const hubHostsAdd = pluginClient.useRpc(c.hubHostsAddRpc);
   const hubHostsRemove = pluginClient.useRpc(c.hubHostsRemoveRpc);
   const hubInspect = pluginClient.useRpc(c.hubInspectRpc);
+  const hubQuota = pluginClient.useRpc(hubQuotaRpc);
   const hubPush = pluginClient.useRpc(c.hubPushRpc);
   const hubPushStart = pluginClient.useRpc(hubPushStartRpc);
   const hubPushStatus = pluginClient.useRpc(hubPushStatusRpc);
@@ -83,6 +85,7 @@ export function useManagerRpc(): Rpc {
       [c.hubHostsAddRpc.name]: hubHostsAdd,
       [c.hubHostsRemoveRpc.name]: hubHostsRemove,
       [c.hubInspectRpc.name]: hubInspect,
+      [hubQuotaRpc.name]: hubQuota,
       [c.hubPushRpc.name]: hubPush,
       [hubPushStartRpc.name]: hubPushStart,
       [hubPushStatusRpc.name]: hubPushStatus,
@@ -102,6 +105,7 @@ export function useManagerRpc(): Rpc {
     hubHostsAdd,
     hubHostsRemove,
     hubInspect,
+    hubQuota,
     hubPush,
     hubPushStart,
     hubPushStatus,

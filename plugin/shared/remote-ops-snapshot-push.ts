@@ -130,7 +130,7 @@ async function waitForPushReady(
   return { ready: false };
 }
 
-async function pollPushResult(ctx: PushLoopContext, pollAttempts: number): Promise<unknown> {
+export async function pollFramedResult(ctx: PushLoopContext, pollAttempts: number): Promise<unknown> {
   const endMarker = `@@PASEO_SHARED_END:${ctx.requestId}@@`;
   for (let i = 0; i < pollAttempts; i++) {
     ctx.assertLeaseActive();
@@ -153,7 +153,7 @@ async function pollPushResult(ctx: PushLoopContext, pollAttempts: number): Promi
         if (hasMarkerLine(finalCaptured?.lines, "PYTHON_MISSING")) {
           throw Error("目标设备未检测到可用的 Python 3.10+ 环境");
         }
-        throw Error("Remote terminal exited before returning push result");
+        throw Error("Remote terminal exited before returning framed result");
       }
     }
     await ctx.leased(() => ctx.wait(200));
@@ -198,7 +198,7 @@ export async function executeHubSnapshotPush(api: RemoteApi, rpc: Rpc, input: Pu
           await leased(() => terminal.write(frames.slice(i, i + step).join(eol) + eol));
           if (i + step < frames.length) await leased(() => wait(isWin ? 20 : 10));
         }
-        payload = await pollPushResult(loopCtx, input.pollAttempts ?? 3000);
+        payload = await pollFramedResult(loopCtx, input.pollAttempts ?? 3000);
       }
       if (!payload) throw Error("Remote push result timeout");
       const summary = pushObservation(payload, input);

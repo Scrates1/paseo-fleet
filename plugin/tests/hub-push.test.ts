@@ -772,7 +772,7 @@ test('ObservationStore backs up corrupt JSON on startup and cleanly records hub_
   }
 });
 
-test('plugin/index.server.ts wires all 16 pure-Hub RPC handlers, lifecycle hooks, and clean disposal', async () => {
+test('plugin/index.server.ts wires all 17 pure-Hub RPC handlers, lifecycle hooks, and clean disposal', async () => {
   const isolatedHome = mkdtempSync(join(tmpdir(), 'qa-index-server-home-'));
   const prevHome = process.env.HOME;
   const prevUserProfile = process.env.USERPROFILE;
@@ -797,7 +797,8 @@ test('plugin/index.server.ts wires all 16 pure-Hub RPC handlers, lifecycle hooks
       },
     };
     const cleanup = contribute(mockServer);
-    assert.equal(handlers.size, 16);
+    assert.equal(handlers.size, 17);
+    assert.ok(handlers.has('paseoshared.hub.quota'));
     assert.ok(hooks.has('workspace.create.after'));
     assert.ok(hooks.has('agent.create.after'));
     assert.ok(handlers.has('paseoshared.hub.push.start'));

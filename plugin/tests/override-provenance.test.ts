@@ -31,7 +31,7 @@ const TEST_REPO = "https://example.invalid/acme/provenance-kit.git";
 
 interface HarnessCatalog {
   providers: Array<{ id: string; available: boolean; modes?: Array<{ id: string; label: string }> }>;
-  models: Record<string, Array<{ id: string; thinkingOptions?: string[] }>>;
+  models: Record<string, Array<{ id: string; label?: string; thinkingOptions?: string[] }>>;
 }
 
 interface RealTargetHarness {
@@ -123,6 +123,7 @@ function makeRealTargetHarness(serverId: string, initialCatalog: HarnessCatalog)
       listModels: async (prov: string) => ({
         models: (catalog.models[prov] ?? []).map((m) => ({
           id: m.id,
+          label: m.label,
           thinkingOptions: m.thinkingOptions ?? [],
         })),
       }),
@@ -820,6 +821,49 @@ test("an available DeepSeek installation cannot become an automatic override, bu
       assert.equal(next.inspection?.blockers.length, 0);
       assert.equal(target.readConfig().daemon.agentProfiles[0].model, "deepseek-flash");
       assert.equal(overrideStore.get(sid)?.roles.worker?.source, "explicit");
+    } finally {
+      hub.dispose();
+      leases.clear();
+      target.cleanup();
+    }
+  });
+
+test("target rejects a newly excluded catalog alias as an automatic patch base but keeps manual pins",
+  { skip: process.platform === "win32" }, async () => {
+    const sid = "srv_alias";
+    const target = makeRealTargetHarness(sid, {
+      providers: [{ id: "openai", available: true }],
+      models: { openai: [{ id: "flash", thinkingOptions: ["low", "high"] }] },
+    });
+    const provider = "openai";
+    const snap = makeSnapshot("b".repeat(40), ["worker", "manual", "fallback"].map(id => ({
+      id, name: id, provider, model: id === "fallback" ? "gpt-6" : "gpt-5", thinkingOptionId: "high",
+    })));
+    const { hub, paseo, overrideStore, leases } = makeHubContext(target, sid, () => snap);
+    const request = { targetServerId: sid, clientInstanceId: "fixture" };
+    try {
+      // A prior catalog had no label. The device stores a genuine fingerprinted auto override.
+      await hub.pushHost(paseo, {
+        ...request, profileOverrides: { manual: { provider, model: "flash", thinkingOptionId: "high" } },
+      });
+      assert.equal(overrideStore.get(sid)?.roles.worker.source, "auto");
+      assert.equal(overrideStore.get(sid)?.roles.worker.override?.model, "flash");
+      assert.equal(overrideStore.get(sid)?.roles.manual.source, "explicit");
+
+      target.catalog.models.openai[0].label = "DeepSeek Flash";
+      target.catalog.models.openai.push({ id: "gpt-5", thinkingOptions: ["low", "high"] });
+      const patch = { thinkingOptionId: "low" };
+      await hub.pushHost(paseo, { ...request, profileOverrides: { worker: patch, manual: patch } });
+      const installed = target.readConfig().daemon.agentProfiles;
+      const profile = (id: string) => installed.find(p => p.id === id);
+      assert.equal(profile("worker")?.model, "gpt-5");
+      assert.equal(profile("worker")?.thinkingOptionId, "low");
+      assert.equal(profile("manual")?.model, "flash");
+      assert.equal(profile("manual")?.thinkingOptionId, "low");
+      assert.equal(profile("fallback")?.model, "gpt-5");
+      assert.equal(overrideStore.get(sid)?.roles.fallback.source, "auto");
+      assert.equal(overrideStore.get(sid)?.roles.manual.source, "explicit");
+      assert.notEqual(overrideStore.get(sid)?.roles.worker.override?.model, "flash");
     } finally {
       hub.dispose();
       leases.clear();

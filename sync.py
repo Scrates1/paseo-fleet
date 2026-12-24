@@ -36,14 +36,25 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
-def _automatic_override(row, profile):
+def _auto_exclusions(intents):
+    pairs = intents.get("auto_exclusions", [])
+    if not isinstance(pairs, list) or not all(
+        isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) and v for v in pair)
+        for pair in pairs
+    ):
+        raise ValueError("Invalid automatic model exclusions")
+    return {tuple(pair) for pair in pairs}
+
+
+def _automatic_override(row, profile, exclusions=frozenset()):
     """A pending provider/model must never supply an automatic override or patch base."""
     if not isinstance(row, dict):
         return None
-    for key in ("provider", "model"):
-        value = row.get(key) or (profile or {}).get(key)
-        if isinstance(value, str) and re.search(r"deep[ _-]?seek", value, re.I):
-            return None
+    pair = tuple(row.get(key) or (profile or {}).get(key) for key in ("provider", "model"))
+    if not all(isinstance(v, str) and v for v in pair):
+        return None
+    if pair in exclusions or any(re.search(r"deep[ _-]?seek", v, re.I) for v in pair):
+        return None
     return row
 
 
@@ -172,11 +183,10 @@ def _make_suspended_meta(suspended, at_val):
     return {"source": "explicit", "suspended": dict(suspended), "at": at_val}
 
 
-def _resolve_implicit_override(rid, state, ctx):
+def _resolve_implicit_override(rid, state, ctx, auto_row):
     existing, source, prev_suspended, prev_at = state
     def_ok = ctx["default_ok"].get(rid)
     cur_ok = ctx["current_ok"].get(rid)
-    auto_row = _automatic_override(ctx["auto_map"].get(rid), ctx["bundle_by_id"].get(rid))
     has_auto = isinstance(auto_row, dict)
     now = ctx["now"]
 
@@ -218,7 +228,9 @@ def _resolve_role_override(rid, ctx):
     profile = ctx["bundle_by_id"].get(rid)
     state = _classify_stored_override(rid, ctx["cur_ov"], ctx["cur_meta"])
     existing, source, suspended, at = state
-    if source == "auto" and _automatic_override(existing, profile) is None:
+    exclusions = ctx["auto_exclusions"]
+    auto_row = _automatic_override(ctx["auto_map"].get(rid), profile, exclusions)
+    if source == "auto" and _automatic_override(existing, profile, exclusions) is None:
         # Discard the old automatic selection without losing a suspended manual pin.
         existing = None
         state = (None, None, suspended, at)
@@ -228,11 +240,10 @@ def _resolve_role_override(rid, ctx):
         if patch is None:
             return None, None
         if isinstance(patch, dict):
-            merge_base = (existing or _automatic_override(ctx["auto_map"].get(rid), profile)
-                          or _automatic_override(ctx["base_map"].get(rid), profile))
+            merge_base = existing or auto_row or _automatic_override(ctx["base_map"].get(rid), profile, exclusions)
             row = _apply_override_patch(patch, merge_base)
             return row, {"source": "explicit", "fp": override_fingerprint(row), "at": ctx["now"]}
-    return _resolve_implicit_override(rid, state, ctx)
+    return _resolve_implicit_override(rid, state, ctx, auto_row)
 
 
 def resolve_host_overrides(stored_host, payload, valid_ids):
@@ -244,6 +255,7 @@ def resolve_host_overrides(stored_host, payload, valid_ids):
     bundle = payload.get("bundle") if isinstance(payload, dict) and isinstance(payload.get("bundle"), dict) else {}
     bundle_by_id = {p["id"]: p for p in (bundle.get("profiles") or []) if isinstance(p, dict) and p.get("id")}
     ctx = {
+        "auto_exclusions": _auto_exclusions(intents),
         "cur_ov": cur_ov,
         "cur_meta": cur_meta,
         "explicit": intents.get("explicit") if isinstance(intents.get("explicit"), dict) else {},

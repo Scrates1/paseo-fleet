@@ -7,6 +7,7 @@ import type { HubSnapshot } from "./hub-sync.ts";
 
 interface OverrideIntentsPayload {
   protocol: 2;
+  auto_exclusions: [provider: string, model: string][];
   explicit: Record<string, KitProfileOverride | null>;
   default_ok: Record<string, boolean>;
   current_ok: Record<string, boolean>;
@@ -119,11 +120,21 @@ export function buildPushOverridePayloads(
     legacyProfileOverrides[roleId] = entry === null ? null : { ...entry };
   }
 
+  // The target may have an older automatic selection unknown to this Hub.
+  // Send exact excluded pairs from this inspection, never the labels or entire catalog.
+  const auto_exclusions: OverrideIntentsPayload["auto_exclusions"] = [];
+  for (const [provider, models] of Object.entries(inspection.catalog)) {
+    for (const model of models) {
+      if (isPendingModel(provider, model.id, model.label)) auto_exclusions.push([provider, model.id]);
+    }
+  }
+
   const appliedOverrides: Record<string, KitProfileOverride | null> = { ...auto, ...explicit };
   return {
     legacyProfileOverrides,
     overrideIntents: {
       protocol: 2,
+      auto_exclusions,
       explicit,
       default_ok,
       current_ok,

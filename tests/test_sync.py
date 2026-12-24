@@ -1079,6 +1079,35 @@ sync.install(**p, apply=True)
         self.assertEqual(ov, {})
         self.assertEqual(meta["r1"]["suspended"], pending)
 
+    def test_catalog_exclusions_cover_stored_auto_and_incoming_patch_bases_by_provider(self):
+        profiles = [{"id": "r1", "name": "Worker", "provider": "openai", "model": "gpt-5"}]
+        alias = {"model": "flash"}
+        pin = {"provider": "codex", "model": "gpt-4"}
+        stored = {
+            "profile_overrides": {"r1": alias},
+            "profile_override_meta": {"r1": {
+                "source": "auto", "fp": sync.override_fingerprint(alias), "suspended": pin,
+            }},
+        }
+        intents = {
+            "auto_exclusions": [["openai", "flash"]], "default_ok": {"r1": False},
+            "auto": {"r1": alias}, "base": {"r1": alias},
+        }
+
+        def resolve(**patch):
+            return sync.resolve_host_overrides(stored, self._override_payload(profiles, {**intents, **patch}), ["r1"])
+
+        ov, meta, _ = resolve()
+        self.assertEqual(ov, {})
+        self.assertEqual(meta["r1"]["suspended"], pin)
+        partial = {"r1": {"modeId": "review"}}
+        self.assertEqual(resolve(explicit=partial)[0], partial)
+        allowed = {"provider": "gemini", "model": "flash"}
+        self.assertEqual(resolve(auto={"r1": allowed})[0], {"r1": allowed})
+        self.assertEqual(resolve(explicit={"r1": alias})[0], {"r1": alias})
+        with self.assertRaisesRegex(ValueError, "Invalid automatic model exclusions"):
+            resolve(auto_exclusions=[["flash"]])
+
     def test_g4_auto_heal_partial_explicit_patch_and_provider_feature_drop(self):
         prof = [{"id": "r1", "name": "Worker", "provider": "antigravity", "model": "gemini-4-neon"}]
         auto_row = {"provider": "codex", "model": "gpt-5.4-mini", "thinkingOptionId": "high"}

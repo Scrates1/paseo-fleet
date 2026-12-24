@@ -10,6 +10,7 @@ import type {
   UpstreamWarningCode,
 } from "../shared/contracts.ts";
 import type { KitProfile } from "../shared/kit-profile.ts";
+import type { RoleRoutes } from "../shared/role-routes.ts";
 
 export type HubInitKind = "empty_repo" | "missing_kit";
 
@@ -108,6 +109,8 @@ export interface HubSnapshot {
   bundle: HubSnapshotBundle;
   skills: string[];
   payloadSha256: string;
+  roleRoutes?: RoleRoutes;
+  roleRoutesOverridden?: boolean;
   profileOrigins?: Record<string, KitItemOrigin>;
   skillOrigins?: Record<string, KitItemOrigin>;
   extends?: ExtendsConfig | null;
@@ -162,6 +165,8 @@ export interface PublishHubKitOptions {
   deletedProfiles?: string[];
   resetProfiles?: string[];
   profileOrder?: string[] | null;
+  roleRoutes?: RoleRoutes | null;
+  roleRoutesBaseRevision?: string;
   upsertedSkills: Array<{ name: string; skillMd: string }>;
   deletedSkills: string[];
   resetSkills?: string[];
@@ -206,6 +211,7 @@ export interface RawLayerData {
   skillTargets?: string[];
   extends?: ExtendsConfig;
   profileOrder?: string[];
+  roleRoutes?: RoleRoutes;
   disabledUpstreamProfiles?: string[];
   disabledUpstreamSkills?: string[];
   requestedLocale?: ExtendsLocale;

@@ -1,4 +1,5 @@
 import type { KitProfile } from "./kit-profile.ts";
+import { RoleRoutesSchema, ROUTE_PROFILE_ID_RE } from "./role-routes.ts";
 import { ObservationRecordSchema, sanitizeObservationRecord } from "./contracts-observation.ts";
 import {
   contractIdSchema,
@@ -141,7 +142,7 @@ const HubHostRemoveOutputSchema = z
   .passthrough();
 
 export const SKILL_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-export const PROFILE_ID_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
+export const PROFILE_ID_RE = ROUTE_PROFILE_ID_RE;
 const GIT_REV_RE = /^[a-f0-9]{40,64}$/;
 export const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
 const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -276,6 +277,8 @@ export const HubKitGetOutputSchema = z
     fetchedAt: z.string().nullable(),
     enablePaseoTools: z.boolean(),
     profiles: z.array(SharedProfileSchema),
+    roleRoutes: RoleRoutesSchema.optional(),
+    roleRoutesOverridden: z.boolean().optional(),
     profileOrigins: z.record(z.string(), KitItemOriginSchema).optional(),
     skills: z.array(KitSkillItemSchema),
     extends: ExtendsConfigSchema.nullable().optional(),
@@ -369,6 +372,8 @@ export const HubKitPublishInputSchema = z
     deletedProfiles: z.array(z.string().regex(PROFILE_ID_RE, "Invalid deleted profile id")).max(50).optional(),
     resetProfiles: z.array(z.string().regex(PROFILE_ID_RE, "Invalid reset profile id")).max(50).optional(),
     profileOrder: z.array(z.string().regex(PROFILE_ID_RE, "Invalid profile id in profileOrder")).max(64).nullable().optional(),
+    roleRoutes: RoleRoutesSchema.nullable().optional(),
+    roleRoutesBaseRevision: z.string().regex(/^[a-f0-9]{40,64}(\+[a-f0-9]{40,64})?$/).optional(),
     upsertedSkills: z.array(UpsertedSkillInputSchema).max(30).default([]),
     deletedSkills: z.array(z.string().regex(SKILL_SLUG_RE, "Invalid deleted skill slug")).max(30).default([]),
     resetSkills: z.array(z.string().regex(SKILL_SLUG_RE, "Invalid reset skill slug")).max(30).optional(),
@@ -436,6 +441,9 @@ export const HubKitPublishInputSchema = z
       }
     }
 
+    if ((data.roleRoutes !== undefined) !== (data.roleRoutesBaseRevision !== undefined)) {
+      ctx.addIssue({ code: "custom", path: ["roleRoutesBaseRevision"], message: "候选变更必须绑定当前生效版本" });
+    }
     const deletedProfileIds = checkUniqueStrings(data.deletedProfiles, "deletedProfiles");
     checkUniqueStrings(data.resetProfiles, "resetProfiles");
     checkUniqueStrings(data.profileOrder, "profileOrder");

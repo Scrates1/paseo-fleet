@@ -32,6 +32,7 @@ import { ensureUpstreamMirror } from "./hub-upstream.ts";
 import { KitWriteError } from "./hub-write-error.ts";
 import { buildProfileOverlay } from "./hub-publish-profiles.ts";
 import { applySkillOverlay } from "./hub-publish-skills.ts";
+import { verifyRouteRevision } from "./hub-role-routes.ts";
 
 function validateProfilesForSync(
   profiles: readonly Record<string, unknown>[],
@@ -140,6 +141,7 @@ export async function publishHubKit(options: PublishHubKitOptions): Promise<Publ
       const layers = await resolvePublishLayers(checkout, edits, profilesPath, remoteHead);
 
       const { nextUpstreamResult } = layers;
+      verifyRouteRevision(edits, layers);
       writePublishOverlay(edits, layers, profilesPath, skillsRoot);
 
       // Step 4: Validate resulting composed bundle integrity BEFORE commit.
@@ -149,7 +151,10 @@ export async function publishHubKit(options: PublishHubKitOptions): Promise<Publ
           role: "private",
           allowLocalForTesting,
         });
-        composeLayeredSnapshot(repository, branch, validatedPrivateLayer, nextUpstreamResult);
+        const snapshot = composeLayeredSnapshot(repository, branch, validatedPrivateLayer, nextUpstreamResult);
+        if (edits.roleRoutes !== undefined && !snapshot.roleRoutes) {
+          throw new KitValidationError("当前工程技能不支持候选配置。");
+        }
       } catch (err) {
         return {
           ok: false,
@@ -276,7 +281,9 @@ async function resolvePublishLayers(
         allowLocalForTesting,
       });
     } catch {
-      prevPrivateLayer = null;
+      throw new KitWriteError({
+        ok: false, code: "VALIDATION_ERROR", message: "原共享配置无法读取，已中止保存以保留继承关系和已有覆盖。",
+      });
     }
   }
 
@@ -288,6 +295,9 @@ async function resolvePublishLayers(
         ? null
         : validateExtendsObject(requestedExtends, repository, allowLocalForTesting);
   const extendsChanged = !sameExtendsConfig(prevExtends, nextExtends);
+  if (extendsChanged && edits.roleRoutes !== undefined) {
+    throw new KitWriteError({ ok: false, code: "CONFLICT", message: "请先切换上游，刷新后再编辑角色候选。" });
+  }
 
   // Resolve upstream layers cleanly (offline-safe when extends is unchanged).
   let prevUpstreamResult: UpstreamMirrorResult | null = null;
@@ -326,7 +336,7 @@ async function resolvePublishLayers(
 
   if (nextExtends !== null) {
     try {
-      if (!extendsChanged) {
+      if (!extendsChanged && edits.roleRoutes === undefined) {
         nextUpstreamResult = await ensureUpstreamMirror(nextExtends, {
           mirrorRoot,
           gitBin,
@@ -346,7 +356,7 @@ async function resolvePublishLayers(
         nextUpstreamResult = await ensureUpstreamMirror(nextExtends, {
           mirrorRoot,
           gitBin,
-          forceRefresh: false,
+          forceRefresh: edits.roleRoutes !== undefined,
           cacheTtlMs,
           allowLocalForTesting,
         });
@@ -488,6 +498,7 @@ function writePublishOverlay(
   const { nextPrivateProfilesArray, workingDisabledProfiles, finalProfileOrder } = buildProfileOverlay(edits, layers);
   const skillOverlay = applySkillOverlay(edits, layers, skillsRoot);
 
+  const routes = edits.roleRoutes === undefined ? layers.prevPrivateLayer?.roleRoutes : edits.roleRoutes;
   const sortedDisabledProfiles = [...workingDisabledProfiles].sort();
   const sortedDisabledSkills = [...skillOverlay.workingDisabledSkills].sort();
   const profilesDoc: Record<string, unknown> = {
@@ -499,6 +510,7 @@ function writePublishOverlay(
     ...(finalProfileOrder && finalProfileOrder.length > 0 ? { profile_order: finalProfileOrder } : {}),
     ...(nextExtends && sortedDisabledProfiles.length > 0 ? { disabled_upstream_profiles: sortedDisabledProfiles } : {}),
     ...(nextExtends && sortedDisabledSkills.length > 0 ? { disabled_upstream_skills: sortedDisabledSkills } : {}),
+    ...(routes != null ? { role_routes: routes } : {}),
     profiles: nextPrivateProfilesArray,
   };
   writeTextFileAtomicSync(profilesPath, JSON.stringify(profilesDoc, null, 2) + "\n");

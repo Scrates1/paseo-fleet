@@ -1237,5 +1237,55 @@ sync.install(**p, apply=True)
         self.assertEqual(calls.count(("provider", "ls")), 2)
 
 
+class RoleRoutesTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.file = self.root / "skills" / sync.ROUTE_FILE
+        self.file.parent.mkdir(parents=True)
+        self.defaults = {"version": 1, "roles": {role: ["one"] for role in sync.ROUTE_ROLES}}
+        self.source = json.dumps(self.defaults) + "\n"
+        self.file.write_text(self.source, encoding="utf-8")
+        self.routes = copy.deepcopy(self.defaults)
+        self.routes["roles"]["worker"] = ["two", "one"]
+        self.doc = {"version": 1, "enable_paseo_tools": True, "profiles": [
+            {"id": "one", "provider": "codex", "model": "gpt-code"},
+            {"id": "two", "provider": "antigravity", "model": "gemini-review"},
+        ]}
+
+    def load(self):
+        (self.root / "profiles.json").write_text(json.dumps(self.doc), encoding="utf-8")
+        return sync.load_bundle(self.root)
+
+    def test_checkout_keeps_defaults_and_compiles_order_into_existing_skill_only(self):
+        self.assertEqual(self.load()["files"][sync.ROUTE_FILE], self.source)
+        self.doc["role_routes"] = self.routes
+        bundle = self.load()
+        self.assertEqual(bundle["files"][sync.ROUTE_FILE], json.dumps(self.routes, indent=2) + "\n")
+        self.assertNotIn("role_routes", bundle)
+        self.assertEqual(bundle["profiles"], self.doc["profiles"])
+        self.assertEqual(self.file.read_text(encoding="utf-8"), self.source)
+        self.file.unlink()
+        with self.assertRaises(ValueError):
+            self.load()
+        del self.doc["role_routes"]
+        self.assertEqual(self.load()["files"], {})
+
+    def test_checkout_rejects_invalid_or_unavailable_candidates(self):
+        self.doc["role_routes"] = copy.deepcopy(self.routes)
+        for ids in [[], ["two", "two"], ["missing"], ["two", None], list(map(str, range(51)))]:
+            self.doc["role_routes"]["roles"]["worker"] = ids
+            with self.assertRaises(ValueError):
+                self.load()
+        self.doc["role_routes"] = self.routes
+        profile = self.doc["profiles"][1]
+        for changes in [{"disabled": True}, {"provider": "acp"}, {"model": "gemini-auto"},
+                        {"model": "claude"}, {"model": "gemini-gpt"}, {"status": "offline"}]:
+            self.doc["profiles"][1] = {**profile, **changes}
+            with self.assertRaisesRegex(ValueError, "two.*worker"):
+                self.load()
+
+
 if __name__ == "__main__":
     unittest.main()

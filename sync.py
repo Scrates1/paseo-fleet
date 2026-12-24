@@ -1027,6 +1027,62 @@ def install(bundle, host, apply=False):
         return report
 
 
+ROUTE_FILE = "paseo-engineering/role-routes.json"
+ROUTE_ROLES = ("coordinator", "triage", "explorer", "redteam", "worker", "reviewer")
+
+
+def route_candidate(profile):
+    # Mirror the Hub's static model allowlist. Dispatch rechecks live device settings.
+    source, model = profile.get("provider"), profile.get("model")
+    if not isinstance(model, str) or not isinstance(source, str):
+        return False
+    if (profile.get("archivedAt") is not None or profile.get("archived", False) is not False
+            or profile.get("disabled", False) is not False or profile.get("status", "available") != "available"
+            or str(profile.get("enabled", True)).lower() not in ("enabled", "true")):
+        return False
+    if re.search("claude|anthropic|opus|sonnet|haiku|fallback|orchestrator|auto", model):
+        return False
+    if source in ("google", "gemini", "antigravity") and re.fullmatch(r"gemini(-[a-z0-9._-]+)?", model):
+        return not re.search("gpt|codex", model)
+    return (source in ("codex", "openai", "antigravity") and "gemini" not in model
+            and bool(re.fullmatch(r"(gpt|chatgpt|codex|o[0-9]+)(-[a-z0-9._-]+)?", model)))
+
+
+def ordered_routes(raw):
+    if (not isinstance(raw, dict) or set(raw) != {"version", "roles"}
+            or type(raw["version"]) is not int or raw["version"] != 1
+            or not isinstance(raw["roles"], dict) or set(raw["roles"]) != set(ROUTE_ROLES)):
+        raise ValueError("Invalid engineering role routes")
+    roles = {name: raw["roles"][name] for name in ROUTE_ROLES}
+    for role, ids in roles.items():
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 50
+                or not all(isinstance(pid, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", pid)
+                           for pid in ids) or len(set(ids)) != len(ids)):
+            raise ValueError(f"Invalid candidate list for {role}")
+    return {"version": 1, "roles": roles}
+
+
+def compose_local_routes(bundle, files):
+    # A Hub --bundle is already composed. A standalone checkout must preserve the same priority order.
+    if ROUTE_FILE not in files:
+        if "role_routes" in bundle:
+            raise ValueError("No engineering role-routes.json in this checkout. Use the composed Hub bundle.")
+        return
+    defaults = ordered_routes(json.loads(files[ROUTE_FILE]))
+    if "role_routes" in bundle:
+        routes = ordered_routes(bundle.pop("role_routes"))
+        files[ROUTE_FILE] = json.dumps(routes, ensure_ascii=False, indent=2) + "\n"
+    else:
+        routes = defaults
+    profiles = {p["id"]: p for p in bundle["profiles"]}
+    if len(profiles) != len(bundle["profiles"]):
+        raise ValueError("Duplicate profile IDs")
+    for role, ids in routes["roles"].items():
+        for pid in ids:
+            if pid not in profiles or not route_candidate(profiles[pid]):
+                raise ValueError(f"Invalid candidate {pid} for {role}")
+
+
 def load_bundle(root):
     bundle = read_json(root / "profiles.json")
     if bundle.get("version") != 1 or not isinstance(bundle.get("enable_paseo_tools"), bool):
@@ -1052,6 +1108,7 @@ def load_bundle(root):
                 raise ValueError("Symlinks are not allowed in skills")
             rel = full.relative_to(skills_root).as_posix()
             files[rel] = full.read_text(encoding="utf-8")
+    compose_local_routes(bundle, files)
     bundle["files"] = files
     return bundle
 

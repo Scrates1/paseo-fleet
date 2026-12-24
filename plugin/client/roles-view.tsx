@@ -14,6 +14,8 @@ import {
   type KitProfile,
 } from "./kit-model.ts";
 import type { RemoteKitUpdateNotice } from "./kit-store.ts";
+import type { TranslateFn } from "./i18n-resources.ts";
+import { RolePriorities } from "./role-priorities.tsx";
 import { PublishProgressPanel } from "./publish-progress-panel.tsx";
 import type { HiddenUpstreamController } from "./use-hidden-upstream.ts";
 import type { RoleReorderController } from "./use-role-reorder.ts";
@@ -54,6 +56,77 @@ export interface RolesViewProps {
   onApplyRemoteUpdate: () => void;
   onDismissRemoteUpdate: () => void;
   onReloadKit: () => Promise<boolean>;
+}
+
+function RoleListActions({
+  t, colors, reorder, kit, profiles, loading, writable, hubSupported, isCheckingWritable, hiddenRestore, onOpenCreateRole,
+}: Pick<RolesViewProps,
+  "colors" | "reorder" | "kit" | "profiles" | "loading" | "writable" | "hubSupported" | "isCheckingWritable" |
+  "hiddenRestore" | "onOpenCreateRole"
+> & { t: TranslateFn }) {
+  const showCreateBtn = writable || (hubSupported && isCheckingWritable);
+  const canReorder = Boolean(writable && !loading && kit && profiles.length > 1);
+  return (
+    <>
+      {kit?.roleRoutes && (
+        <ActionButton
+          label={t("routing.title")}
+          disabled={loading || Boolean(hiddenRestore?.confirmRoleId || hiddenRestore?.publish.isActive)}
+          onPress={reorder.priority.open}
+          colors={colors}
+        />
+      )}
+      {canReorder && (
+        <ActionButton
+          label={t("roles.reorderRoles")}
+          testActionLabel={t("roles.reorderA11y")}
+          variant="secondary"
+          onPress={reorder.enter}
+          colors={colors}
+        />
+      )}
+      {showCreateBtn && (
+        <ActionButton
+          label={t("roles.addRoleBtn")}
+          testActionLabel={t("roles.addRoleA11y")}
+          variant="primary"
+          disabled={!writable || loading}
+          onPress={onOpenCreateRole}
+          colors={colors}
+        />
+      )}
+    </>
+  );
+}
+
+function RolePublishProgress({
+  t, reorder, colors, compact, onReloadKit, writable,
+}: Pick<RolesViewProps, "reorder" | "colors" | "compact" | "onReloadKit" | "writable"> & { t: TranslateFn }) {
+  const retryBlocked = reorder.priority?.draft && (reorder.priority.stale || !writable);
+  return (
+    <View style={{ width: "100%", maxWidth: 780 }}>
+      <PublishProgressPanel
+        state={reorder.publish.state}
+        colors={colors}
+        compact={compact}
+        onRetryAllFailed={() => void reorder.publish.retryFailed()}
+        onRetryHostWithAnchor={(sid) => void reorder.publish.retryFailed(sid, true)}
+        onRetryGit={retryBlocked ? undefined : () => void reorder.publish.retryGit()}
+        onReloadRemote={() => {
+          void onReloadKit().then((ok) => {
+            if (ok) reorder.cancel();
+          });
+        }}
+        onBackToEdit={
+          !reorder.publish.state.withGit || reorder.publish.state.gitStatus === "error"
+            ? () => reorder.publish.reset()
+            : undefined
+        }
+        onDoneClose={reorder.cancel}
+        doneButtonLabel={t("roles.backToRolesDone")}
+      />
+    </View>
+  );
 }
 
 /**
@@ -97,8 +170,6 @@ export function RolesView({
     { id: "en", label: t("onboarding.trialLocaleEn") },
     { id: "zh-CN", label: t("onboarding.trialLocaleZh") },
   ];
-  const showCreateBtn = writable || (hubSupported && isCheckingWritable);
-  const canReorder = Boolean(writable && !loading && kit && profiles.length > 1);
   const displayedProfiles = reorder.active ? reorder.orderedProfiles : profiles;
   const hasUpstream = Boolean(kit?.extends || kit?.upstream);
   const hiddenProfiles = kit?.disabledUpstreamProfiles ?? [];
@@ -109,6 +180,12 @@ export function RolesView({
   const confirmingHiddenRole = hiddenRestore?.confirmRoleId
     ? hiddenProfiles.find((p) => p.id === hiddenRestore.confirmRoleId) ?? null
     : null;
+
+  const draft = reorder.priority?.draft;
+  if (draft && !reorder.publish.isActive) {
+    return <RolePriorities t={t} draft={draft} reorder={reorder} profiles={profiles}
+      compact={compact} colors={colors} syncableTargetsCount={syncableTargetsCount} onOpenEditRole={onOpenEditRole} />;
+  }
 
   return (
     <View style={{ gap: 14 }}>
@@ -145,7 +222,7 @@ export function RolesView({
               />
             )}
           </View>
-          {reorder.active && (
+          {reorder.active && !draft && (
             <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
               {t("roles.reorderHint")}
             </Text>
@@ -187,27 +264,11 @@ export function RolesView({
               </>
             )
           ) : (
-            <>
-              {canReorder && (
-                <ActionButton
-                  label={t("roles.reorderRoles")}
-                  testActionLabel={t("roles.reorderA11y")}
-                  variant="secondary"
-                  onPress={reorder.enter}
-                  colors={colors}
-                />
-              )}
-              {showCreateBtn && (
-                <ActionButton
-                  label={t("roles.addRoleBtn")}
-                  testActionLabel={t("roles.addRoleA11y")}
-                  variant="primary"
-                  disabled={!writable || loading}
-                  onPress={onOpenCreateRole}
-                  colors={colors}
-                />
-              )}
-            </>
+            <RoleListActions
+              t={t} colors={colors} reorder={reorder} kit={kit} profiles={profiles}
+              loading={loading} writable={writable} hubSupported={hubSupported} isCheckingWritable={isCheckingWritable}
+              hiddenRestore={hiddenRestore} onOpenCreateRole={onOpenCreateRole}
+            />
           )}
         </View>
       </View>
@@ -323,28 +384,8 @@ export function RolesView({
 
       {/* Reorder publish progress panel */}
       {reorder.active && reorder.publish.isActive ? (
-        <View style={{ width: "100%", maxWidth: 780 }}>
-          <PublishProgressPanel
-            state={reorder.publish.state}
-            colors={colors}
-            compact={compact}
-            onRetryAllFailed={() => void reorder.publish.retryFailed()}
-            onRetryHostWithAnchor={(sid) => void reorder.publish.retryFailed(sid, true)}
-            onRetryGit={() => void reorder.publish.retryGit()}
-            onReloadRemote={() => {
-              void onReloadKit().then((ok) => {
-                if (ok) reorder.cancel();
-              });
-            }}
-            onBackToEdit={
-              !reorder.publish.state.withGit || reorder.publish.state.gitStatus === "error"
-                ? () => reorder.publish.reset()
-                : undefined
-            }
-            onDoneClose={reorder.cancel}
-            doneButtonLabel={t("roles.backToRolesDone")}
-          />
-        </View>
+        <RolePublishProgress t={t} reorder={reorder} colors={colors} compact={compact}
+          writable={writable} onReloadKit={onReloadKit} />
       ) : loading && !kit ? (
         <View
           style={{

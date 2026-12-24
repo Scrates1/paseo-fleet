@@ -12,6 +12,7 @@ import { EMBEDDED_SYNC_PY } from "./embedded-sync-py.ts";
 import { KitValidationError } from "./hub-types.ts";
 import type { HubProfile, RawLayerData } from "./hub-types.ts";
 import { GIT_REV_RE } from "./hub-cache.ts";
+import { parseRoleRoutes } from "./hub-role-routes.ts";
 import { SKILL_DIR_RE, readRegularUtf8, collectOptionalSkills, collectAllSkills } from "./hub-files.ts";
 
 const ALLOWED_SKILL_TARGETS = new Set(["paseo", "antigravity", "codex", "agents"]);
@@ -194,6 +195,9 @@ export function readRawLayerFromCheckout(
     ...(skillTargets !== undefined ? { skillTargets } : {}),
     ...(extendsConfig ? { extends: extendsConfig } : {}),
     ...(profileOrder ? { profileOrder } : {}),
+    ...(opts.role === "private" && parsedProfiles.role_routes !== undefined
+      ? { roleRoutes: parseRoleRoutes(parsedProfiles.role_routes) }
+      : {}),
     ...(disabledUpstreamProfiles ? { disabledUpstreamProfiles } : {}),
     ...(disabledUpstreamSkills ? { disabledUpstreamSkills } : {}),
     ...(opts.locale ? { requestedLocale: opts.locale } : {}),

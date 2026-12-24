@@ -180,6 +180,7 @@ export function useWorkspaceKit({
 
   const roleReorder = useRoleReorderController({
     kit: kitStore.kit,
+    remoteChanged: Boolean(kitStore.remoteUpdateNotice),
     writable: kitStore.writable,
     hostModels,
     rpc,

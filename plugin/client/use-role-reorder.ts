@@ -7,6 +7,7 @@ import {
 import type { Rpc } from "../shared/remote-ops.ts";
 import type { HostViewModel, HubSourceInfo } from "./fleet-model.ts";
 import { createStaticTranslator, type TranslateFn } from "./i18n-resources.ts";
+import { useRolePriority } from "./role-priority.ts";
 import type { KitProfile } from "./kit-model.ts";
 import type { HostPushExecutor, PushTargetSpec } from "./kit-publish-runner.ts";
 import { useKitPublishController, type KitPublishController } from "./use-kit-publish.ts";
@@ -16,6 +17,7 @@ const defaultZhTranslator = createStaticTranslator("zh-CN");
 export interface UseRoleReorderOptions {
   kit: HubKitGetOutput | null;
   writable: boolean;
+  remoteChanged?: boolean;
   hostModels: readonly HostViewModel[];
   rpc: Rpc;
   onPublishBusyChange: (busy: boolean) => void;
@@ -27,6 +29,7 @@ export interface UseRoleReorderOptions {
 }
 
 export interface RoleReorderController {
+  priority: ReturnType<typeof useRolePriority>;
   active: boolean;
   dirty: boolean;
   orderedProfiles: readonly KitProfile[];
@@ -38,12 +41,13 @@ export interface RoleReorderController {
 }
 
 /**
- * Manages Agent Role display-order editing & publishing via `useKitPublishController`.
+ * Manages separate display-order and dispatch-priority drafts and publishes via `useKitPublishController`.
  * Called in Dashboard AFTER `useKitStore` so hook slot invariants remain intact.
  */
 export function useRoleReorderController({
   kit,
   writable,
+  remoteChanged = false,
   hostModels,
   rpc,
   onPublishBusyChange,
@@ -67,6 +71,7 @@ export function useRoleReorderController({
     t: tr,
   });
 
+  const priority = useRolePriority(kit, writable, active || publish.isActive, remoteChanged);
   const baseProfiles: KitProfile[] = (kit?.profiles ?? []) as KitProfile[];
 
   const orderedProfiles = useMemo(() => {
@@ -101,7 +106,7 @@ export function useRoleReorderController({
   );
 
   function enter() {
-    if (!writable || !kit || baseProfiles.length < 2) return;
+    if (!writable || !kit || baseProfiles.length < 2 || priority.draft) return;
     setOrderedIds(baseProfiles.map((p) => p.id));
     publish.reset();
     setActive(true);
@@ -122,21 +127,26 @@ export function useRoleReorderController({
       toast.error(tr("roles.reorderBusyError"));
       return;
     }
+    priority.close();
     setActive(false);
     setOrderedIds([]);
     publish.reset();
   }
 
   async function save(withFleetPush: boolean) {
-    if (!active || !dirty || !kit || !writable || !kit.baseRevision) return;
-    // Delta-first profileOrder publish: NEVER materializes untouched upstream roles into private overrides.
+    const draft = priority.draft;
+    if (!kit?.baseRevision || !writable || publish.isActive) return;
+    if (draft ? !priority.canSave : !active || !dirty) return;
+    // Send only the changed field. Neither action materializes inherited profiles.
     const publishInput: HubKitPublishInput = {
       baseRevision: kit.baseRevision,
       enablePaseoTools: kit.enablePaseoTools,
-      profileOrder: orderedProfiles.map((p) => p.id),
+      ...(draft
+        ? { roleRoutes: draft.reset ? null : draft.routes, roleRoutesBaseRevision: draft.effectiveRevision }
+        : { profileOrder: orderedProfiles.map((p) => p.id) }),
       upsertedSkills: [],
       deletedSkills: [],
-      commitMessage: sanitizeCommitMessage("chore(kit): reorder roles"),
+      commitMessage: sanitizeCommitMessage(draft ? "chore(kit): update dispatch priorities" : "chore(kit): reorder roles"),
     };
     const targets: PushTargetSpec[] = withFleetPush
       ? syncableHosts.map((m) => ({ serverId: m.host.serverId, label: m.host.label }))
@@ -147,20 +157,17 @@ export function useRoleReorderController({
       targets,
       successToast:
         targets.length > 0
-          ? tr("roles.reorderSavedAndSynced", { count: targets.length })
-          : tr("roles.reorderSavedOnly"),
-      retrySuccessToast: tr("roles.reorderRetrySuccess"),
-      onAllSucceeded: () => {
-        setActive(false);
-        setOrderedIds([]);
-        publish.reset();
-      },
+          ? tr(draft ? "routing.synced" : "roles.reorderSavedAndSynced", { count: targets.length })
+          : tr(draft ? "routing.saved" : "roles.reorderSavedOnly"),
+      retrySuccessToast: tr(draft ? "routing.retried" : "roles.reorderRetrySuccess"),
+      onAllSucceeded: () => cancel(true),
     });
   }
 
   return {
-    active,
-    dirty: dirty && (publish.state.phase === "idle" || publish.state.phase === "error"),
+    priority,
+    active: active || Boolean(priority.draft),
+    dirty: (dirty || priority.dirty) && (publish.state.phase === "idle" || publish.state.phase === "error"),
     orderedProfiles,
     publish,
     enter,

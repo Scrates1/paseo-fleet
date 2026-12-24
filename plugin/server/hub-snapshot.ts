@@ -15,6 +15,7 @@ import { KitValidationError, composeRevision } from "./hub-types.ts";
 import type { HubSnapshotBundle, HubSnapshot, HubProfile, RawLayerData, UpstreamMirrorResult } from "./hub-types.ts";
 import { extractSkillDescription, extractSkillCompanionFiles, extractReferencedSkillsFromPrompt } from "./hub-files.ts";
 import { readRawLayerFromCheckout } from "./hub-layer.ts";
+import { applyRoleRoutes } from "./hub-role-routes.ts";
 
 const CJK_PROMPT_RE = /[\u4e00-\u9fff]/;
 
@@ -46,6 +47,7 @@ export function composeLayeredSnapshot(
     upstreamResult,
   );
 
+  const routes = applyRoleRoutes(effectiveFiles, cleanProfiles, privateLayer.roleRoutes);
   const effectiveSkillSet = new Set(effectiveSkills);
   let effectivePrompt: string | undefined;
   let promptDroppedWarning: { warning: string; warningCode: "UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED" } | undefined;
@@ -136,6 +138,7 @@ export function composeLayeredSnapshot(
     bundle,
     skills: effectiveSkills,
     payloadSha256,
+    ...routes,
     profileOrigins,
     skillOrigins,
     extends: privateLayer.extends ?? null,

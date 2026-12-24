@@ -46,6 +46,8 @@ export function normalizeKitPublishInput(input: KitPublishInputDraft): HubKitPub
   if (input.deletedProfiles !== undefined) out.deletedProfiles = input.deletedProfiles;
   if (input.resetProfiles !== undefined) out.resetProfiles = input.resetProfiles;
   if (input.profileOrder !== undefined) out.profileOrder = input.profileOrder;
+  if (input.roleRoutes !== undefined) out.roleRoutes = input.roleRoutes;
+  if (input.roleRoutesBaseRevision !== undefined) out.roleRoutesBaseRevision = input.roleRoutesBaseRevision;
   if (input.resetSkills !== undefined) out.resetSkills = input.resetSkills;
   if (input.disabledUpstreamProfiles !== undefined) {
     out.disabledUpstreamProfiles = input.disabledUpstreamProfiles;

@@ -303,6 +303,301 @@ function findHubSlot(): number {
   return idx;
 }
 
+
+function routeFixture() {
+  const profiles = [
+    { id: 'coder', name: 'Builder', provider: 'codex', model: 'gpt-5', modeId: 'auto-review', thinkingOptionId: 'high' },
+    { id: 'review', name: 'Auditor', provider: 'antigravity', model: 'gemini-pro', thinkingOptionId: 'medium' },
+    { id: 'backup', name: 'Alternative', provider: 'gemini', model: 'gemini-lab' },
+    { id: 'unsupported', name: 'Excluded', provider: 'other', model: 'gpt-auto' },
+    { id: 'not an id', name: 'Invalid', provider: 'codex', model: 'gpt-5' },
+  ];
+  const roles = {
+    coordinator: ['review'], triage: ['review'], explorer: ['review'], redteam: ['coder'],
+    worker: ['coder', 'review'], reviewer: ['review', 'coder'],
+  };
+  return makeSampleKit({
+    profiles, roleRoutes: { version: 1, roles }, roleRoutesOverridden: true,
+    effectiveRevision: 'a'.repeat(40) + '+' + 'e'.repeat(40),
+  });
+}
+
+test('Dispatch priorities preserve ordered references through conflicts, commit only a delta and reset via null', async () => {
+  const kit = routeFixture();
+  const original = structuredClone(kit);
+  const payloads: Record<string, unknown>[] = [];
+  let conflict = true;
+  let remoteChanged = false;
+  let ctrl: ReturnType<typeof useRoleReorderController>;
+  function Harness() {
+    ctrl = useRoleReorderController({
+      kit, writable: kit.writable, hostModels: [], remoteChanged,
+      rpc: (command, data) => uiHook.rpc(command, data),
+      onPublishBusyChange: () => {}, onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    return null;
+  }
+  rpcHandler = (name, data) => {
+    assert.equal(name, 'paseoshared.hub.kit.publish');
+    payloads.push(data);
+    return conflict ? { ok: false, code: 'CONFLICT', message: 'Changed' } : {
+      ok: true, previousRevision: kit.baseRevision, newRevision: 'b'.repeat(40), kit,
+      hubSource: { repository: kit.repository, branch: kit.branch, sourceRevision: kit.effectiveRevision },
+    };
+  };
+  states = [];
+  expectedHookOrder = null;
+  try {
+    const redraw = () => render(Harness);
+    redraw();
+    expectedHookOrder = [...hookOrderLog];
+    ctrl!.priority.open();
+    redraw();
+    assert.equal(ctrl!.active, true);
+    assert.equal(ctrl!.dirty, false);
+    ctrl!.priority.change({ type: 'move', id: 'review', delta: -1 });
+    redraw();
+    ctrl!.priority.change({ type: 'add', id: 'backup' });
+    redraw();
+    ctrl!.priority.change({ type: 'add', id: 'backup' });
+    ctrl!.priority.change({ type: 'add', id: 'unsupported' });
+    ctrl!.priority.change({ type: 'add', id: 'missing' });
+    redraw();
+    assert.deepEqual(ctrl!.priority.draft?.routes.roles.worker, ['review', 'coder', 'backup']);
+    assert.equal(ctrl!.dirty, true);
+    assert.deepEqual(kit, original);
+    await ctrl!.save(false);
+    redraw();
+    assert.equal(ctrl!.publish.state.gitError?.code, 'CONFLICT');
+    assert.equal(ctrl!.dirty, true);
+    ctrl!.publish.reset();
+    redraw();
+    assert.deepEqual(ctrl!.priority.draft?.routes.roles.worker, ['review', 'coder', 'backup']);
+    const delta = payloads[0];
+    assert.equal(delta.roleRoutesBaseRevision, original.effectiveRevision);
+    assert.equal(delta.profileOrder, undefined);
+    assert.equal(delta.profiles, undefined);
+    assert.equal(delta.upsertedProfiles, undefined);
+    assert.deepEqual(delta.roleRoutes, { version: 1, roles: { ...original.roleRoutes.roles, worker: ['review', 'coder', 'backup'] } });
+    kit.effectiveRevision = 'c'.repeat(40);
+    redraw();
+    await ctrl!.save(false);
+    kit.effectiveRevision = original.effectiveRevision;
+    remoteChanged = true;
+    redraw();
+    await ctrl!.save(false);
+    remoteChanged = false;
+    kit.stale = true;
+    redraw();
+    await ctrl!.save(false);
+    kit.stale = false;
+    kit.writable = false;
+    redraw();
+    await ctrl!.save(false);
+    assert.equal(payloads.length, 1);
+    kit.writable = true;
+    redraw();
+    ctrl!.priority.change({ type: 'select', role: 'triage' });
+    redraw();
+    ctrl!.priority.change({ type: 'remove', id: 'review' });
+    redraw();
+    assert.deepEqual(ctrl!.priority.draft?.routes.roles.triage, ['review']);
+    ctrl!.priority.change({ type: 'reset' });
+    redraw();
+    conflict = false;
+    await ctrl!.save(false);
+    redraw();
+    assert.equal(ctrl!.active, false);
+    assert.equal(payloads[1].roleRoutes, null);
+    assert.equal(payloads[1].roleRoutesBaseRevision, original.effectiveRevision);
+  } finally {
+    rpcHandler = null;
+    states = [];
+    expectedHookOrder = null;
+  }
+});
+
+test('Dispatch priorities offer only eligible IDs, support compact navigation, undo and confirm dirty exits', () => {
+  const kit = routeFixture();
+  const routes = kit.roleRoutes;
+  let compact = false;
+  let edited = '';
+  const previous = uiHook.locale;
+  function Harness() {
+    const reorder = useRoleReorderController({
+      kit, writable: kit.writable, hostModels: [], rpc: uiHook.rpc,
+      onPublishBusyChange: () => {}, onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    return RolesView({
+      kit, writable: kit.writable, profiles: kit.profiles, loading: false, revalidating: false,
+      loadError: null, isCheckingWritable: false, hubSupported: true, hostModels: [],
+      fleetCatalog: makeSampleFleetCatalog(), remoteUpdateNotice: null, syncableTargetsCount: 2,
+      reorder, compact, colors: FALLBACK_COLORS, onOpenCreateRole: () => {},
+      onOpenEditRole: (id) => { edited = id; }, onDuplicateRole: () => {}, onRetryLoad: () => {},
+      onApplyRemoteUpdate: () => {}, onDismissRemoteUpdate: () => {}, onReloadKit: async () => true,
+    });
+  }
+  states = [];
+  expectedHookOrder = null;
+  uiHook.locale = 'en';
+  try {
+    kit.roleRoutes = undefined;
+    assert.doesNotMatch(textOf(render(Harness)), /Dispatch priorities/);
+    expectedHookOrder = [...hookOrderLog];
+    kit.roleRoutes = routes;
+    const button = (name: string) => {
+      const item = collect(render(Harness), (el) => el.type === 'Pressable' && el.props.accessibilityLabel === name);
+      assert.equal(item.length, 1, 'Expected a unique button for ' + name);
+      return item[0].props;
+    };
+    const press = (name: string) => {
+      const item = button(name);
+      assert.ok(!item.disabled, name);
+      item.onPress();
+    };
+    press('Dispatch priorities');
+    const initial = textOf(render(Harness));
+    assert.match(initial, /gpt-5/);
+    assert.match(initial, /Mode auto-review.*Reasoning high/);
+    assert.doesNotMatch(initial, /[\u4e00-\u9fff]/);
+    assert.ok(button('Move up coder').disabled);
+    assert.ok(button('Save & Sync (2)').disabled);
+    const [picker] = collect(render(Harness), (el) => el.type === FormSelectRow);
+    assert.deepEqual(picker.props.options.map((option: {value: string}) => option.value), ['backup']);
+    picker.props.onSelect('backup');
+    assert.match(textOf(render(Harness)), /gemini-lab/);
+    assert.ok(button('Edit configuration for coder').disabled);
+    press('Move up backup');
+    assert.ok(textOf(render(Harness)).indexOf('gemini-lab') < textOf(render(Harness)).indexOf('gemini-pro'));
+    press('Remove backup from this priority list');
+    assert.ok(button('Save to Repo').disabled);
+    press('Triage · 1 candidate');
+    assert.ok(button('Remove review from this priority list').disabled);
+    compact = true;
+    uiHook.locale = 'zh-CN';
+    press('执行 · 2 个候选');
+    press('上移角色 review');
+    assert.ok(!button('保存并同步（2 台）').disabled);
+    press('恢复技能默认值');
+    assert.match(textOf(render(Harness)), /六个职责都会恢复/);
+    press('撤销恢复');
+    assert.ok(button('上移角色 review').disabled);
+    press('取消');
+    press('继续编辑');
+    assert.ok(!button('仅保存到仓库').disabled);
+    press('取消');
+    press('放弃并返回');
+    press('派单优先级');
+    press('编辑共享配置 coder');
+    assert.equal(edited, 'coder');
+    kit.writable = false;
+    press('派单优先级');
+    assert.match(textOf(render(Harness)), /只读预览/);
+    assert.ok(button('上移角色 review').disabled);
+  } finally {
+    uiHook.locale = previous;
+    states = [];
+    expectedHookOrder = null;
+  }
+});
+
+test('Dispatch priorities protect referenced shared profiles against deletion while allowing removal of other profiles', () => {
+  const kit = routeFixture();
+  const previous = uiHook.locale;
+  uiHook.locale = 'en';
+  function edit(roleId: string) {
+    states = [];
+    expectedHookOrder = null;
+    return textOf(render(RoleEditBody, {
+      open: true, kit, roleId, writable: true, isCheckingWritable: false, hostModels: [],
+      fleetCatalog: makeSampleFleetCatalog(), rpc: uiHook.rpc, compact: true, colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null }, onClose: () => {}, onPublishBusyChange: () => {},
+      onGitPublished: () => {}, onPushHost: async () => ({ ok: true, message: 'ok' }),
+      onClearHostRoleOverride: () => {}, onReloadKit: async () => true,
+      toast: { show: () => {}, error: () => {} },
+    }));
+  }
+  try {
+    assert.match(edit('review'), /Remove this configuration from dispatch priorities first/);
+    assert.doesNotMatch(edit('backup'), /Remove this configuration from dispatch priorities first/);
+  } finally {
+    uiHook.locale = previous;
+    states = [];
+    expectedHookOrder = null;
+  }
+});
+
+test('Dispatch priorities sync once to eligible hosts and lock changes during publish', async () => {
+  const kit = routeFixture();
+  kit.roleRoutesOverridden = false;
+  const hosts = [
+    { serverId: 'active', label: 'Online', online: true },
+    { serverId: 'paused', label: 'Paused', online: true, paused: true },
+    { serverId: 'excluded', label: 'Excluded', online: true, excluded: true },
+    { serverId: 'offline', label: 'Offline', online: false },
+  ].map(makeHostModel);
+  let ctrl: ReturnType<typeof useRoleReorderController>;
+  const pushed: string[] = [];
+  let writes = 0;
+  const gate = Promise.withResolvers<void>();
+  rpcHandler = async () => {
+    writes++;
+    await gate.promise;
+    return {
+      ok: true, previousRevision: kit.baseRevision, newRevision: 'b'.repeat(40), kit,
+      hubSource: { repository: kit.repository, branch: kit.branch, sourceRevision: kit.effectiveRevision },
+    };
+  };
+  function Harness() {
+    ctrl = useRoleReorderController({
+      kit, writable: true, hostModels: hosts, rpc: uiHook.rpc,
+      onPublishBusyChange: () => {}, onGitPublished: () => {},
+      onPushHost: async (id) => {
+        pushed.push(id);
+        return { ok: true, message: 'ok' };
+      },
+      toast: { show: () => {}, error: () => {} },
+    });
+    return null;
+  }
+  expectedHookOrder = null;
+  states = [];
+  try {
+    render(Harness);
+    ctrl!.priority.open();
+    render(Harness);
+    ctrl!.priority.change({ type: 'reset' });
+    render(Harness);
+    assert.equal(ctrl!.dirty, false);
+    ctrl!.priority.change({ type: 'add', id: 'backup' });
+    render(Harness);
+    const pending = ctrl!.save(true);
+    render(Harness);
+    assert.equal(ctrl!.publish.isRunning, true);
+    ctrl!.priority.change({ type: 'remove', id: 'backup' });
+    ctrl!.cancel();
+    await ctrl!.save(true);
+    render(Harness);
+    assert.deepEqual(ctrl!.priority.draft?.routes.roles.worker, ['coder', 'review', 'backup']);
+    assert.deepEqual(pushed, []);
+    gate.resolve();
+    await pending;
+    render(Harness);
+    assert.deepEqual(pushed, ['active']);
+    assert.equal(writes, 1);
+    assert.equal(ctrl!.active, false);
+  } finally {
+    gate.resolve();
+    rpcHandler = null;
+    states = [];
+    expectedHookOrder = null;
+  }
+});
+
 function makeSampleKit(overrides: Partial<any> = {}): any {
   const rev = overrides.baseRevision ?? 'a'.repeat(40);
   return {

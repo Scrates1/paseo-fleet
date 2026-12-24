@@ -63,6 +63,9 @@ export abstract class HubKitService extends HubManagerState {
       fetchedAt: snapshot.fetchedAt,
       enablePaseoTools: snapshot.bundle.enable_paseo_tools,
       profiles: snapshot.bundle.profiles,
+      ...(snapshot.roleRoutes
+        ? { roleRoutes: snapshot.roleRoutes, roleRoutesOverridden: snapshot.roleRoutesOverridden }
+        : {}),
       ...(snapshot.profileOrigins !== undefined ? { profileOrigins: snapshot.profileOrigins } : {}),
       skills: extractKitSkillsFromSnapshot(snapshot),
       ...(snapshot.extends !== undefined ? { extends: snapshot.extends } : {}),
@@ -231,6 +234,13 @@ export abstract class HubKitService extends HubManagerState {
         message: "尚未配置 Git 配置仓库，请先在「同步设置」填写你的配置仓库地址",
       };
     }
+    if (input.roleRoutes !== undefined) {
+      const cached = this.peekWriteProbe(policy.repository, policy.branch);
+      const probe = cached?.fresh ? cached.result : await this.runWriteProbe(policy, false).catch(() => null);
+      if (!probe?.writable) {
+        return { ok: false, code: "READ_ONLY", message: "当前共享套件不可写，请刷新后重试。" };
+      }
+    }
     const res = await this.publishKitFn({
       repository: policy.repository,
       branch: policy.branch,
@@ -241,6 +251,9 @@ export abstract class HubKitService extends HubManagerState {
       ...(input.deletedProfiles !== undefined ? { deletedProfiles: input.deletedProfiles } : {}),
       ...(input.resetProfiles !== undefined ? { resetProfiles: input.resetProfiles } : {}),
       ...(input.profileOrder !== undefined ? { profileOrder: input.profileOrder } : {}),
+      ...(input.roleRoutes !== undefined
+        ? { roleRoutes: input.roleRoutes, roleRoutesBaseRevision: input.roleRoutesBaseRevision }
+        : {}),
       upsertedSkills: input.upsertedSkills ?? [],
       deletedSkills: input.deletedSkills ?? [],
       ...(input.resetSkills !== undefined ? { resetSkills: input.resetSkills } : {}),

@@ -391,7 +391,9 @@ export function useRoleDetails(
   const isUpstreamRole = hasUpstream && roleOrigin === "upstream";
   const isOverrideRole = hasUpstream && roleOrigin === "override";
   const isPrivateRole = !isCreate && !isUpstreamRole && !isOverrideRole;
-  const canRemoveOrHide = Boolean(writable && existingRole && activeProfilesCount > 1);
+  const inPriority = Boolean(existingRole && kit?.roleRoutes &&
+    Object.values(kit.roleRoutes.roles).some((ids) => ids.includes(existingRole.id)));
+  const canRemoveOrHide = Boolean(writable && existingRole && activeProfilesCount > 1 && !inPriority);
   const provenanceTag = provenanceTagForOrigin(roleOrigin, hasUpstream, t);
   const isTrialMode = kit?.readOnlyCode === "TRIAL_UPSTREAM_ONLY";
   const resolvedReadOnlyMsg = kit
@@ -422,6 +424,7 @@ export function useRoleDetails(
     resolvedReadOnlyMsg,
     syncableHosts,
     canRemoveOrHide,
+    inPriority,
     modelValue,
     isUpstreamRole,
     managedHosts,

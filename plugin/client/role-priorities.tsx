@@ -147,22 +147,6 @@ function CandidateRow({ t, colors, compact, draft, reorder, onOpenEditRole, prof
   );
 }
 
-function WorkerTarget({ reorder, colors, t }: PriorityProps) {
-  const settings = reorder.priority.workerTarget;
-  const ready = settings?.status === "ready";
-  const enabled = ready && settings.values.preferDeepSeekFlashHigh;
-  return (
-    <InlineBanner tone={settings?.saveError ? "warning" : "neutral"} colors={colors}
-      title={t(!ready ? "routing.targetUnavailable" : enabled ? "routing.targetFirst" : "routing.targetOff")}
-      message={t(settings?.saveError ? "routing.targetFailed" : "routing.targetHint")}
-      actions={ready && (
-        <ActionButton size="sm" colors={colors} disabled={settings.saving || reorder.priority.draft?.discarding}
-          label={t(enabled ? "routing.targetDisable" : "routing.targetEnable")}
-          onPress={() => void settings.save({ preferDeepSeekFlashHigh: !enabled }, settings.revision)} />
-      )} />
-  );
-}
-
 function PriorityList(props: PriorityProps) {
   const { t, colors, compact, draft, reorder, profiles } = props;
   const { canEdit, change } = reorder.priority;
@@ -177,7 +161,6 @@ function PriorityList(props: PriorityProps) {
   const full = ids.length >= 50;
   return (
     <View style={{ flex: compact ? undefined : 1, gap: 10 }}>
-      {draft.role === "worker" && <WorkerTarget {...props} />}
       <HairlineList title={draft.role === "worker" ? t("routing.workerRoutes") : t(`routing.${draft.role}`)} colors={colors}
         headerRight={<QuietTag text={t("routing.candidates", { count: ids.length })} colors={colors} />}>
         {ids.map((id, index) => (

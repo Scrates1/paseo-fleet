@@ -13,19 +13,6 @@ interface QuotaRequest {
   pools: QuotaPool[];
 }
 
-// Only the inspected device's exact catalog entry can establish readiness.
-// Refresh failures may leave an older catalog in memory for manual editing.
-function deepSeekProviderStatus(model: DeviceManageViewProps["model"]) {
-  const { live, inspectState } = model;
-  if (inspectState?.state !== "ready" || !live?.providers ||
-      live.refreshOutcome === "timeout" || live.refreshOutcome === "provider_error") return "unknown";
-  const provider = live.providers.find(p => p.id === "deepseek");
-  if (provider?.status === "loading") return "unknown";
-  const ready = provider?.enabled && provider.available && provider.status === "ready" && !provider.error &&
-    live.catalog.deepseek?.some(m => m.id === "deepseek-flash" && m.thinkingOptions.some(o => o.id === "high"));
-  return ready ? "providerReady" : "providerNotReady";
-}
-
 export function useDeviceQuota({ rpc, model }: Pick<DeviceManageViewProps, "rpc" | "model">) {
   const { serverId, registrationId, hasRealServerId } = model.host;
   const target = JSON.stringify([serverId, registrationId]);
@@ -63,8 +50,7 @@ export function useDeviceQuota({ rpc, model }: Pick<DeviceManageViewProps, "rpc"
     }
     setRequest(prev => prev === next ? { ...next, pending: false, pools } : prev);
   }
-  const providerStatus = enabled ? deepSeekProviderStatus(model) : "unknown";
-  return { enabled, active, read, providerStatus } as const;
+  return { enabled, active, read } as const;
 }
 
 export function DeviceQuota({ quota, colors, t, locked }: {
@@ -92,11 +78,6 @@ export function DeviceQuota({ quota, colors, t, locked }: {
           <ActionButton colors={colors} size="sm" label={t("deviceDetail.quotaRefresh")}
             disabled={disabled} onPress={() => void read(true)} />
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-          <Text style={{ color: colors.foreground }}>{t("deviceDetail.deepSeekProvider")}</Text>
-          <QuietTag colors={colors} text={t(`deviceDetail.${quota.providerStatus}`)} />
-        </View>
-        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("deviceDetail.deepSeekHint")}</Text>
         {displayRows.map(row => (
           <View key={row.source + "/" + row.pool} style={{ gap: 4 }}>
             <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>

@@ -1,4 +1,3 @@
-import { isPendingModel } from "../shared/remote-ops-models.ts";
 import type { HostOverrideRecord } from "../shared/contracts-overrides.ts";
 import type { KitProfileOverride } from "../shared/kit-profile.ts";
 import type { HostInspectionResult } from "../shared/remote-ops.ts";
@@ -21,13 +20,12 @@ interface PushOverridePayloads {
   appliedOverrides: Record<string, KitProfileOverride | null>;
 }
 
-function automaticOverride(inspection: HostInspectionResult, roleId: string, entry?: KitProfileOverride) {
-  if (!entry) return undefined;
-  const role = inspection.roleStatuses.find(r => r.id === roleId);
-  const provider = entry.provider ?? role?.expectedProvider ?? "";
-  const model = entry.model ?? role?.expectedModel ?? "";
-  const label = inspection.catalog[provider]?.find(m => m.id === model)?.label;
-  return isPendingModel(provider, model, label) ? undefined : { ...entry };
+function ownEntry<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+  return record && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+function setSafeEntry<T>(record: Record<string, T>, key: string, value: T): void {
+  if (key !== "__proto__") record[key] = value;
 }
 
 interface BuildExplicitOverridesInput {
@@ -49,8 +47,9 @@ function buildExplicitOverrides({
 }: BuildExplicitOverridesInput): Record<string, KitProfileOverride | null> {
   const explicitOut: Record<string, KitProfileOverride | null> = {};
   for (const [roleId, patch] of Object.entries(explicitOverrides)) {
+    if (roleId === "__proto__") continue;
     if (patch === null) {
-      explicitOut[roleId] = null;
+      setSafeEntry(explicitOut, roleId, null);
       continue;
     }
     if (!patch || typeof patch !== "object") continue;
@@ -60,14 +59,12 @@ function buildExplicitOverrides({
       typeof patch.model === "string" &&
       patch.model.trim().length > 0;
     if (isFullReplace) {
-      explicitOut[roleId] = { ...patch };
+      setSafeEntry(explicitOut, roleId, { ...patch });
     } else {
-      const stored = mirroredHostRecord?.roles[roleId];
-      const prior = stored?.source === "auto"
-        ? automaticOverride(inspection, roleId, stored.override)
-        : stored?.override;
-      const mergeBase = prior ?? autoMap[roleId] ?? baseMap[roleId];
-      explicitOut[roleId] = mergeBase ? { ...mergeBase, ...patch } : { ...patch };
+      const stored = ownEntry(mirroredHostRecord?.roles, roleId);
+      const prior = stored?.override;
+      const mergeBase = prior ?? ownEntry(autoMap, roleId) ?? ownEntry(baseMap, roleId);
+      setSafeEntry(explicitOut, roleId, mergeBase ? { ...mergeBase, ...patch } : { ...patch });
     }
   }
   validateHostOverrides(snapshot, inspection, explicitOut, explicitOverrides);
@@ -88,18 +85,20 @@ export function buildPushOverridePayloads(
   const auto: Record<string, KitProfileOverride> = {};
 
   for (const role of inspection.roleStatuses) {
-    const detected = automaticOverride(inspection, role.id, inspection.detectedOverrides[role.id]);
-    if (detected) base[role.id] = detected;
+    const detectedRaw = ownEntry(inspection.detectedOverrides, role.id);
+    const detected = detectedRaw ? { ...detectedRaw } : undefined;
+    if (detected) setSafeEntry(base, role.id, detected);
     if (autoAdapt && role.defaultAvailable === false) {
-      const match = automaticOverride(inspection, role.id, inspection.autoMatchedOverrides[role.id]) ?? detected;
-      if (match) auto[role.id] = { ...match };
+      const autoRaw = ownEntry(inspection.autoMatchedOverrides, role.id);
+      const match = (autoRaw ? { ...autoRaw } : undefined) ?? detected;
+      if (match) setSafeEntry(auto, role.id, { ...match });
     }
-    default_ok[role.id] = Boolean(role.defaultAvailable);
+    setSafeEntry(default_ok, role.id, Boolean(role.defaultAvailable));
     const liveOk = role.currentAvailable ?? (role.state === "synced" || role.state === "adapted");
     const mirroredOk = !role.installed && isMirroredPinResolvingBlocker(role.id, inspection, mirroredHostRecord);
-    current_ok[role.id] = liveOk || mirroredOk;
+    setSafeEntry(current_ok, role.id, liveOk || mirroredOk);
     if (role.state === "synced" || role.state === "drifted" || (role.state === "missing" && role.defaultAvailable)) {
-      legacyProfileOverrides[role.id] = null;
+      setSafeEntry(legacyProfileOverrides, role.id, null);
     }
   }
 
@@ -114,22 +113,21 @@ export function buildPushOverridePayloads(
   });
 
   for (const [roleId, entry] of Object.entries(auto)) {
-    legacyProfileOverrides[roleId] = { ...entry };
+    setSafeEntry(legacyProfileOverrides, roleId, { ...entry });
   }
   for (const [roleId, entry] of Object.entries(explicit)) {
-    legacyProfileOverrides[roleId] = entry === null ? null : { ...entry };
+    setSafeEntry(legacyProfileOverrides, roleId, entry === null ? null : { ...entry });
   }
 
-  // The target may have an older automatic selection unknown to this Hub.
-  // Send exact excluded pairs from this inspection, never the labels or entire catalog.
   const auto_exclusions: OverrideIntentsPayload["auto_exclusions"] = [];
-  for (const [provider, models] of Object.entries(inspection.catalog)) {
-    for (const model of models) {
-      if (isPendingModel(provider, model.id, model.label)) auto_exclusions.push([provider, model.id]);
-    }
-  }
 
-  const appliedOverrides: Record<string, KitProfileOverride | null> = { ...auto, ...explicit };
+  const appliedOverrides: Record<string, KitProfileOverride | null> = {};
+  for (const [roleId, entry] of Object.entries(auto)) {
+    setSafeEntry(appliedOverrides, roleId, entry);
+  }
+  for (const [roleId, entry] of Object.entries(explicit)) {
+    setSafeEntry(appliedOverrides, roleId, entry);
+  }
   return {
     legacyProfileOverrides,
     overrideIntents: {
@@ -152,7 +150,7 @@ export function enrichInspectionWithOverrides(
   const authoritative = Boolean(overrideRecord?.authoritative);
   const roleStatuses = inspection.roleStatuses.map((role) => {
     if (authoritative && overrideRecord) {
-      const entry = overrideRecord.roles[role.id];
+      const entry = ownEntry(overrideRecord.roles, role.id);
       if (entry) {
         return {
           ...role,

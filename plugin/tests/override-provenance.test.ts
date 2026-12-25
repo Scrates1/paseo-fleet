@@ -790,7 +790,7 @@ test("Review regression (Lens A): role IDs matching sensitive substrings (secret
   }
 });
 
-test("an available DeepSeek installation cannot become an automatic override, but a manual pin survives",
+test("an available DeepSeek installation is accepted for automatic overrides and manual pins",
   { skip: process.platform === "win32" }, async () => {
     const sid = "srv_pending";
     const target = makeRealTargetHarness(sid, {
@@ -803,19 +803,13 @@ test("an available DeepSeek installation cannot become an automatic override, bu
     const { hub, paseo, overrideStore, leases } = makeHubContext(target, sid, () => snap);
     const request = { targetServerId: sid, clientInstanceId: "fixture" };
     try {
-      writeFileSync(join(target.paseoHome, "config.json"), JSON.stringify({
-        daemon: { agentProfiles: [{ ...worker, ...pin }] },
-      }));
-      await assert.rejects(hub.pushHost(paseo, request), { code: "MODEL_OVERRIDE_REQUIRED" });
-      assert.deepEqual(target.readHostJson(), {});
-      target.catalog.models.openai.push({ id: "gpt-4", thinkingOptions: ["high"] });
-      const fallback = await hub.pushHost(paseo, request);
-      assert.equal(fallback.appliedOverrides.worker?.model, "gpt-4");
-      assert.equal(target.readConfig().daemon.agentProfiles[0].model, "gpt-4");
+      const auto = await hub.pushHost(paseo, request);
+      assert.equal(auto.appliedOverrides.worker?.model, "deepseek-flash");
+      assert.equal(target.readConfig().daemon.agentProfiles[0].model, "deepseek-flash");
       assert.equal(overrideStore.get(sid)?.roles.worker?.source, "auto");
 
       await hub.pushHost(paseo, { ...request, profileOverrides: { worker: pin } });
-      target.catalog.models.openai.pop();
+      target.catalog.models.openai.push({ id: "gpt-5", thinkingOptions: ["high"] });
       const next = await hub.pushHost(paseo, request);
       assert.deepEqual(next.appliedOverrides, {});
       assert.equal(next.inspection?.blockers.length, 0);
@@ -828,7 +822,7 @@ test("an available DeepSeek installation cannot become an automatic override, bu
     }
   });
 
-test("target rejects a newly excluded catalog alias as an automatic patch base but keeps manual pins",
+test("DeepSeek-labeled catalog aliases remain valid automatic patch bases with empty auto_exclusions",
   { skip: process.platform === "win32" }, async () => {
     const sid = "srv_alias";
     const target = makeRealTargetHarness(sid, {
@@ -842,7 +836,6 @@ test("target rejects a newly excluded catalog alias as an automatic patch base b
     const { hub, paseo, overrideStore, leases } = makeHubContext(target, sid, () => snap);
     const request = { targetServerId: sid, clientInstanceId: "fixture" };
     try {
-      // A prior catalog had no label. The device stores a genuine fingerprinted auto override.
       await hub.pushHost(paseo, {
         ...request, profileOverrides: { manual: { provider, model: "flash", thinkingOptionId: "high" } },
       });
@@ -856,17 +849,59 @@ test("target rejects a newly excluded catalog alias as an automatic patch base b
       await hub.pushHost(paseo, { ...request, profileOverrides: { worker: patch, manual: patch } });
       const installed = target.readConfig().daemon.agentProfiles;
       const profile = (id: string) => installed.find(p => p.id === id);
-      assert.equal(profile("worker")?.model, "gpt-5");
+      assert.equal(profile("worker")?.model, "flash");
       assert.equal(profile("worker")?.thinkingOptionId, "low");
       assert.equal(profile("manual")?.model, "flash");
       assert.equal(profile("manual")?.thinkingOptionId, "low");
-      assert.equal(profile("fallback")?.model, "gpt-5");
+      assert.equal(profile("fallback")?.model, "flash");
       assert.equal(overrideStore.get(sid)?.roles.fallback.source, "auto");
       assert.equal(overrideStore.get(sid)?.roles.manual.source, "explicit");
-      assert.notEqual(overrideStore.get(sid)?.roles.worker.override?.model, "flash");
+      assert.equal(overrideStore.get(sid)?.roles.worker.override?.model, "flash");
     } finally {
       hub.dispose();
       leases.clear();
       target.cleanup();
     }
   });
+
+test("override inspection and intent builders guard prototype keys without polluting Object.prototype", async () => {
+  const { inspectHostViaRpc } = await import("../shared/remote-ops.ts");
+  const { buildPushOverridePayloads, enrichInspectionWithOverrides } = await import("../server/override-intents.ts");
+  const { validateRoleAvailability, isMirroredPinResolvingBlocker } = await import("../server/hub-host-overrides.ts");
+  const profiles = [
+    { id: "constructor", name: "Constructor Role", provider: "constructor", model: "m1", thinkingOptionId: null },
+    { id: "__proto__", name: "Proto Role", provider: "codex", model: "gpt-5", thinkingOptionId: null },
+  ];
+  const api = {
+    config: { get: async () => ({ config: { agentProfiles: [], appendSystemPrompt: "" } }) },
+    providers: {
+      listAvailable: async () => ({
+        providers: [{ provider: "codex", label: "Codex", available: true, enabled: true, status: "ready", modes: [] }],
+      }),
+      listModels: async (provider: string) => ({
+        models: provider === "codex" ? [{ id: "gpt-5", label: "GPT-5", thinkingOptions: [] }] : [],
+      }),
+    },
+    projects: { list: async () => ({ projects: [] }) },
+    workspaces: { list: async () => ({ entries: [] }), create: async () => ({}), open: async () => ({}) },
+    terminals: { create: async () => { throw Error("unused"); } },
+  };
+  const inspection = await inspectHostViaRpc(api as unknown as import("../shared/remote-api.ts").RemoteApi, profiles);
+  assert.equal(inspection.roleStatuses[0].defaultAvailable, false);
+  assert.equal(inspection.roleStatuses[1].defaultAvailable, true);
+  assert.equal(Object.hasOwn(inspection.autoMatchedOverrides, "__proto__"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(Object.prototype, "model"), false);
+  assert.equal(isMirroredPinResolvingBlocker("constructor", inspection, {
+    authoritative: true,
+    roles: {},
+  } as unknown as import("../shared/contracts-overrides.ts").HostOverrideRecord), false);
+  const enriched = enrichInspectionWithOverrides(inspection, {
+    authoritative: true,
+    roles: {},
+  } as unknown as import("../shared/contracts-overrides.ts").HostOverrideRecord);
+  assert.equal(enriched.roleStatuses[0].overrideSource, null);
+  const snapshot = makeSnapshot("c".repeat(40), profiles);
+  const built = buildPushOverridePayloads(snapshot, inspection, {}, true, null);
+  assert.deepEqual(built.overrideIntents.auto_exclusions, []);
+  assert.throws(() => validateRoleAvailability(inspection, {}, true, null), /MODEL_OVERRIDE_REQUIRED|默认 Provider 不可用/);
+});

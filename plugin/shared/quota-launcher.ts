@@ -43,20 +43,23 @@ def read_status():
  args=['--refresh','--json'] if o['refresh'] else ['--json']
  data=call([sys.executable,'-ISB','-c',run,str(script.parent),str(script),*args],60)
  require(not pending.exists() and json.loads(checked(marker).read_text(encoding='utf-8'))==record)
- require(set(data)=={'version','pools'} and type(data['version'])==int and data['version']==1)
- require(isinstance(data['pools'],list) and len(data['pools'])<=7)
+ require(isinstance(data,dict) and set(data)=={'version','pools'} and type(data['version']) is int and data['version']==1)
+ require(isinstance(data['pools'],list) and len(data['pools'])<=64)
  seen=set()
  for row in data['pools']:
-  require(set(row)=={'source','pool','state','fetchedAt','expiresAt'})
-  require(row['source'] in ('antigravity','codex','openai','gemini','google','deepseek'))
-  require(row['pool'] in ('gemini','3p') if row['source']=='antigravity' else row['pool']==row['source'])
-  pair=(row['source'],row['pool'])
+  require(isinstance(row,dict) and set(row)=={'source','pool','state','fetchedAt','expiresAt'})
+  src,pool=row['source'],row['pool']
+  require(isinstance(src,str) and isinstance(pool,str))
+  require(bool(re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}',src,re.ASCII)))
+  require(src not in ('acp','__proto__','constructor','prototype'))
+  require(pool in ('gemini','3p') if src=='antigravity' else pool==src)
+  pair=(src,pool)
   require(pair not in seen)
   seen.add(pair)
-  require(row['state'] in ('unknown','exhausted','available'))
+  require(isinstance(row['state'],str) and row['state'] in ('unknown','exhausted','available'))
   for key in ('fetchedAt','expiresAt'):
    if row[key] is None: continue
-   require(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|\+00:00)',row[key],re.ASCII))
+   require(isinstance(row[key],str) and bool(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|\+00:00)',row[key],re.ASCII)))
    datetime.datetime.fromisoformat(row[key][:19])
  return {'serverId':status['serverId'],'projection':data}
 

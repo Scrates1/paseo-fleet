@@ -51,15 +51,39 @@ test("contracts require a matching revision field, six lists and explicit suppor
   assert.throws(() => validateRoleRoutes(routes, [...profiles, profiles[0]]));
   assert.deepEqual(validateRoleRoutes(routes, profiles), routes);
   for (const changed of [
-    { provider: "acp" }, { provider: "proxy" }, { model: "gpt-auto" }, { model: "gpt-claude" },
-    { provider: "google", model: "gemini-codex" }, { model: "gpt-gemini" }, { model: "gpt-orchestrator" },
-    { provider: "antigravity", model: "claude-sonnet" }, { disabled: true }, { enabled: false },
-    { archived: true }, { status: "offline" }, { enabled: [true] },
+    { provider: "acp" }, { provider: "constructor" }, { provider: "__proto__" }, { provider: "prototype" },
+    { provider: "codex\n" }, { provider: "BadUpper" }, { id: null }, { id: "__proto__" }, { id: "constructor" },
+    { id: "prototype" }, { id: "bad id" }, { model: "" }, { model: "-" }, { model: "-x" }, { model: "foo/:70b" },
+    { model: "deepseek\u3000flash" }, { model: "/lead" }, { model: "trail/" }, { model: "a//b" },
+    { model: "a\ufeffb" }, { model: "a\x7fb" }, { disabled: true }, { enabled: false },
+    { archived: true }, { archivedAt: "2026-12-01T00:00:00Z" }, { status: "offline" }, { enabled: [true] },
   ]) {
     const invalid = { ...profiles[0], ...changed };
-    assert.equal(isRouteCandidate(invalid), false);
-    assert.throws(() => validateRoleRoutes(routes, [invalid, profiles[1]]));
+    assert.equal(isRouteCandidate(invalid as unknown as typeof profiles[0]), false);
+    assert.throws(() => validateRoleRoutes(routes, [invalid as unknown as typeof profiles[0], profiles[1]]));
   }
+  assert.equal(isRouteCandidate(null as unknown as typeof profiles[0]), false);
+  assert.equal(isRouteCandidate([] as unknown as typeof profiles[0]), false);
+  for (const badId of ["__proto__", "constructor", "prototype"]) {
+    const protoRoutes = { version: 1, roles: { ...defaults.roles, worker: [badId] } };
+    assert.throws(() => validateRoleRoutes(protoRoutes, profiles));
+    const withBadProfile = [...profiles, { ...profiles[0], id: badId }];
+    assert.throws(() => validateRoleRoutes(protoRoutes, withBadProfile));
+  }
+  const openProfiles = [
+    { id: "ds", name: "DeepSeek", provider: "deepseek", model: "deepseek-flash", thinkingOptionId: "high" },
+    { id: "cl", name: "Claude", provider: "claude", model: "claude-opus-4-8[1m]" },
+    { id: "ag_cl", name: "Agy Claude", provider: "antigravity", model: "claude-opus-5-5" },
+    { id: "or_cl", name: "OpenRouter", provider: "openrouter", model: "anthropic/claude-3.7-sonnet" },
+    { id: "gm_auto", name: "Gemini Auto", provider: "gemini", model: "auto" },
+    { id: "ag_orch", name: "Agy Orchestrator", provider: "antigravity", model: "gemini-pro-orchestrator-neon" },
+  ];
+  for (const p of openProfiles) {
+    assert.equal(isRouteCandidate(p), true, `Expected ${p.provider}/${p.model} to be route-eligible`);
+  }
+  const openIds = openProfiles.map(p => p.id);
+  const openRoutes = { version: 1, roles: Object.fromEntries(ROUTE_ROLES.map(r => [r, openIds])) };
+  assert.deepEqual(validateRoleRoutes(openRoutes, openProfiles), openRoutes);
 });
 
 test("only the effective skill file changes, prior bundles and unsupported legacy kits stay intact", () => {
@@ -208,7 +232,9 @@ test("existing hidden profiles do not excuse private overrides, missing upstream
   writeFileSync(file, JSON.stringify(routes));
   upstream.update({ ...common, profiles: [profiles[0]] });
   await assert.rejects(fetch(), /two.*worker/);
-  upstream.update({ ...common, profiles: [profiles[0], { ...profiles[1], model: "claude-sonnet" }] });
+  upstream.update({ ...common, profiles: [profiles[0], { ...profiles[1], provider: "acp" }] });
+  await assert.rejects(fetch(), /two.*worker/);
+  upstream.update({ ...common, profiles: [profiles[0], { ...profiles[1], model: "-x" }] });
   await assert.rejects(fetch(), /two.*worker/);
   writeFileSync(file, JSON.stringify({ ...routes, version: 2 }));
   upstream.update({ ...common, profiles });

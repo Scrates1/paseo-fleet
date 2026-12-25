@@ -84,7 +84,9 @@ function isOverrideValidInInspection(
       ? override.model.trim()
       : (expectedRole?.model ?? "");
   if (!targetProvider || !targetModel) return false;
-  const models = inspection.catalog[targetProvider];
+  const models = Object.hasOwn(inspection.catalog, targetProvider)
+    ? inspection.catalog[targetProvider]
+    : undefined;
   if (!models) return false;
   const matched = models.find((m) => m.id === targetModel);
   if (!matched) return false;
@@ -108,7 +110,9 @@ export function isMirroredPinResolvingBlocker(
   mirroredHostRecord?: HostOverrideRecord | null,
 ): boolean {
   if (!mirroredHostRecord?.authoritative) return false;
-  const entry = mirroredHostRecord.roles[profileId];
+  const entry = Object.hasOwn(mirroredHostRecord.roles, profileId)
+    ? mirroredHostRecord.roles[profileId]
+    : undefined;
   if (!entry || (entry.source !== "explicit" && entry.source !== "legacy") || !entry.override) {
     return false;
   }
@@ -132,17 +136,21 @@ export function validateRoleAvailability(
 ) {
   // Guard explicit null reset when default model is unavailable on this host.
   for (const role of inspection.roleStatuses) {
-    if (explicitOverrides[role.id] === null && role.defaultAvailable === false) {
+    const explicitForRole = Object.hasOwn(explicitOverrides, role.id) ? explicitOverrides[role.id] : undefined;
+    if (explicitForRole === null && role.defaultAvailable === false) {
       throw Error(`默认模型 ${role.expectedModel} 在该设备上暂不可用，无法为「${role.name}」恢复默认`);
     }
   }
 
   // Reject only if a role has NO available model at all and no explicit/mirrored override resolves it.
   const unresolvable = inspection.blockers.filter((b) => {
-    if (explicitOverrides[b.profileId]?.model) return false;
+    const explicitForBlocker = Object.hasOwn(explicitOverrides, b.profileId)
+      ? explicitOverrides[b.profileId]
+      : undefined;
+    if (explicitForBlocker?.model) return false;
     if (autoAdapt && b.autoMatch?.model) return false;
     if (
-      explicitOverrides[b.profileId] !== null &&
+      explicitForBlocker !== null &&
       isMirroredPinResolvingBlocker(b.profileId, inspection, mirroredHostRecord)
     ) {
       return false;
@@ -176,13 +184,15 @@ export function validateHostOverrides(
   const expectedById = new Map<string, KitProfile>((snapshot.bundle.profiles ?? []).map((p) => [p.id, p]));
   const providerMetaById = new Map((inspection.providers ?? []).map((p) => [p.id, p]));
   for (const [roleId, ov] of Object.entries(effectiveOverrides)) {
-    if (!ov || typeof ov !== "object") continue;
+    if (roleId === "__proto__" || !ov || typeof ov !== "object") continue;
     const expected = expectedById.get(roleId);
     if (!expected) continue;
     const targetProvider =
       typeof ov.provider === "string" && ov.provider.trim() ? ov.provider.trim() : expected.provider;
     const targetModel = typeof ov.model === "string" && ov.model.trim() ? ov.model.trim() : expected.model;
-    const models = inspection.catalog[targetProvider];
+    const models = Object.hasOwn(inspection.catalog, targetProvider)
+      ? inspection.catalog[targetProvider]
+      : undefined;
     if (!models) {
       throw Error(`目标设备暂未启用 Provider「${targetProvider}」，无法为「${expected.name ?? roleId}」应用此配置`);
     }
@@ -197,9 +207,10 @@ export function validateHostOverrides(
     const thinkingSupported =
       !effectiveThinking || (matchedModel.thinkingOptions ?? []).some((t) => t.id === effectiveThinking);
     if (!thinkingSupported) {
+      const explicitEntry = Object.hasOwn(explicitOverrides, roleId) ? explicitOverrides[roleId] : undefined;
       if (
-        typeof explicitOverrides[roleId]?.thinkingOptionId === "string" &&
-        explicitOverrides[roleId]?.thinkingOptionId?.trim()
+        typeof explicitEntry?.thinkingOptionId === "string" &&
+        explicitEntry.thinkingOptionId.trim()
       ) {
         throw Error(`模型 ${targetProvider}/${targetModel} 不支持思考强度 ${effectiveThinking}`);
       }

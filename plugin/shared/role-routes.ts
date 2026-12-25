@@ -20,21 +20,25 @@ export const RoleRoutesSchema = z.strictObject({
 });
 export type RoleRoutes = z.infer<typeof RoleRoutesSchema>;
 
-// Match the engineering skill's provider/model allowlist without assigning quality scores.
+// Match the engineering skill's static provider/model syntax and lifecycle rules without allowlists.
 export function isRouteCandidate(profile: Pick<KitProfile, "provider" | "model"> & Partial<KitProfile>): boolean {
-  const { provider, model } = profile;
-  if (typeof provider !== "string" || typeof model !== "string") return false;
+  if (!profile || typeof profile !== "object" || Array.isArray(profile)) return false;
+  const reserved = new Set(["__proto__", "constructor", "prototype"]);
+  const forbiddenProviders = new Set(["acp", "__proto__", "constructor", "prototype"]);
+  if (Object.hasOwn(profile, "id") && profile.id !== undefined) {
+    if (typeof profile.id !== "string" || !ROUTE_PROFILE_ID_RE.test(profile.id) || reserved.has(profile.id)) return false;
+  }
   if (profile.disabled !== undefined && profile.disabled !== false) return false;
   if (profile.archivedAt != null || (profile.archived !== undefined && profile.archived !== false)) return false;
-  if (profile.enabled !== undefined && profile.enabled !== true &&
-      (typeof profile.enabled !== "string" || !["enabled", "true"].includes(profile.enabled.toLowerCase()))) return false;
-  if (profile.status !== undefined && profile.status !== "available") return false;
-  if (/claude|anthropic|opus|sonnet|haiku|fallback|orchestrator|auto/.test(model)) return false;
-  if (["google", "gemini", "antigravity"].includes(provider) && /^gemini(-[a-z0-9._-]+)?$/.test(model)) {
-    return !/gpt|codex/.test(model);
-  }
-  return ["codex", "openai", "antigravity"].includes(provider) &&
-    /^(gpt|chatgpt|codex|o[0-9]+)(-[a-z0-9._-]+)?$/.test(model) && !model.includes("gemini");
+  const { enabled, status, provider, model } = profile;
+  if (enabled !== undefined && enabled !== true &&
+      (typeof enabled !== "string" || !["enabled", "true"].includes(enabled.toLowerCase()))) return false;
+  if (status !== undefined && status !== "available") return false;
+  if (typeof provider !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(provider) || forbiddenProviders.has(provider)) return false;
+  if (typeof model !== "string" || model.length < 1 || model.length > 256 ||
+      /^(?:-$|\/)|\/$|\/\/|[\x00-\x20\x7f-\x9f\ufeff]|\s/.test(model)) return false;
+  const tail = model.slice(model.lastIndexOf("/") + 1);
+  return Boolean(tail.split(/[-:@\[]/, 1)[0].replace(/^[._]+|[._]+$/g, ""));
 }
 
 export function validateRoleRoutes(value: unknown, profiles: readonly KitProfile[]): RoleRoutes {

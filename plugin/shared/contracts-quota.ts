@@ -2,11 +2,16 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { contractIdSchema } from "./contracts-push-shared.ts";
 
+const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const FORBIDDEN_SOURCES = new Set(["acp", "__proto__", "constructor", "prototype"]);
+const sourceSchema = z.string().regex(PROVIDER_ID_RE).refine(source => !FORBIDDEN_SOURCES.has(source));
+const poolIdSchema = z.string().regex(PROVIDER_ID_RE);
+
 const utc = z.string().max(35).regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|\+00:00)$/)
   .refine(value => z.iso.datetime().safeParse(value.replace(/\+00:00$/, "Z")).success).nullable();
 const poolSchema = z.strictObject({
-  source: z.enum(["antigravity", "codex", "gemini", "openai", "google", "deepseek"]),
-  pool: z.enum(["gemini", "3p", "codex", "openai", "google", "deepseek"]),
+  source: sourceSchema,
+  pool: poolIdSchema,
   state: z.enum(["available", "exhausted", "unknown"]),
   fetchedAt: utc,
   expiresAt: utc,
@@ -16,7 +21,7 @@ const poolSchema = z.strictObject({
 
 export const quotaProjection = z.strictObject({
   version: z.literal(1),
-  pools: z.array(poolSchema).max(7).refine(rows =>
+  pools: z.array(poolSchema).max(64).refine(rows =>
     new Set(rows.map(row => row.source + "/" + row.pool)).size === rows.length),
 });
 export type QuotaPool = z.infer<typeof poolSchema>;

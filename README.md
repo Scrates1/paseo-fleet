@@ -221,11 +221,11 @@ Add same-provider candidates to `fallbackModels` on a role for automatic adaptat
 </details>
 
 <details>
-<summary><strong>How do I check DeepSeek on one device?</strong></summary>
+<summary><strong>How do I check quota pools and DeepSeek balance on one device?</strong></summary>
 
-Open **Devices → Manage → Device quota pools** on a connected device with the managed `paseo-engineering` skill and an existing workspace. **View cache** reads that device’s snapshot. **Refresh online** asks the installed `quota_status.py` to refresh it. The DeepSeek balance status comes from the official `GET /user/balance` field `is_available`. Fleet receives only the pool status and timestamps, without balance amounts or account details. Missing credentials, older scripts without this pool, expired data and failed reads show **Unknown**.
+Open **Devices → Manage → Device quota pools** on a connected device with the managed `paseo-engineering` skill and an existing workspace. **View cache** reads that device’s cached quota snapshot. **Refresh online** asks the installed `quota_status.py` to refresh provider quota pools and the optional local DeepSeek balance. The DeepSeek balance status comes from the official `GET /user/balance` field `is_available`. Fleet receives only the pool status and timestamps, without balance amounts or account details. Missing credentials, older scripts without a pool, expired data, and failed reads show **Unknown**.
 
-**Provider catalog** checks the selected device for the enabled, ready `deepseek` provider with model `deepseek-flash` and reasoning option `high`. This check runs independently of the balance. Neither result authorizes dispatch. The Hub’s Worker preference stays separate from the six dispatch lists, automatic matching, overrides and pushes. Automatic dispatch remains limited to Codex/OpenAI and Gemini.
+Dispatch follows the ordered role priority lists across any active, enabled, unarchived profile on the target device, skipping only **Exhausted** quota pools while **Unknown** never blocks selection.
 
 </details>
 

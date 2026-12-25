@@ -47,13 +47,13 @@ def _auto_exclusions(intents):
 
 
 def _automatic_override(row, profile, exclusions=frozenset()):
-    """A pending provider/model must never supply an automatic override or patch base."""
+    """Exclude explicitly listed provider/model pairs from automatic overrides or patch bases."""
     if not isinstance(row, dict):
         return None
     pair = tuple(row.get(key) or (profile or {}).get(key) for key in ("provider", "model"))
     if not all(isinstance(v, str) and v for v in pair):
         return None
-    if pair in exclusions or any(re.search(r"deep[ _-]?seek", v, re.I) for v in pair):
+    if pair in exclusions:
         return None
     return row
 
@@ -1065,20 +1065,35 @@ ROUTE_ROLES = ("coordinator", "triage", "explorer", "redteam", "worker", "review
 
 
 def route_candidate(profile):
-    # Mirror the Hub's static model allowlist. Dispatch rechecks live device settings.
+    # Mirror the Hub's static model checks. Dispatch rechecks live device settings.
+    if not isinstance(profile, dict):
+        return False
+    if "id" in profile:
+        pid = profile["id"]
+        if (not isinstance(pid, str)
+                or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", pid, re.ASCII)
+                or pid in ("__proto__", "constructor", "prototype")):
+            return False
+    if profile.get("disabled", False) is not False:
+        return False
+    if profile.get("archivedAt") is not None or profile.get("archived", False) is not False:
+        return False
+    enabled = profile.get("enabled", True)
+    if not (enabled is True or (isinstance(enabled, str) and enabled.lower() in ("enabled", "true"))):
+        return False
+    if profile.get("status", "available") != "available":
+        return False
     source, model = profile.get("provider"), profile.get("model")
-    if not isinstance(model, str) or not isinstance(source, str):
+    if (not isinstance(source, str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", source, re.ASCII)
+            or source in ("acp", "__proto__", "constructor", "prototype")):
         return False
-    if (profile.get("archivedAt") is not None or profile.get("archived", False) is not False
-            or profile.get("disabled", False) is not False or profile.get("status", "available") != "available"
-            or str(profile.get("enabled", True)).lower() not in ("enabled", "true")):
+    if (not isinstance(model, str) or not 1 <= len(model) <= 256 or model == "-"
+            or model.startswith("/") or model.endswith("/") or "//" in model
+            or any(ch.isspace() or ord(ch) < 32 or 0x7f <= ord(ch) <= 0x9f or ch == "\ufeff" for ch in model)):
         return False
-    if re.search("claude|anthropic|opus|sonnet|haiku|fallback|orchestrator|auto", model):
-        return False
-    if source in ("google", "gemini", "antigravity") and re.fullmatch(r"gemini(-[a-z0-9._-]+)?", model):
-        return not re.search("gpt|codex", model)
-    return (source in ("codex", "openai", "antigravity") and "gemini" not in model
-            and bool(re.fullmatch(r"(gpt|chatgpt|codex|o[0-9]+)(-[a-z0-9._-]+)?", model)))
+    tail = model.rsplit("/", 1)[-1]
+    return bool(re.split(r"[-:@\[]", tail, maxsplit=1)[0].strip("._"))
 
 
 def ordered_routes(raw):

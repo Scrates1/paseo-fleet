@@ -1,5 +1,3 @@
-import { useSettings } from "@getpaseo/plugin/client";
-import { workerTargetSettings } from "../shared/settings.ts";
 import { useState } from "react";
 import type { HubKitGetOutput } from "../shared/contracts.ts";
 import type { KitProfile } from "../shared/kit-profile.ts";
@@ -85,7 +83,6 @@ export function useRolePriority(
   remoteChanged: boolean,
 ) {
   const [draft, setDraft] = useState<PriorityDraft | null>(null);
-  const workerTarget = useSettings(workerTargetSettings);
   const stale = Boolean(draft && (remoteChanged || isStale(draft, kit)));
   const canEdit = Boolean(writable && kit?.writable && kit.baseRevision &&
     kit.writableStatus !== "checking" && !stale && !busy);
@@ -117,5 +114,5 @@ export function useRolePriority(
     });
   }
 
-  return { draft, workerTarget, canEdit, canSave, dirty, stale, invalid, open, change, close: () => setDraft(null) };
+  return { draft, canEdit, canSave, dirty, stale, invalid, open, change, close: () => setDraft(null) };
 }

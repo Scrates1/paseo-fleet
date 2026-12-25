@@ -9,7 +9,7 @@ import type {
   InspectHostOptions,
   HostInspectionResult,
 } from "./remote-ops-types.ts";
-import { isPendingModel, pickAutoModel, pickSuggestedModel, normalizeOptionalModeId } from "./remote-ops-models.ts";
+import { pickAutoModel, pickSuggestedModel, normalizeOptionalModeId } from "./remote-ops-models.ts";
 import { discoverProvidersAndCatalog } from "./remote-ops-catalog.ts";
 import { DEFAULT_SHARED_PROFILES } from "./manifest.ts";
 
@@ -81,20 +81,11 @@ export function inspectMountedSkills(prompt: string, expectedSkills?: readonly s
   return { paseoHome: release?.[1]?.trim(), installedDigest, skillMounted };
 }
 
-// A live model can be usable for a manual pin without being eligible for automatic reuse.
-function pendingWithoutPin(
-  current: KitProfileOverride & { provider: string },
-  profile: KitProfile,
+function ownCatalogModels(
   catalog: HostInspectionResult["catalog"],
-  record: InspectHostOptions["overrideRecord"],
-  defaultOk: boolean,
-): boolean {
-  if (!current.model || (defaultOk && current.provider === profile.provider && current.model === profile.model)) return false;
-  const label = catalog[current.provider]?.find(m => m.id === current.model)?.label;
-  if (!isPendingModel(current.provider, current.model, label)) return false;
-  const entry = record?.authoritative ? record.roles[profile.id] : undefined;
-  const pin = entry && entry.source !== "auto" ? entry.override : undefined;
-  return !pin || (pin.provider ?? profile.provider) !== current.provider || (pin.model ?? profile.model) !== current.model;
+  provider: string,
+): ModelCandidate[] | undefined {
+  return Object.hasOwn(catalog, provider) ? catalog[provider] : undefined;
 }
 
 export async function inspectHostViaRpc(
@@ -117,7 +108,7 @@ export async function inspectHostViaRpc(
   const providerMetaById = new Map(providers.map((entry) => [entry.id, entry]));
 
   const available = (p: KitProfileOverride & { provider: string }) => {
-    const models = catalog[p.provider];
+    const models = ownCatalogModels(catalog, p.provider);
     if (!models) return false;
     const modelOk = models.some(
       (m) =>
@@ -143,8 +134,7 @@ export async function inspectHostViaRpc(
     const actMode = normalizeOptionalModeId(current?.modeId);
     const defaultOk = available(p);
     const currentAvailable = Boolean(current && available(current));
-    const currentOk = Boolean(current && currentAvailable &&
-      !pendingWithoutPin(current, p, catalog, options?.overrideRecord, defaultOk));
+    const currentOk = currentAvailable;
     const providerSame = Boolean(current && current.provider === p.provider);
     const expectedProviderMeta = providerMetaById.get(p.provider);
     const expectedProviderModes = expectedProviderMeta?.modes ?? [];
@@ -160,7 +150,7 @@ export async function inspectHostViaRpc(
         actThink === expThink &&
         (actMode === expMode || !expModeIncompatible),
     );
-    const providerCandidates: ModelCandidate[] = (catalog[p.provider] ?? []).map((m) => ({
+    const providerCandidates: ModelCandidate[] = (ownCatalogModels(catalog, p.provider) ?? []).map((m) => ({
       ...m,
       thinkingOptions: m.thinkingOptions ?? [],
     }));
@@ -169,7 +159,7 @@ export async function inspectHostViaRpc(
     if (!defaultOk && !currentOk) {
       autoMatch = pickAutoModel(p, providerCandidates, expectedProviderMeta);
       if (autoMatch) {
-        autoMatchedOverrides[p.id] = autoMatch;
+        if (p.id !== "__proto__") autoMatchedOverrides[p.id] = autoMatch;
       } else {
         suggestedMatch = pickSuggestedModel(p, catalog, providers, providerMetaById);
       }
@@ -184,12 +174,14 @@ export async function inspectHostViaRpc(
       });
     } else if (current?.model !== undefined && currentOk && !exactMatch) {
       const preserveModeOverride = !providerSame || expModeIncompatible;
-      detectedOverrides[p.id] = {
-        provider: current.provider,
-        model: current.model,
-        thinkingOptionId: actThink,
-        ...(preserveModeOverride && actMode !== expMode ? { modeId: actMode } : {}),
-      };
+      if (p.id !== "__proto__") {
+        detectedOverrides[p.id] = {
+          provider: current.provider,
+          model: current.model,
+          thinkingOptionId: actThink,
+          ...(preserveModeOverride && actMode !== expMode ? { modeId: actMode } : {}),
+        };
+      }
     }
     roleStatuses.push({
       id: p.id,

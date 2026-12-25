@@ -1042,42 +1042,46 @@ sync.install(**p, apply=True)
         self.assertEqual(meta_f["r1"]["source"], "auto")
         self.assertEqual(sum_f["r1"]["source"], "auto")
 
-    def test_pending_model_is_never_auto_or_a_partial_patch_base(self):
+    def test_deepseek_model_is_accepted_for_auto_overrides_and_patch_base(self):
         profiles = [{"id": "r1", "name": "Worker", "provider": "openai", "model": "gpt-5"}]
-        pending = {"provider": "openai", "model": "deepseek-flash", "thinkingOptionId": "high"}
+        deepseek = {"provider": "openai", "model": "deepseek-flash", "thinkingOptionId": "high"}
         manual = {"provider": "codex", "model": "gpt-4"}
         stored = {
-            "profile_overrides": {"r1": pending},
+            "profile_overrides": {"r1": deepseek},
             "profile_override_meta": {"r1": {
-                "source": "auto", "fp": sync.override_fingerprint(pending), "suspended": manual,
+                "source": "auto", "fp": sync.override_fingerprint(deepseek), "suspended": manual,
             }},
         }
         intents = {"default_ok": {"r1": False}, "current_ok": {"r1": True},
-                   "auto": {"r1": pending}, "base": {"r1": pending}}
+                   "auto": {"r1": deepseek}, "base": {"r1": deepseek}}
 
         def resolve(host, **patch):
             return sync.resolve_host_overrides(host, self._override_payload(profiles, {**intents, **patch}), ["r1"])
 
-        for auto in ({}, {"r1": pending}, {"r1": {"provider": "Deep-Seek", "model": "flash"}}):
-            ov, meta, summary = resolve(stored, auto=auto)
-            self.assertEqual(ov, {})
-            self.assertEqual(meta["r1"]["suspended"], manual)
-            self.assertEqual(summary["r1"], {"source": "explicit", "suspended": manual})
-        self.assertEqual(sync.effective_profiles({"profiles": profiles}, stored), profiles)
+        ov, meta, summary = resolve(stored, auto={"r1": deepseek})
+        self.assertEqual(ov["r1"], deepseek)
+        self.assertEqual(meta["r1"]["source"], "auto")
+        self.assertEqual(meta["r1"]["suspended"], manual)
+        self.assertEqual(summary["r1"]["source"], "auto")
+        self.assertEqual(sync.effective_profiles({"profiles": profiles}, stored)[0]["model"], "deepseek-flash")
         self.assertEqual(resolve({}, explicit={"r1": {"thinkingOptionId": "low"}})[0],
-                         {"r1": {"thinkingOptionId": "low"}})
+                         {"r1": {**deepseek, "thinkingOptionId": "low"}})
         safe = {"provider": "openai", "model": "gpt-4"}
         ov, meta, _ = resolve(stored, auto={"r1": safe})
         self.assertEqual(ov["r1"], safe)
         self.assertEqual(meta["r1"]["suspended"], manual)
         self.assertEqual(meta["r1"]["source"], "auto")
-        ov, meta, _ = resolve(stored, explicit={"r1": pending})
+        ov, meta, _ = resolve(stored, explicit={"r1": deepseek})
         self.assertEqual(meta["r1"]["source"], "explicit")
         explicit = {"profile_overrides": ov, "profile_override_meta": meta}
-        self.assertEqual(resolve(explicit, auto={"r1": safe})[0]["r1"], pending)
-        ov, meta, _ = resolve(explicit, current_ok={"r1": False})
+        self.assertEqual(resolve(explicit, auto={"r1": safe})[0]["r1"], deepseek)
+        ov, meta, _ = resolve(explicit, current_ok={"r1": False}, auto={})
         self.assertEqual(ov, {})
-        self.assertEqual(meta["r1"]["suspended"], pending)
+        self.assertEqual(meta["r1"]["suspended"], deepseek)
+        ov_fb, meta_fb, _ = resolve(explicit, current_ok={"r1": False}, auto={"r1": safe})
+        self.assertEqual(ov_fb["r1"], safe)
+        self.assertEqual(meta_fb["r1"]["source"], "auto")
+        self.assertEqual(meta_fb["r1"]["suspended"], deepseek)
 
     def test_catalog_exclusions_cover_stored_auto_and_incoming_patch_bases_by_provider(self):
         profiles = [{"id": "r1", "name": "Worker", "provider": "openai", "model": "gpt-5"}]
@@ -1346,11 +1350,47 @@ class RoleRoutesTests(unittest.TestCase):
                 self.load()
         self.doc["role_routes"] = self.routes
         profile = self.doc["profiles"][1]
-        for changes in [{"disabled": True}, {"provider": "acp"}, {"model": "gemini-auto"},
-                        {"model": "claude"}, {"model": "gemini-gpt"}, {"status": "offline"}]:
+        for changes in [
+            {"disabled": True}, {"provider": "acp"}, {"provider": "constructor"},
+            {"provider": "__proto__"}, {"provider": "codex\n"}, {"model": "-x"},
+            {"model": "foo/:70b"}, {"model": "deepseek\u3000flash"}, {"status": "offline"},
+            {"enabled": [True]}, {"archivedAt": "2026-12-01T00:00:00Z"},
+        ]:
             self.doc["profiles"][1] = {**profile, **changes}
             with self.assertRaisesRegex(ValueError, "two.*worker"):
                 self.load()
+        for valid in [
+            {"provider": "deepseek", "model": "deepseek-flash"},
+            {"provider": "claude", "model": "claude-opus-4-8[1m]"},
+            {"provider": "antigravity", "model": "claude-opus-5-5"},
+            {"provider": "openrouter", "model": "anthropic/claude-3.7-sonnet"},
+            {"provider": "gemini", "model": "auto"},
+            {"provider": "antigravity", "model": "gemini-pro-orchestrator-neon"},
+        ]:
+            self.doc["profiles"][1] = {**profile, **valid}
+            self.load()
+        self.assertFalse(sync.route_candidate(None))
+        self.assertFalse(sync.route_candidate([]))
+        for bad in [
+            {"id": None, "provider": "codex", "model": "gpt-5"},
+            {"id": "__proto__", "provider": "codex", "model": "gpt-5"},
+            {"id": "constructor", "provider": "codex", "model": "gpt-5"},
+            {"id": "prototype", "provider": "codex", "model": "gpt-5"},
+            {"provider": "codex", "model": "gpt-5", "enabled": [True]},
+            {"provider": "codex\n", "model": "gpt-5"},
+            {"provider": "constructor", "model": "gpt-5"},
+            {"provider": "deepseek", "model": "deepseek\u3000flash"},
+            {"provider": "deepseek", "model": "-x"},
+            {"provider": "deepseek", "model": "foo/:70b"},
+            {"provider": "deepseek", "model": "-"},
+            {"provider": "deepseek", "model": "/lead"},
+            {"provider": "deepseek", "model": "trail/"},
+            {"provider": "deepseek", "model": "a//b"},
+            {"provider": "deepseek", "model": "a\ufeffb"},
+            {"provider": "deepseek", "model": "a\x7fb"},
+            {"provider": "deepseek", "model": "a\x85b"},
+        ]:
+            self.assertFalse(sync.route_candidate(bad), f"Expected invalid candidate: {bad!r}")
 
 
 if __name__ == "__main__":

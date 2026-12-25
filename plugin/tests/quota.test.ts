@@ -11,7 +11,7 @@ import { buildQuotaLauncher, decodeFramedJson, encodeFramedJson } from "../share
 const { currentPools, hubQuotaRpc, quotaProjection } = await import("../shared/contracts-quota.ts");
 const { readDeviceQuota } = await import("../shared/remote-ops-quota.ts");
 const { isRouteCandidate } = await import("../shared/role-routes.ts");
-const { pickAutoModel, pickSuggestedModel } = await import("../shared/remote-ops-models.ts");
+const { formatProviderLabel, pickAutoModel, pickSuggestedModel } = await import("../shared/remote-ops-models.ts");
 const { workerTargetSettings } = await import("../shared/settings.ts");
 const digest = "d".repeat(64);
 const row = {
@@ -24,22 +24,44 @@ const legacy = [
   row, { ...row, pool: "3p" },
   ...["codex", "openai", "gemini", "google"].map(source => ({ ...row, source, pool: source })),
 ];
-const seven = { version: 1, pools: [...legacy, deepseek] };
+const dynamic = [
+  ...legacy,
+  deepseek,
+  ...["claude", "copilot", "openrouter"].map(source => ({ ...row, source, pool: source, state: "available" })),
+];
+const sixtyFour = {
+  version: 1,
+  pools: [
+    ...dynamic,
+    ...Array.from({ length: 64 - dynamic.length }, (_, i) => ({
+      ...row, source: `provider-${i}`, pool: `provider-${i}`, state: "unknown",
+    })),
+  ],
+};
+const sixtyFive = {
+  version: 1,
+  pools: [...sixtyFour.pools, { ...row, source: "provider-extra", pool: "provider-extra", state: "unknown" }],
+};
 const invalid = [
-  { ...seven, pools: [...seven.pools, deepseek] },
-  { ...seven, pools: [deepseek, deepseek] },
-  { ...seven, account: "extra" },
-  ...[{ source: "openai" }, { pool: "codex" }, { source: "antigravity" }, { state: "ready" },
+  sixtyFive,
+  { version: 1, pools: [deepseek, deepseek] },
+  { version: true, pools: [row] },
+  { version: 1, pools: [row], account: "extra" },
+  ...[{ source: "acp", pool: "acp" }, { source: "constructor", pool: "constructor" },
+    { source: "__proto__", pool: "__proto__" }, { source: "prototype", pool: "prototype" },
+    { source: "BadUpper", pool: "BadUpper" }, { source: "openai" }, { pool: "codex" }, { source: "antigravity" },
+    { source: "antigravity", pool: "antigravity" }, { state: "ready" },
     { expiresAt: "2026-02-31T00:00:00Z" }, { fetchedAt: "2026-12-01T00:00:00+01:00" },
     { balance: 12 }, { raw: {} }, { account: "extra" }, { path: "/var/tmp/example" },
   ].map(patch => ({ version: 1, pools: [row, { ...deepseek, ...patch }] })),
 ];
 
-test("quota v1 accepts the six original pools plus only an independent DeepSeek balance", () => {
+test("quota v1 accepts dynamic providers up to 64 pools and rejects reserved or malformed frames", () => {
   assert.deepEqual(quotaProjection.parse({ version: 1, pools: legacy }).pools, legacy);
-  const result = quotaProjection.parse(seven);
-  assert.deepEqual(result, seven);
-  assert.equal(currentPools(result.pools, Date.parse(row.expiresAt)).at(-1)?.state, "unknown");
+  assert.equal(quotaProjection.parse({ version: 1, pools: dynamic }).pools.length, dynamic.length);
+  const full = quotaProjection.parse(sixtyFour);
+  assert.equal(full.pools.length, 64);
+  assert.equal(currentPools(full.pools, Date.parse(row.expiresAt))[0]?.state, "unknown");
   for (const state of ["unknown", "available", "exhausted"]) {
     const { pools } = quotaProjection.parse({ version: 1, pools: [{ ...deepseek, state }] });
     assert.equal(currentPools(pools, Date.parse(row.fetchedAt))[0].state, state);
@@ -136,7 +158,7 @@ print(json.dumps(data))
       for (const patch of [{ serverId: "other" }, { home: "/var/tmp" }, { digest: "e".repeat(64) }]) {
         assert.equal(run(patch), null);
       }
-      for (const pools of [legacy, seven.pools]) {
+      for (const pools of [legacy, dynamic, sixtyFour.pools]) {
         const data = { version: 1, pools };
         writeFileSync(script, `print('${JSON.stringify(data)}')`);
         assert.deepEqual(run(), { serverId: "example", projection: data });
@@ -153,16 +175,19 @@ print(json.dumps(data))
     }
   });
 
-test("pending Worker target is an independent preference and never selected for automatic fallback", () => {
+test("legacy workerTargetSettings persists cleanly while DeepSeek is first-class across routing and matching", () => {
   assert.deepEqual(workerTargetSettings.schema.parse({}), { preferDeepSeekFlashHigh: true });
   assert.throws(() => workerTargetSettings.schema.parse({ profile: "custom" }));
   const profile = { provider: "openai", id: "worker", model: "gpt-5" };
   const candidates = [{ id: "deepseek-flash", thinkingOptions: [] }];
-  assert.equal(isRouteCandidate({ provider: "deepseek", model: "deepseek-flash" }), false);
+  assert.equal(isRouteCandidate({ provider: "deepseek", model: "deepseek-flash" }), true);
   const standalone = [{ id: "deepseek-flash", thinkingOptions: [{ id: "high", label: "High" }] }];
-  assert.equal(pickAutoModel({ ...profile, provider: "deepseek" }, standalone), null);
-  assert.equal(pickSuggestedModel(profile, { deepseek: standalone }, [], new Map()), null);
-  assert.equal(pickAutoModel(profile, candidates), null);
-  assert.equal(pickSuggestedModel(profile, { custom: candidates }, [], new Map()), null);
+  assert.equal(pickAutoModel({ ...profile, provider: "deepseek" }, standalone)?.model, "deepseek-flash");
+  assert.equal(pickSuggestedModel(profile, { deepseek: standalone }, [], new Map())?.provider, "deepseek");
+  assert.equal(pickAutoModel(profile, candidates)?.model, "deepseek-flash");
+  assert.equal(pickSuggestedModel(profile, { custom: candidates }, [], new Map())?.model, "deepseek-flash");
   assert.equal(pickAutoModel(profile, [...candidates, { id: "gpt-5", thinkingOptions: [] }])?.model, "gpt-5");
+  assert.equal(formatProviderLabel("constructor"), "constructor");
+  assert.equal(pickAutoModel({ ...profile, id: "constructor" }, standalone)?.model, "deepseek-flash");
+  assert.equal(pickSuggestedModel(profile, { deepseek: standalone }, [{ id: "constructor", available: true, modelCount: 1, label: "C", modes: [] }], new Map())?.provider, "deepseek");
 });

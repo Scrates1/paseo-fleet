@@ -867,41 +867,132 @@ test("DeepSeek-labeled catalog aliases remain valid automatic patch bases with e
 test("override inspection and intent builders guard prototype keys without polluting Object.prototype", async () => {
   const { inspectHostViaRpc } = await import("../shared/remote-ops.ts");
   const { buildPushOverridePayloads, enrichInspectionWithOverrides } = await import("../server/override-intents.ts");
-  const { validateRoleAvailability, isMirroredPinResolvingBlocker } = await import("../server/hub-host-overrides.ts");
-  const profiles = [
+  const {
+    validateRoleAvailability,
+    validateHostOverrides,
+    isMirroredPinResolvingBlocker,
+  } = await import("../server/hub-host-overrides.ts");
+  type OverrideMap = Record<string, import("../shared/kit-profile.ts").KitProfileOverride | null>;
+  type OverrideRecord = import("../shared/contracts-overrides.ts").HostOverrideRecord;
+
+  const assertSafeMap = (map: object, label: string) => {
+    assert.equal(Object.getPrototypeOf(map), Object.prototype, `${label}: prototype mutated`);
+    assert.equal(Object.hasOwn(map, "__proto__"), false, `${label}: own __proto__ key leaked`);
+    assert.equal("model" in map, false, `${label}: model leaked through prototype chain`);
+  };
+  const makeProtoApi = (agentProfiles: unknown[]) =>
+    ({
+      config: { get: async () => ({ config: { agentProfiles, appendSystemPrompt: "" } }) },
+      providers: {
+        listAvailable: async () => ({
+          providers: [{ provider: "codex", label: "Codex", available: true, enabled: true, status: "ready", modes: [] }],
+        }),
+        listModels: async (provider: string) => ({
+          models:
+            provider === "codex"
+              ? [{ id: "gpt-5", label: "GPT-5", isDefault: true, thinkingOptions: [] }]
+              : [],
+        }),
+      },
+      projects: { list: async () => ({ projects: [] }) },
+      workspaces: { list: async () => ({ entries: [] }), create: async () => ({}), open: async () => ({}) },
+      terminals: { create: async () => { throw Error("unused"); } },
+    }) as unknown as import("../shared/remote-api.ts").RemoteApi;
+
+  // 1. Unavailable expected model on id "__proto__" reaches autoMatchedOverrides[p.id] write guard.
+  const autoProfiles = [
+    { id: "constructor", name: "Constructor Role", provider: "constructor", model: "m1", thinkingOptionId: null },
+    { id: "__proto__", name: "Proto Role", provider: "codex", model: "gpt-4", thinkingOptionId: null },
+  ];
+  const autoInspection = await inspectHostViaRpc(makeProtoApi([]), autoProfiles);
+  assert.equal(autoInspection.roleStatuses[0].defaultAvailable, false);
+  assert.equal(autoInspection.roleStatuses[1].defaultAvailable, false);
+  assert.equal(autoInspection.roleStatuses[1].autoMatch?.model, "gpt-5");
+  assertSafeMap(autoInspection.autoMatchedOverrides, "autoInspection.autoMatchedOverrides");
+  assertSafeMap(autoInspection.detectedOverrides, "autoInspection.detectedOverrides");
+
+  // 2. Installed available non-default model on id "__proto__" reaches detectedOverrides[p.id] write guard.
+  const detectedInspection = await inspectHostViaRpc(
+    makeProtoApi([{ id: "__proto__", provider: "codex", model: "gpt-5", thinkingOptionId: null }]),
+    autoProfiles,
+  );
+  assert.equal(detectedInspection.roleStatuses[1].state, "adapted");
+  assertSafeMap(detectedInspection.detectedOverrides, "detectedInspection.detectedOverrides");
+  assertSafeMap(detectedInspection.autoMatchedOverrides, "detectedInspection.autoMatchedOverrides");
+
+  // 3. Synced "__proto__" role exercises legacyProfileOverrides[role.id] = null guard in buildPushOverridePayloads,
+  //    and JSON-parsed own "__proto__" explicit/mirrored overrides exercise buildExplicitOverrides & validateHostOverrides.
+  const syncedProfiles = [
     { id: "constructor", name: "Constructor Role", provider: "constructor", model: "m1", thinkingOptionId: null },
     { id: "__proto__", name: "Proto Role", provider: "codex", model: "gpt-5", thinkingOptionId: null },
   ];
-  const api = {
-    config: { get: async () => ({ config: { agentProfiles: [], appendSystemPrompt: "" } }) },
-    providers: {
-      listAvailable: async () => ({
-        providers: [{ provider: "codex", label: "Codex", available: true, enabled: true, status: "ready", modes: [] }],
-      }),
-      listModels: async (provider: string) => ({
-        models: provider === "codex" ? [{ id: "gpt-5", label: "GPT-5", thinkingOptions: [] }] : [],
-      }),
-    },
-    projects: { list: async () => ({ projects: [] }) },
-    workspaces: { list: async () => ({ entries: [] }), create: async () => ({}), open: async () => ({}) },
-    terminals: { create: async () => { throw Error("unused"); } },
-  };
-  const inspection = await inspectHostViaRpc(api as unknown as import("../shared/remote-api.ts").RemoteApi, profiles);
-  assert.equal(inspection.roleStatuses[0].defaultAvailable, false);
-  assert.equal(inspection.roleStatuses[1].defaultAvailable, true);
-  assert.equal(Object.hasOwn(inspection.autoMatchedOverrides, "__proto__"), false);
-  assert.equal(Object.prototype.hasOwnProperty.call(Object.prototype, "model"), false);
-  assert.equal(isMirroredPinResolvingBlocker("constructor", inspection, {
+  const syncedInspection = await inspectHostViaRpc(
+    makeProtoApi([{ id: "__proto__", provider: "codex", model: "gpt-5", thinkingOptionId: null }]),
+    syncedProfiles,
+  );
+  assert.equal(syncedInspection.roleStatuses[1].state, "synced");
+
+  const mirroredProto = {
     authoritative: true,
-    roles: {},
-  } as unknown as import("../shared/contracts-overrides.ts").HostOverrideRecord), false);
-  const enriched = enrichInspectionWithOverrides(inspection, {
-    authoritative: true,
-    roles: {},
-  } as unknown as import("../shared/contracts-overrides.ts").HostOverrideRecord);
+    roles: JSON.parse('{"__proto__":{"source":"explicit","override":{"provider":"codex","model":"gpt-5"}}}'),
+  } as unknown as OverrideRecord;
+  assert.equal(isMirroredPinResolvingBlocker("constructor", autoInspection, mirroredProto), false);
+  const enriched = enrichInspectionWithOverrides(autoInspection, mirroredProto);
   assert.equal(enriched.roleStatuses[0].overrideSource, null);
-  const snapshot = makeSnapshot("c".repeat(40), profiles);
-  const built = buildPushOverridePayloads(snapshot, inspection, {}, true, null);
-  assert.deepEqual(built.overrideIntents.auto_exclusions, []);
-  assert.throws(() => validateRoleAvailability(inspection, {}, true, null), /MODEL_OVERRIDE_REQUIRED|默认 Provider 不可用/);
+
+  const explicitProto = JSON.parse('{"__proto__":{"provider":"codex","model":"gpt-5"}}') as OverrideMap;
+  const partialProto = JSON.parse('{"__proto__":{"thinkingOptionId":null}}') as OverrideMap;
+  const protoOverridesJson = '{"__proto__":{"provider":"codex","model":"gpt-5","thinkingOptionId":null}}';
+  const snapshot = makeSnapshot("c".repeat(40), syncedProfiles);
+  const autoSnapshot = makeSnapshot("d".repeat(40), autoProfiles);
+  const runs = [
+    {
+      snap: snapshot,
+      insp: {
+        ...syncedInspection,
+        autoMatchedOverrides: JSON.parse(protoOverridesJson),
+        detectedOverrides: JSON.parse(protoOverridesJson),
+      },
+      explicit: explicitProto,
+    },
+    {
+      snap: autoSnapshot,
+      insp: {
+        ...autoInspection,
+        autoMatchedOverrides: JSON.parse(protoOverridesJson),
+        detectedOverrides: JSON.parse(protoOverridesJson),
+      },
+      explicit: partialProto,
+    },
+  ];
+  for (const run of runs) {
+    const built = buildPushOverridePayloads(run.snap, run.insp, run.explicit, true, mirroredProto);
+    assert.deepEqual(built.overrideIntents.auto_exclusions, []);
+    assertSafeMap(built.legacyProfileOverrides, "built.legacyProfileOverrides");
+    assertSafeMap(built.appliedOverrides, "built.appliedOverrides");
+    assertSafeMap(built.overrideIntents.explicit, "built.overrideIntents.explicit");
+    assertSafeMap(built.overrideIntents.auto, "built.overrideIntents.auto");
+    assertSafeMap(built.overrideIntents.base, "built.overrideIntents.base");
+    assertSafeMap(built.overrideIntents.default_ok, "built.overrideIntents.default_ok");
+    assertSafeMap(built.overrideIntents.current_ok, "built.overrideIntents.current_ok");
+  }
+
+  // 4. validateHostOverrides skips own "__proto__" key instead of validating/writing effectiveOverrides["__proto__"].
+  const effectiveProto = JSON.parse(
+    '{"__proto__":{"provider":"codex","model":"gpt-5","thinkingOptionId":"unsupported"}}',
+  ) as OverrideMap;
+  const origProtoEntry = Object.getOwnPropertyDescriptor(effectiveProto, "__proto__")?.value;
+  validateHostOverrides(snapshot, autoInspection, effectiveProto, {});
+  assert.equal(Object.getPrototypeOf(effectiveProto), Object.prototype);
+  assert.equal(Object.getOwnPropertyDescriptor(effectiveProto, "__proto__")?.value, origProtoEntry);
+  assert.equal(
+    (Object.getOwnPropertyDescriptor(effectiveProto, "__proto__")?.value as { thinkingOptionId?: string })
+      ?.thinkingOptionId,
+    "unsupported",
+  );
+  assert.equal(Object.prototype.hasOwnProperty.call(Object.prototype, "model"), false);
+  assert.throws(
+    () => validateRoleAvailability(autoInspection, {}, true, null),
+    /MODEL_OVERRIDE_REQUIRED|默认 Provider 不可用/,
+  );
 });

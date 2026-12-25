@@ -11,8 +11,7 @@ import {
   type RoleRoutes,
   type RouteRole,
 } from "../shared/role-routes.ts";
-import type { ProviderModeOption } from "../shared/remote-ops.ts";
-import type { RoleInspection } from "../shared/remote-ops-types.ts";
+import { formatProviderLabel, type ProviderModeOption } from "../shared/remote-ops.ts";
 import type { HostViewModel } from "./fleet-model.ts";
 import {
   KNOWN_PROVIDER_FALLBACK_MODES,
@@ -22,8 +21,9 @@ import {
   type FleetCatalogAggregate,
   type KitProfile,
 } from "./kit-model.ts";
-import { formatProviderLabel } from "../shared/remote-ops.ts";
+import type { TranslateFn } from "./i18n-resources.ts";
 import { caughtMessage } from "./kit-error.ts";
+import { isRoleFollowingDefault, stripTransientOrigin } from "./role-edit-model.ts";
 
 export const MAX_ROLE_CANDIDATES = 50;
 export const MAX_PROFILE_POOL = 50;
@@ -255,10 +255,10 @@ export function buildRouteProfileId(
   value: CandidateFormValue,
   usedIds: ReadonlySet<string>,
 ): string {
-  const provSlug = slugifyRouteSegment(value.provider).slice(0, 14);
-  const modelSlug = slugifyRouteSegment(value.model).slice(0, 24);
-  const modeSlug = slugifyRouteSegment(value.modeId).slice(0, 10);
-  const thinkSlug = slugifyRouteSegment(value.thinkingOptionId).slice(0, 8);
+  const provSlug = slugifyRouteSegment(value.provider).slice(0, 14).replace(/_+$/g, "");
+  const modelSlug = slugifyRouteSegment(value.model).slice(0, 24).replace(/_+$/g, "");
+  const modeSlug = slugifyRouteSegment(value.modeId).slice(0, 10).replace(/_+$/g, "");
+  const thinkSlug = slugifyRouteSegment(value.thinkingOptionId).slice(0, 8).replace(/_+$/g, "");
   const needsHash = !provSlug || !modelSlug || /[^a-z0-9._/-]/i.test(value.model);
   const hashPart = needsHash ? fnv1aHex6(`${value.provider}/${value.model}`) : "";
   const joined = ["route", provSlug, modelSlug, hashPart, modeSlug, thinkSlug]
@@ -275,7 +275,7 @@ export function buildRouteProfileId(
     const tail = `_${suffix}`;
     suffix += 1;
     if (suffix > 1000) return `route_${fnv1aHex6(`${usedIds.size}:${value.provider}/${value.model}`)}`;
-    candidate = `${base.slice(0, 60 - tail.length)}${tail}`;
+    candidate = `${base.slice(0, 60 - tail.length).replace(/_+$/g, "")}${tail}`;
   }
   return candidate;
 }
@@ -283,6 +283,7 @@ export function buildRouteProfileId(
 export function buildRouteProfileName(
   value: CandidateFormValue,
   catalog?: FleetCatalogAggregate,
+  t?: TranslateFn,
 ): string {
   const meta = catalogProviderMeta(catalog, value.provider);
   const model = catalogModelsFor(catalog, value.provider).find((entry) => entry.id === value.model);
@@ -290,8 +291,10 @@ export function buildRouteProfileName(
   const modelLabel = model?.label?.trim() || value.model;
   const modeMeta = meta?.modes?.find((mode) => mode.id === value.modeId);
   const suffix: string[] = [];
-  if (value.modeId) suffix.push(formatModeOption(value.modeId, modeMeta?.label).label);
-  if (value.thinkingOptionId) suffix.push(formatThinkingLabel(value.thinkingOptionId));
+  if (value.modeId) suffix.push(formatModeOption(value.modeId, modeMeta?.label, undefined, t).label);
+  if (value.thinkingOptionId) {
+    suffix.push(formatThinkingLabel(value.thinkingOptionId, undefined, t));
+  }
   const base = `${providerLabel} · ${modelLabel}`;
   const full = suffix.length > 0 ? `${base} (${suffix.join(" · ")})` : base;
   return full.slice(0, 128);
@@ -329,7 +332,7 @@ export function pruneStagedProfiles(
   for (const id of Object.keys(staged)) {
     if (!Object.hasOwn(staged, id) || !referenced.has(id)) continue;
     const base = baseById.get(id);
-    if (base && areRolesEqual(staged[id], base)) continue;
+    if (base && areRolesEqual(staged[id], stripTransientOrigin(base))) continue;
     assignOwn(out, id, staged[id]);
   }
   return out;
@@ -348,7 +351,7 @@ export function collectReferencedUpsertedProfiles(
       seen.add(id);
       const staged = draft.stagedProfiles[id];
       const base = baseById.get(id);
-      if (base && areRolesEqual(staged, base)) continue;
+      if (base && areRolesEqual(staged, stripTransientOrigin(base))) continue;
       out.push(staged);
     }
   }
@@ -388,23 +391,6 @@ export function profileRoleReferences(routes: RoleRoutes): Map<string, RouteRole
   return out;
 }
 
-function roleHasCustomOverride(status: RoleInspection | undefined): boolean {
-  if (!status) return false;
-  if (
-    status.overrideSource === "explicit" ||
-    status.overrideSource === "legacy" ||
-    Boolean(status.suspendedOverride)
-  ) {
-    return true;
-  }
-  if (status.state !== "adapted") return false;
-  return (
-    status.overrideSource !== undefined &&
-    status.overrideSource !== null &&
-    status.overrideSource !== "auto"
-  );
-}
-
 export function countHostOverrides(
   profileId: string,
   hostModels: readonly HostViewModel[] | undefined,
@@ -414,7 +400,7 @@ export function countHostOverrides(
   for (const host of hostModels) {
     const statuses = host.live?.roleStatuses ?? [];
     const status = statuses.find((entry) => entry.id === profileId);
-    if (roleHasCustomOverride(status)) count += 1;
+    if (status && !isRoleFollowingDefault(status)) count += 1;
   }
   return count;
 }
@@ -431,6 +417,7 @@ export interface CandidatePoolContext {
   stagedProfiles: Record<string, KitProfile>;
   disabledUpstreamProfiles?: readonly { id: string }[];
   catalog?: FleetCatalogAggregate;
+  t?: TranslateFn;
 }
 
 export interface ResolveCandidateOptions {
@@ -475,13 +462,12 @@ export function resolveOrMintCandidateProfile(
   const usedIds = new Set<string>([
     ...pool.baseProfiles.map((profile) => profile.id),
     ...(pool.disabledUpstreamProfiles ?? []).map((profile) => profile.id),
-    ...Object.keys(pool.stagedProfiles),
-    ...exclude,
+    ...Object.keys(pool.stagedProfiles).filter((id) => !exclude.has(id)),
   ]);
   const id = buildRouteProfileId(options.target, usedIds);
   const candidate: KitProfile = {
     id,
-    name: buildRouteProfileName(options.target, pool.catalog),
+    name: buildRouteProfileName(options.target, pool.catalog, pool.t),
     provider: options.target.provider,
     model: options.target.model,
     ...(options.target.modeId ? { modeId: options.target.modeId } : {}),
@@ -503,6 +489,7 @@ export function buildInPlaceProfile(
   oldProfile: KitProfile,
   target: CandidateFormValue,
   catalog?: FleetCatalogAggregate,
+  t?: TranslateFn,
 ): KitProfile {
   const base: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(oldProfile)) {
@@ -517,10 +504,11 @@ export function buildInPlaceProfile(
       thinkingOptionId: (oldProfile.thinkingOptionId ?? "").trim(),
     },
     catalog,
+    t,
   );
   base.name =
     oldProfile.id.startsWith("route_") && previousName === previousAutoName
-      ? buildRouteProfileName(target, catalog)
+      ? buildRouteProfileName(target, catalog, t)
       : previousName;
   base.provider = oldProfile.provider;
   base.model = oldProfile.model;
@@ -566,11 +554,13 @@ export interface ConfirmInlineOptions {
   editor: InlineEditorState;
   catalog?: FleetCatalogAggregate;
   hostModels?: readonly HostViewModel[];
+  t?: TranslateFn;
 }
 
 interface CommitContext {
   kit: HubKitGetOutput;
   catalog?: FleetCatalogAggregate;
+  t?: TranslateFn;
   working: PriorityDraft;
   routes: RoleRoutes;
   effective: readonly KitProfile[];
@@ -581,7 +571,8 @@ interface CommitContext {
 
 function poolWouldExceedLimit(context: CommitContext, releasableFresh: number): boolean {
   if (context.effective.length - releasableFresh >= MAX_PROFILE_POOL) return true;
-  return collectReferencedUpsertedProfiles(context.working, context.baseProfiles).length >= MAX_PROFILE_POOL;
+  const upserted = collectReferencedUpsertedProfiles(context.working, context.baseProfiles).length;
+  return upserted - releasableFresh >= MAX_PROFILE_POOL;
 }
 
 function finishStaged(
@@ -619,6 +610,7 @@ function resolveForRole(context: CommitContext, excludeIds: readonly string[] = 
     stagedProfiles: context.working.stagedProfiles,
     disabledUpstreamProfiles: context.kit.disabledUpstreamProfiles,
     catalog: context.catalog,
+    t: context.t,
   };
   return resolveOrMintCandidateProfile(pool, {
     role: context.role,
@@ -642,6 +634,9 @@ export function confirmInlineCandidate(options: ConfirmInlineOptions): ConfirmCa
   const role = editor.role;
   const ids = routes.roles[role];
   const isEdit = editor.mode === "edit";
+  if (!isEdit && ids.length >= MAX_ROLE_CANDIDATES) {
+    return { ok: false, errorKey: "routing.limit" };
+  }
   const targetIndex = isEdit ? (editor.targetIndex ?? -1) : ids.length;
   if (isEdit && (targetIndex < 0 || targetIndex >= ids.length)) {
     return { ok: false, errorKey: "routing.ineligibleModel" };
@@ -654,6 +649,7 @@ export function confirmInlineCandidate(options: ConfirmInlineOptions): ConfirmCa
   const context: CommitContext = {
     kit,
     catalog,
+    t: options.t,
     working,
     routes,
     effective,
@@ -750,7 +746,7 @@ function updateInPlace(
 ): ConfirmCandidateResult {
   let candidate: KitProfile;
   try {
-    candidate = buildInPlaceProfile(oldProfile, context.gate.value, options.catalog);
+    candidate = buildInPlaceProfile(oldProfile, context.gate.value, options.catalog, options.t);
   } catch (err) {
     return { ok: false, errorKey: "routing.ineligibleModel", errorParams: { detail: String(caughtMessage(err) ?? "") } };
   }

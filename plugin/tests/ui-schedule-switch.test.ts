@@ -497,8 +497,8 @@ test('Dispatch priorities offer only eligible IDs, support compact navigation, u
     press('Change model for candidate #1');
     assert.equal(collect(render(Harness), (el) => el.type === ModelConfigForm).length, 1);
     const cancelButtons = collect(render(Harness), (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Cancel');
-    assert.ok(cancelButtons.length >= 2);
-    cancelButtons[cancelButtons.length - 1].props.onPress();
+    assert.equal(cancelButtons.length, 1, 'only the inline editor exposes Cancel while clean');
+    cancelButtons[0].props.onPress();
     press('Open per-device overrides and details for coder');
     assert.equal(edited, 'coder');
     // A new upstream skill may reference a profile hidden in the overlay before this editor existed.

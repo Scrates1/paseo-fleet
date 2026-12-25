@@ -37,7 +37,8 @@ function providerCoverageHint(
   const provider = editor.form.provider.trim().toLowerCase();
   const inspected = fleetCatalog.inspectedHostCount ?? 0;
   if (!provider || inspected <= 0) return null;
-  const meta = fleetCatalog.providerDetails?.[provider];
+  const details = fleetCatalog.providerDetails;
+  const meta = details && Object.hasOwn(details, provider) ? details[provider] : undefined;
   const available = meta?.availableHostCount ?? 0;
   if (available >= inspected) return null;
   return t("roleEdit.providerCoverageHint", {

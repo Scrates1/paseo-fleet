@@ -65,7 +65,7 @@ export interface RolePriorityController {
   setInlineForm: (form: CandidateFormValue) => void;
   toggleInlineReuse: () => void;
   cancelInline: () => void;
-  confirmInline: () => void;
+  confirmInline: () => boolean;
   change: (action: PriorityAction) => void;
   close: () => void;
 }
@@ -231,6 +231,8 @@ export function useRolePriority(options: UseRolePriorityOptions): RolePriorityCo
 
   function startAdd() {
     if (!derived.canEdit || busy) return;
+    const ids = derived.activeRoutes?.roles[selectedRole] ?? [];
+    if (ids.length >= MAX_ROLE_CANDIDATES) return;
     setInlineEditor(createInlineAdd(selectedRole));
   }
 
@@ -243,16 +245,24 @@ export function useRolePriority(options: UseRolePriorityOptions): RolePriorityCo
     setInlineEditor(createInlineEdit(selectedRole, index, id, profile));
   }
 
-  function confirmInline() {
-    if (!kit || !inlineEditor || busy) return;
-    const result = confirmInlineCandidate({ kit, draft, editor: inlineEditor, catalog: fleetCatalog, hostModels });
+  function confirmInline(): boolean {
+    if (!kit || !inlineEditor || busy || !derived.canEdit || draft?.discarding) return false;
+    const result = confirmInlineCandidate({
+      kit,
+      draft,
+      editor: inlineEditor,
+      catalog: fleetCatalog,
+      hostModels,
+      t: tr,
+    });
     if (!result.ok) {
       const message = translateDynamic(tr, result.errorKey, result.errorParams);
       setInlineEditor({ ...inlineEditor, error: message, reuseOpen: false });
-      return;
+      return false;
     }
     setDraft(result.draft);
     setInlineEditor(null);
+    return true;
   }
 
   function change(action: PriorityAction) {

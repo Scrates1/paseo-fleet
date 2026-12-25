@@ -433,16 +433,22 @@ export function RolePoolSection(props: RolePoolSectionProps) {
               const modelLabel = profile.model;
               const tag = provenanceTagForOrigin(kit.profileOrigins?.[profile.id], hasUpstream, t);
               const subtitle = `${formatProviderLabel(profile.provider)} · ${modelLabel} · ${usedByText(refs, profile.id, t)}`;
+              const rowLocked = props.poolLocked || props.hiddenRestoreBusy;
+              const profileName = profile.name || profile.id;
               return (
                 <ListRow
                   key={profile.id}
                   index={index}
-                  title={profile.name || profile.id}
+                  title={profileName}
                   tag={tag}
                   subtitle={subtitle}
-                  showChevron
-                  accessibilityLabel={t("routing.deviceAdaptA11y", { id: profile.id })}
-                  onPress={props.poolLocked ? undefined : () => props.onOpenEditRole(profile.id)}
+                  showChevron={!rowLocked}
+                  accessibilityLabel={
+                    writable
+                      ? t("roles.editRoleA11y", { name: profileName })
+                      : t("roles.viewRoleA11y", { name: profileName })
+                  }
+                  onPress={rowLocked ? undefined : () => props.onOpenEditRole(profile.id)}
                   compact={compact}
                   colors={colors}
                 />

@@ -190,9 +190,15 @@ const { RolesView } = await import("../client/roles-view.tsx");
 const { PublishProgressPanel } = await import("../client/publish-progress-panel.tsx");
 const { FALLBACK_COLORS } = await import("../client/ui-primitives.tsx");
 const { buildNavigationItems } = await import("../client/dashboard-model.ts");
-const { buildRouteProfileId, candidateFingerprint, formFingerprint, normalizeCandidateForm } = await import(
-  "../client/role-candidate-model.ts"
-);
+const { handleSameTabRolesClick } = await import("../client/dashboard-actions.ts");
+const {
+  buildRouteProfileId,
+  candidateFingerprint,
+  cloneRoleRoutes,
+  confirmInlineCandidate,
+  formFingerprint,
+  normalizeCandidateForm,
+} = await import("../client/role-candidate-model.ts");
 
 interface TreeElement {
   type: unknown;
@@ -238,11 +244,11 @@ function renderComponent<P>(
   stateCursor = 0;
   hookOrderLog = [];
   effectCallbacks = [];
-  const raw = Component(props);
+  const tree = expandCustomTree(Component(props), boundaries);
   if (expectedHookOrder) {
     assert.deepEqual(hookOrderLog, expectedHookOrder, "hook order must stay identical across transitions");
   }
-  return expandCustomTree(raw, boundaries);
+  return tree;
 }
 
 function collect(
@@ -448,7 +454,12 @@ function makeHostWithOverride(profileId: string): HostViewModel {
     overrideSource: "explicit",
   };
   const live = { roleStatuses: [roleStatus] } as unknown as LiveHostInspection;
-  return { live } as unknown as HostViewModel;
+  return {
+    excluded: false,
+    online: true,
+    host: { serverId: "srv_override", label: "override-host", hasRealServerId: true },
+    live,
+  } as unknown as HostViewModel;
 }
 
 function makeSyncableHost(): HostViewModel {
@@ -473,6 +484,7 @@ interface ControllerOptions {
   toast?: { show: (message: string) => void; error: (message: string) => void };
   t?: ReturnType<typeof createStaticTranslator>;
   onPushHost?: HostPushExecutor;
+  onGitPublished?: (kit: HubKitGetOutput, hubSource: HubSourceInfo) => void;
 }
 
 function makeControllerHarness(options: ControllerOptions) {
@@ -486,7 +498,7 @@ function makeControllerHarness(options: ControllerOptions) {
       remoteChanged: options.remoteChanged ?? false,
       rpc: testRpc(),
       onPublishBusyChange: () => {},
-      onGitPublished: () => {},
+      onGitPublished: options.onGitPublished ?? (() => {}),
       onPushHost: options.onPushHost ?? (async () => ({ ok: true, message: "ok" })),
       isProgressVisible: () => true,
       toast: options.toast ?? { show: () => {}, error: () => {} },
@@ -524,7 +536,7 @@ function makeRolesHarness(options: RolesViewHarnessOptions) {
       remoteChanged: options.remoteChanged ?? false,
       rpc: testRpc(),
       onPublishBusyChange: () => {},
-      onGitPublished: () => {},
+      onGitPublished: options.onGitPublished ?? (() => {}),
       onPushHost: options.onPushHost ?? (async () => ({ ok: true, message: "ok" })),
       isProgressVisible: () => true,
       toast: { show: () => {}, error: () => {} },
@@ -670,7 +682,7 @@ test("Inline dirty state guards navigation while open editors disable top-bar sa
 
 test("Same-provider same-model in-place edit preserves overrides and omits roleRoutes from the publish payload", async () => {
   resetState();
-  const kit = makeKit();
+  const kit = makeKit({ roleRoutesOverridden: false });
   const hostModels = [makeHostWithOverride("p_priv")];
   const harness = makeControllerHarness({ kit, hostModels });
   let ctrl = harness.redraw();
@@ -983,6 +995,14 @@ test("Unicode model IDs mint deterministic single-underscore route IDs and persi
   const symbolicId = buildRouteProfileId(symbolic, new Set());
   assert.match(symbolicId, /^route_openrouter_org_a_b_[0-9a-f]{6}$/);
   assert.equal(symbolicId.includes("__"), false);
+  // Trailing underscores from every slice are trimmed, never producing double underscores.
+  const trimmedSlug = normalizeCandidateForm(
+    { provider: "my-custom-pro-v2", model: "abcdefghijklmnopqrstuvw_xyz", modeId: "full-access", thinkingOptionId: "" },
+    undefined,
+  );
+  const trimmedId = buildRouteProfileId(trimmedSlug, new Set());
+  assert.equal(trimmedId.includes("__"), false);
+  assert.ok(ROUTE_PROFILE_ID_RE.test(trimmedId));
   // [E-3] persisted thinkingOptionId is matched verbatim, never normalized against the catalog.
   const catalog = makeCatalog();
   const persisted = profile("p_think", "Thinking", "antigravity", "gemini-2.5-flash", { thinkingOptionId: "high" });
@@ -1147,7 +1167,7 @@ test("Cold-boot nav badge waits for paseo-engineering kits and reports six roles
   assert.equal(rolesCount(null, null), undefined);
   });
 
-test("Legacy RolesView partial mocks fall back to the classic list and keep hook order stable", () => {
+test("Legacy RolesView partial mocks fall back to the classic list and keep hook order stable", async () => {
   resetState();
   const kit = makeKit({ roleRoutes: undefined });
   const legacyReorder = {
@@ -1225,19 +1245,48 @@ test("Legacy RolesView partial mocks fall back to the classic list and keep hook
   const harness = makeRolesHarness({ kit: makeKit() });
   harness.redraw();
   expectedHookOrder = [...hookOrderLog];
-  let { ctrl, tree: workbenchTree } = harness.redraw();
+  let firstDraw = harness.redraw();
+  let ctrl = firstDraw.ctrl;
+  let workbenchTree = firstDraw.tree;
+  const draw = () => {
+    firstDraw = harness.redraw();
+    ctrl = firstDraw.ctrl;
+    workbenchTree = firstDraw.tree;
+    return firstDraw;
+  };
   ctrl.priority.selectRole("reviewer");
-  harness.redraw();
+  draw();
   ctrl.priority.startAdd();
-  harness.redraw();
-  ctrl.priority.setInlineForm({ provider: "codex", model: "gpt-5", modeId: "", thinkingOptionId: "" });
-  harness.redraw();
-  ctrl.priority.cancelInline();
-  harness.redraw();
-  ctrl.priority.change({ type: "move", id: "p_over", delta: -1 });
-  ({ ctrl, tree: workbenchTree } = harness.redraw());
+  draw();
+  ctrl.priority.toggleInlineReuse();
+  draw();
+  ctrl.priority.setInlineForm({ provider: "claude", model: "claude-opus-4", modeId: "", thinkingOptionId: "high" });
+  draw();
+  ctrl.priority.confirmInline();
+  draw();
+  assert.deepEqual(ctrl.priority.draft?.routes.roles.reviewer, ["p_shared", "p_over", "p_free"]);
   ctrl.priority.togglePool();
-  harness.redraw();
+  draw();
+  ctrl.priority.togglePool();
+  draw();
+  ctrl.cancel();
+  draw();
+  // Display-order reorder lifecycle inside the same hook-order assertion chain.
+  ctrl.enter();
+  draw();
+  ctrl.move(0, 1);
+  draw();
+  ctrl.cancel();
+  draw();
+  // CONFLICT recovery inside the same hook-order assertion chain.
+  ctrl.priority.change({ type: "move", id: "p_over", delta: -1 });
+  draw();
+  rpcHandler = () => ({ ok: false, code: "CONFLICT", message: "Changed upstream" });
+  await ctrl.save(false);
+  draw();
+  assert.equal(ctrl.publish.state.gitError?.code, "CONFLICT");
+  ctrl.publish.reset();
+  draw();
   assert.ok(byTestId(workbenchTree, "role-workbench-wide"));
   expectedHookOrder = null;
   });
@@ -1311,6 +1360,10 @@ test("Recovery banner hides during active Stage-2 publish and CONFLICT progress 
     kit,
     hostModels: [makeSyncableHost()],
     remoteUpdateNotice: notice,
+    onGitPublished: (published) => {
+      kit.baseRevision = published.baseRevision;
+      kit.effectiveRevision = published.effectiveRevision;
+    },
     onPushHost: async () => {
       await gate.promise;
       return { ok: true, message: "ok" };
@@ -1326,16 +1379,24 @@ test("Recovery banner hides during active Stage-2 publish and CONFLICT progress 
         ok: true,
         previousRevision: kit.baseRevision,
         newRevision: "b".repeat(40),
-        kit,
+        kit: { ...kit, baseRevision: "b".repeat(40), effectiveRevision: "b".repeat(40) },
         hubSource: { repository: kit.repository, branch: kit.branch, sourceRevision: kit.effectiveRevision },
       };
     }
     return {};
   };
   const pending = ctrl.save(true);
+  await new Promise((resolveTick) => setTimeout(resolveTick, 0));
   const mid = harness.redraw();
   assert.ok(mid.ctrl.publish.isActive, "Stage-2 host push should keep publish active");
+  assert.equal(mid.ctrl.publish.state.gitStatus, "ok");
+  assert.ok(
+    mid.ctrl.publish.state.hostResults.some((item) => item.status === "running"),
+    "host push should be in Stage-2 running state",
+  );
+  assert.equal(mid.ctrl.priority.stale, true, "advanced revision makes the draft stale");
   assert.doesNotMatch(textOf(mid.tree), /Repository updated/);
+  assert.doesNotMatch(textOf(mid.tree), /Click Load Latest/);
   assert.equal(collect(mid.tree, (el) => el.type === PublishProgressPanel).length, 1);
   gate.resolve();
   await pending;
@@ -1356,4 +1417,384 @@ test("Recovery banner hides during active Stage-2 publish and CONFLICT progress 
   await new Promise((resolveTick) => setTimeout(resolveTick, 0));
   const backup = JSON.parse(copiedTexts[copiedTexts.length - 1]) as { roleRoutes: RoleRoutes };
   assert.deepEqual(backup.roleRoutes.roles.worker, ["p_over", "p_priv", "p_up"]);
+  });
+
+test("Workbench hidden-upstream restore renders its progress panel and locks pool rows", () => {
+  resetState();
+  let dismissed = 0;
+  const publish = {
+    isActive: true,
+    isRunning: false,
+    state: { phase: "error", withGit: true, withFleetPush: true, gitStatus: "error", hostResults: [] },
+    retryFailed: async () => null,
+    retryGit: async () => null,
+    reset: () => {},
+  } as unknown as HiddenUpstreamController["publish"];
+  const hiddenRestore = {
+    confirmRoleId: null,
+    rolesExpanded: true,
+    activeKind: "role",
+    publish,
+    setConfirmRoleId: () => {},
+    toggleRolesExpanded: () => {},
+    restoreRole: async () => {},
+    dismiss: () => {
+      dismissed += 1;
+    },
+    reset: () => {},
+  } as unknown as HiddenUpstreamController;
+  const harness = makeRolesHarness({ kit: makeKit(), hiddenRestore });
+  let { tree, ctrl } = harness.redraw();
+  assert.ok(byTestId(tree, "role-workbench-wide"));
+  ctrl.priority.togglePool();
+  tree = harness.redraw().tree;
+  const progress = collect(tree, (el) => el.type === PublishProgressPanel)[0];
+  assert.ok(progress, "workbench must render the hidden-restore progress panel");
+  assert.ok(buttonByLabel(tree, "Open per-device overrides and details for p_priv").props.disabled);
+  assert.equal(buttonByLabel(tree, "Reorder roles").props.disabled, true);
+  const poolRow = collect(
+    tree,
+    (el) => el.type === "Pressable" && el.props.accessibilityLabel === "Edit role Private Worker",
+  );
+  assert.equal(poolRow.length, 0, "locked pool rows must not be pressable");
+  (progress.props.onDoneClose as () => void)();
+  assert.equal(dismissed, 1);
+  });
+
+test("Duty grid uses a 2x3 wrap layout on narrow desktop canvases", () => {
+  resetState();
+  const narrow = makeRolesHarness({ kit: makeKit(), compact: false, canvasWidth: 700 }).redraw().tree;
+  assert.ok(byTestId(narrow, "role-workbench-compact"));
+  const narrowGrid = byTestId(narrow, "role-duty-grid");
+  assert.ok(narrowGrid);
+  const narrowStyle = narrowGrid.props.style as { flexDirection?: string; flexWrap?: string; width?: unknown };
+  assert.equal(narrowStyle.flexDirection, "row");
+  assert.equal(narrowStyle.flexWrap, "wrap");
+  assert.equal(narrowStyle.width, "100%");
+  const dutyButton = pressables(narrow).find((el) =>
+    String(el.props.accessibilityLabel ?? "").startsWith("Worker · "),
+  );
+  assert.ok(dutyButton);
+  assert.equal((dutyButton.props.style as { flexBasis?: string }).flexBasis, "31%");
+  resetState();
+  const wide = makeRolesHarness({ kit: makeKit(), compact: false, canvasWidth: 860 }).redraw().tree;
+  assert.ok(byTestId(wide, "role-workbench-wide"));
+  const wideGrid = byTestId(wide, "role-duty-grid");
+  const wideStyle = wideGrid?.props.style as { flexDirection?: string; flexWrap?: string; width?: unknown };
+  assert.equal(wideStyle.flexDirection, "column");
+  assert.equal(wideStyle.flexWrap, "nowrap");
+  assert.equal(wideStyle.width, 220);
+  resetState();
+  const compactTree = makeRolesHarness({ kit: makeKit(), compact: true, canvasWidth: 1000 }).redraw().tree;
+  const compactGrid = byTestId(compactTree, "role-duty-grid");
+  assert.equal((compactGrid?.props.style as { flexDirection?: string }).flexDirection, "row");
+  });
+
+test("English candidate minting keeps generated profile names and UI free of CJK", () => {
+  resetState();
+  uiEnv.locale = "en";
+  const harness = makeRolesHarness({ kit: makeKit() });
+  let { tree, ctrl } = harness.redraw();
+  ctrl.priority.startAdd();
+  ({ tree, ctrl } = harness.redraw());
+  ctrl.priority.setInlineForm({ provider: "openrouter", model: "qwen/qwen3-coder", modeId: "full-access", thinkingOptionId: "high" });
+  ({ tree, ctrl } = harness.redraw());
+  ctrl.priority.confirmInline();
+  ({ tree, ctrl } = harness.redraw());
+  const addedId = ctrl.priority.draft?.routes.roles.worker[3];
+  const staged = addedId ? ctrl.priority.draft?.stagedProfiles[addedId] : undefined;
+  assert.ok(staged);
+  assert.match(staged.name, /High/);
+  assert.doesNotMatch(staged.name, /[\u4e00-\u9fff]/);
+  ctrl.priority.togglePool();
+  tree = harness.redraw().tree;
+  const rendered = textOf(tree);
+  assert.match(rendered, /qwen\/qwen3-coder \(Full Access · High\)/);
+  assert.doesNotMatch(rendered, /[\u4e00-\u9fff]/);
+  });
+
+test("Inline add reuses an existing idle profile by fingerprint without minting", () => {
+  resetState();
+  const harness = makeControllerHarness({ kit: makeKit() });
+  let ctrl = harness.redraw();
+  ctrl.priority.selectRole("reviewer");
+  ctrl = harness.redraw();
+  ctrl.priority.startAdd();
+  ctrl = harness.redraw();
+  ctrl.priority.setInlineForm({ provider: "claude", model: "claude-opus-4", modeId: "", thinkingOptionId: "high" });
+  ctrl = harness.redraw();
+  ctrl.priority.confirmInline();
+  ctrl = harness.redraw();
+  assert.deepEqual(ctrl.priority.draft?.routes.roles.reviewer, ["p_shared", "p_over", "p_free"]);
+  assert.equal(Object.keys(ctrl.priority.draft?.stagedProfiles ?? {}).length, 0);
+  assert.equal(ctrl.priority.hasDraftChanges, true);
+  });
+
+test("Adapted hosts without overrideSource keep in-place edits while untouched upstream overrides promise rebind", () => {
+  resetState();
+  const idle = profile("p_idle", "Idle Match", "deepseek", "deepseek-flash", {
+    modeId: "full-access",
+    thinkingOptionId: "xhigh",
+  });
+  const kit = makeKit({ profiles: [...baseProfiles(), idle] });
+  const adaptedOnly = {
+    live: {
+      roleStatuses: [
+        {
+          id: "p_priv",
+          name: "x",
+          expectedProvider: "deepseek",
+          expectedModel: "deepseek-flash",
+          expectedThinking: "high",
+          installed: true,
+          actualProvider: "deepseek",
+          actualModel: "deepseek-flash",
+          actualThinking: "high",
+          state: "adapted",
+        },
+      ],
+    },
+  } as unknown as HostViewModel;
+  const harness = makeControllerHarness({ kit, hostModels: [adaptedOnly] });
+  let ctrl = harness.redraw();
+  ctrl.priority.startEdit(0);
+  ctrl = harness.redraw();
+  ctrl.priority.setInlineForm({ provider: "deepseek", model: "deepseek-flash", modeId: "full-access", thinkingOptionId: "xhigh" });
+  ctrl = harness.redraw();
+  ctrl.priority.confirmInline();
+  ctrl = harness.redraw();
+  assert.equal(ctrl.priority.draft?.routes.roles.worker[0], "p_priv");
+  assert.equal(ctrl.priority.draft?.stagedProfiles.p_priv?.thinkingOptionId, "xhigh");
+  // suspendedOverride also counts as a host override.
+  resetState();
+  const kit2 = makeKit({ profiles: [...baseProfiles(), idle] });
+  const suspended = {
+    live: {
+      roleStatuses: [
+        {
+          id: "p_priv",
+          name: "x",
+          expectedProvider: "deepseek",
+          expectedModel: "deepseek-flash",
+          expectedThinking: "high",
+          installed: true,
+          actualProvider: "deepseek",
+          actualModel: "deepseek-flash",
+          actualThinking: "high",
+          state: "synced",
+          suspendedOverride: { model: "deepseek-flash" },
+        },
+      ],
+    },
+  } as unknown as HostViewModel;
+  const harness2 = makeControllerHarness({ kit: kit2, hostModels: [suspended] });
+  ctrl = harness2.redraw();
+  ctrl.priority.startEdit(0);
+  ctrl = harness2.redraw();
+  ctrl.priority.setInlineForm({ provider: "deepseek", model: "deepseek-flash", modeId: "full-access", thinkingOptionId: "xhigh" });
+  ctrl = harness2.redraw();
+  ctrl.priority.confirmInline();
+  ctrl = harness2.redraw();
+  assert.equal(ctrl.priority.draft?.routes.roles.worker[0], "p_priv");
+  assert.ok(ctrl.priority.draft?.stagedProfiles.p_priv);
+  // Untouched upstream with device overrides must promise a rebind, not an in-place update.
+  resetState();
+  const upstreamView = makeRolesHarness({ kit: makeKit(), hostModels: [makeHostWithOverride("p_up")] });
+  const first = upstreamView.redraw();
+  first.ctrl.priority.startEdit(2);
+  const upstreamTree = upstreamView.redraw().tree;
+  assert.match(textOf(upstreamTree), /will not carry over/);
+  assert.doesNotMatch(textOf(upstreamTree), /Updates this configuration in place/);
+  resetState();
+  const privateView = makeRolesHarness({ kit: makeKit(), hostModels: [makeHostWithOverride("p_priv")] });
+  const second = privateView.redraw();
+  second.ctrl.priority.startEdit(0);
+  const privateTree = privateView.redraw().tree;
+  assert.match(textOf(privateTree), /Updates this configuration in place/);
+  });
+
+test("Fresh unsaved candidate re-edit at the 60-char boundary and at 49+1=50 keeps the clean id", () => {
+  resetState();
+  const harness = makeControllerHarness({ kit: makeKit() });
+  let ctrl = harness.redraw();
+  const form = {
+    provider: "myprovider1234",
+    model: "org/model-name-1234567890?v",
+    modeId: "full-access",
+    thinkingOptionId: "low",
+  };
+  ctrl.priority.startAdd();
+  ctrl = harness.redraw();
+  ctrl.priority.setInlineForm(form);
+  ctrl = harness.redraw();
+  ctrl.priority.confirmInline();
+  ctrl = harness.redraw();
+  const oldId = ctrl.priority.draft?.routes.roles.worker[3];
+  assert.ok(oldId);
+  assert.equal(oldId.length, 60);
+  assert.equal(oldId.includes("__"), false);
+  ctrl.priority.startEdit(3);
+  ctrl = harness.redraw();
+  ctrl.priority.setInlineForm({ ...form, thinkingOptionId: "high" });
+  ctrl = harness.redraw();
+  ctrl.priority.confirmInline();
+  ctrl = harness.redraw();
+  assert.equal(ctrl.priority.draft?.routes.roles.worker[3], oldId);
+  assert.equal(oldId.endsWith("_2"), false);
+  assert.equal(ctrl.priority.draft?.stagedProfiles[oldId]?.thinkingOptionId, "high");
+  // 49 in-place edits + 1 fresh unsaved candidate = 50: re-editing the fresh candidate is allowed.
+  const base49 = manyProfiles(49);
+  const ids = base49.map((entry) => entry.id);
+  const routes: RoleRoutes = {
+    version: 1,
+    roles: {
+      coordinator: ["p0"],
+      triage: ["p1"],
+      explorer: ["p2"],
+      redteam: ["p3"],
+      worker: ["route_fresh", ...ids],
+      reviewer: ["p4"],
+    },
+  };
+  const staged: Record<string, KitProfile> = {};
+  for (const entry of base49) staged[entry.id] = { ...entry, notes: "edited" };
+  staged.route_fresh = {
+    id: "route_fresh",
+    name: "Fresh",
+    provider: "codex",
+    model: "old-fresh",
+    modeId: "full-access",
+  };
+  const kit = makeKit({ profiles: base49, roleRoutes: routes });
+  const working = {
+    discarding: false,
+    reset: false,
+    overridden: true,
+    original: cloneRoleRoutes(routes),
+    routes,
+    stagedProfiles: staged,
+    repository: kit.repository,
+    branch: kit.branch,
+    baseRevision: kit.baseRevision,
+    effectiveRevision: kit.effectiveRevision ?? "",
+  };
+  const initial = { provider: "codex", model: "old-fresh", modeId: "full-access", thinkingOptionId: "" };
+  const result = confirmInlineCandidate({
+    kit,
+    draft: working,
+    editor: {
+      role: "worker",
+      mode: "edit",
+      targetIndex: 0,
+      targetId: "route_fresh",
+      initialForm: initial,
+      form: { ...initial, model: "new-fresh" },
+      reuseOpen: false,
+      error: null,
+    },
+    catalog: makeCatalog(),
+    hostModels: [],
+    t: createStaticTranslator("en"),
+  });
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    const newId = result.draft?.routes.roles.worker[0];
+    assert.ok(newId && newId !== "route_fresh" && newId.startsWith("route_codex_new_fresh"));
+    assert.equal(result.draft?.stagedProfiles.route_fresh, undefined);
+    assert.equal(result.draft?.routes.roles.worker.length, 50);
+  }
+  });
+
+test("Per-role 50 candidate limit guards inline confirm and startAdd", () => {
+  resetState();
+  const profiles50 = manyProfiles(50);
+  const workerIds = profiles50.map((entry) => entry.id);
+  const routes: RoleRoutes = {
+    version: 1,
+    roles: {
+      coordinator: ["p0"],
+      triage: ["p0"],
+      explorer: ["p0"],
+      redteam: ["p0"],
+      worker: workerIds,
+      reviewer: ["p1"],
+    },
+  };
+  const kit = makeKit({ profiles: profiles50, roleRoutes: routes });
+  const addForm = { provider: "codex", model: "fifty-first", modeId: "full-access", thinkingOptionId: "" };
+  const result = confirmInlineCandidate({
+    kit,
+    draft: null,
+    editor: {
+      role: "worker",
+      mode: "add",
+      targetIndex: null,
+      targetId: null,
+      initialForm: addForm,
+      form: addForm,
+      reuseOpen: false,
+      error: null,
+    },
+    catalog: makeCatalog(),
+    hostModels: [],
+    t: createStaticTranslator("en"),
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.errorKey, "routing.limit");
+  const harness = makeControllerHarness({ kit });
+  let ctrl = harness.redraw();
+  ctrl.priority.selectRole("worker");
+  ctrl = harness.redraw();
+  assert.equal(ctrl.priority.activeRoutes?.roles.worker.length, 50);
+  ctrl.priority.startAdd();
+  ctrl = harness.redraw();
+  assert.equal(ctrl.priority.inlineEditor, null);
+  });
+
+test("handleSameTabRolesClick clears clean inline editors and order mode without touching dirty states", () => {
+  resetState();
+  let inlineCancelled = 0;
+  let cancelled = 0;
+  interface FakeReorder {
+    active: boolean;
+    dirty: boolean;
+    orderModeActive?: boolean;
+    publish: { isRunning: boolean };
+    priority?: { inlineOpen: boolean; cancelInline: () => void };
+    cancel: () => void;
+  }
+  const base: FakeReorder = {
+    active: true,
+    dirty: false,
+    orderModeActive: false,
+    publish: { isRunning: false },
+    priority: {
+      inlineOpen: true,
+      cancelInline: () => {
+        inlineCancelled += 1;
+      },
+    },
+    cancel: () => {
+      cancelled += 1;
+    },
+  };
+  const click = (patch: Partial<FakeReorder>) =>
+    handleSameTabRolesClick({ ...base, ...patch } as unknown as ReturnType<typeof useRoleReorderController>);
+  click({});
+  assert.deepEqual([inlineCancelled, cancelled], [1, 0]);
+  click({
+    priority: {
+      inlineOpen: false,
+      cancelInline: () => {
+        inlineCancelled += 1;
+      },
+    },
+    orderModeActive: true,
+  });
+  assert.deepEqual([inlineCancelled, cancelled], [1, 1]);
+  click({ dirty: true, orderModeActive: true });
+  click({ publish: { isRunning: true }, orderModeActive: true });
+  assert.deepEqual([inlineCancelled, cancelled], [1, 1]);
+  click({ priority: undefined, orderModeActive: undefined, active: true });
+  assert.equal(cancelled, 2);
   });

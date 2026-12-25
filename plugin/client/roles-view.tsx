@@ -278,28 +278,6 @@ export function RolesView({
             hostModels={hostModels} fleetCatalog={fleetCatalog} writable={writable}
             reorder={reorder} onOpenEditRole={onOpenEditRole} onDuplicateRole={onDuplicateRole}
           />
-          {!orderMode && hiddenRestore?.publish.isActive && hiddenRestore.activeKind === "role" && (
-            <PublishProgressPanel
-              state={hiddenRestore.publish.state}
-              colors={colors}
-              compact={compact}
-              onRetryAllFailed={() => void hiddenRestore.publish.retryFailed()}
-              onRetryHostWithAnchor={(sid) => void hiddenRestore.publish.retryFailed(sid, true)}
-              onRetryGit={() => void hiddenRestore.publish.retryGit()}
-              onReloadRemote={() => {
-                void onReloadKit().then((ok) => {
-                  if (ok) hiddenRestore.reset();
-                });
-              }}
-              onBackToEdit={
-                !hiddenRestore.publish.state.withGit || hiddenRestore.publish.state.gitStatus === "error"
-                  ? () => hiddenRestore.dismiss()
-                  : undefined
-              }
-              onDoneClose={() => hiddenRestore.dismiss()}
-              doneButtonLabel={t("common.done")}
-            />
-          )}
           {!orderMode && (
             <HiddenUpstreamRolesSection
               t={t}
@@ -312,6 +290,28 @@ export function RolesView({
             />
           )}
         </>
+      )}
+      {hiddenRestore?.publish.isActive && hiddenRestore.activeKind === "role" && (
+        <PublishProgressPanel
+          state={hiddenRestore.publish.state}
+          colors={colors}
+          compact={compact}
+          onRetryAllFailed={() => void hiddenRestore.publish.retryFailed()}
+          onRetryHostWithAnchor={(sid) => void hiddenRestore.publish.retryFailed(sid, true)}
+          onRetryGit={() => void hiddenRestore.publish.retryGit()}
+          onReloadRemote={() => {
+            void onReloadKit().then((ok) => {
+              if (ok) hiddenRestore.reset();
+            });
+          }}
+          onBackToEdit={
+            !hiddenRestore.publish.state.withGit || hiddenRestore.publish.state.gitStatus === "error"
+              ? () => hiddenRestore.dismiss()
+              : undefined
+          }
+          onDoneClose={() => hiddenRestore.dismiss()}
+          doneButtonLabel={t("common.done")}
+        />
       )}
     </View>
   );

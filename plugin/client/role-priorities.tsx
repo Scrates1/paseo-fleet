@@ -48,11 +48,16 @@ type WorkbenchProps = RolePrioritiesProps & {
   hiddenRestoreBusy: boolean;
 };
 
+function providerMetaOf(catalog: FleetCatalogAggregate, provider: string) {
+  const details = catalog.providerDetails;
+  if (!details || !Object.hasOwn(details, provider)) return undefined;
+  return details[provider];
+}
+
 function WorkbenchHeader({ t, colors, kit, reorder, syncableTargetsCount, hiddenRestoreBusy }: WorkbenchProps) {
   const priority = reorder.priority;
   const dirty = priority.hasDraftChanges;
   const overridden = Boolean(priority.draft?.overridden ?? kit.roleRoutesOverridden);
-  const cancel = () => (dirty ? priority.change({ type: "discard" }) : reorder.cancel());
   return (
     <View style={{ gap: 10 }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
@@ -63,7 +68,14 @@ function WorkbenchHeader({ t, colors, kit, reorder, syncableTargetsCount, hidden
         {dirty && <QuietTag text={t("common.unsavedChanges")} tone="warning" colors={colors} />}
         <View style={{ flexGrow: 1 }} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          <ActionButton label={t("common.cancel")} disabled={Boolean(priority.draft?.discarding)} onPress={cancel} colors={colors} />
+          {dirty && (
+            <ActionButton
+              label={t("common.cancel")}
+              disabled={Boolean(priority.draft?.discarding)}
+              onPress={() => priority.change({ type: "discard" })}
+              colors={colors}
+            />
+          )}
           {syncableTargetsCount > 0 && (
             <ActionButton
               label={t("roleEdit.saveOnly")}
@@ -100,8 +112,8 @@ function WorkbenchHeader({ t, colors, kit, reorder, syncableTargetsCount, hidden
   );
 }
 
-function DutyNav(props: WorkbenchProps) {
-  const { t, colors, compact, reorder, routes, effectiveProfiles, hiddenRestoreBusy } = props;
+function DutyNav(props: WorkbenchProps & { stacked: boolean }) {
+  const { t, colors, reorder, routes, effectiveProfiles, hiddenRestoreBusy, stacked } = props;
   const priority = reorder.priority;
   const eligible = new Set(effectiveProfiles.filter(isSelectableCandidate).map((profile) => profile.id));
   const byId = new Map(effectiveProfiles.map((profile) => [profile.id, profile]));
@@ -109,10 +121,10 @@ function DutyNav(props: WorkbenchProps) {
     <View
       testID="role-duty-grid"
       style={{
-        flexDirection: compact ? "row" : "column",
-        flexWrap: compact ? "wrap" : "nowrap",
+        flexDirection: stacked ? "row" : "column",
+        flexWrap: stacked ? "wrap" : "nowrap",
         gap: 6,
-        width: compact ? "100%" : 220,
+        width: stacked ? "100%" : 220,
       }}
     >
       {ROUTE_ROLES.map((role) => {
@@ -120,10 +132,14 @@ function DutyNav(props: WorkbenchProps) {
         const selected = role === priority.selectedRole;
         const label = t(`routing.${role}`);
         const warning = ids.some((id) => !eligible.has(id));
-        const changed = Boolean(props.reorder.priority.draft && !arraysEqual(ids, props.reorder.priority.draft.original.roles[role]));
+        const changed = Boolean(
+          props.reorder.priority.draft &&
+            (!arraysEqual(ids, props.reorder.priority.draft.original.roles[role]) ||
+              ids.some((id) => Object.hasOwn(props.reorder.priority.draft?.stagedProfiles ?? {}, id))),
+        );
         const primary = byId.get(ids[0]);
         const subtitle = primary
-          ? `${formatProviderLabel(primary.provider, props.fleetCatalog.providerDetails?.[primary.provider]?.label)} / ${primary.model}`
+          ? `${formatProviderLabel(primary.provider, providerMetaOf(props.fleetCatalog, primary.provider)?.label)} / ${primary.model}`
           : t("routing.noCandidatesShort");
         return (
           <Pressable
@@ -134,10 +150,10 @@ function DutyNav(props: WorkbenchProps) {
             disabled={Boolean(priority.draft?.discarding) || hiddenRestoreBusy}
             onPress={() => priority.selectRole(role)}
             style={{
-              flexBasis: compact ? "31%" : undefined,
-              flexGrow: compact ? 1 : 0,
+              flexBasis: stacked ? "31%" : undefined,
+              flexGrow: stacked ? 1 : 0,
               gap: 3,
-              minHeight: compact ? 44 : 52,
+              minHeight: stacked ? 44 : 52,
               borderWidth: 1,
               borderRadius: 8,
               paddingHorizontal: 10,
@@ -152,7 +168,7 @@ function DutyNav(props: WorkbenchProps) {
               </Text>
               <QuietTag text={warning ? "!" : String(ids.length)} tone={warning ? "danger" : selected ? "accent" : "neutral"} colors={colors} />
             </View>
-            {!compact && (
+            {!stacked && (
               <Text numberOfLines={1} style={{ fontSize: 11, color: colors.foregroundMuted }}>
                 {subtitle}
               </Text>
@@ -166,13 +182,14 @@ function DutyNav(props: WorkbenchProps) {
 
 function editorNotices(options: {
   t: TranslateFn;
+  kit: HubKitGetOutput;
   editor: InlineEditorState;
   profile?: KitProfile;
   refRoles: readonly RouteRole[];
   roleLabel: string;
   hostModels: readonly HostViewModel[];
 }): string[] {
-  const { t, editor, profile, refRoles, roleLabel, hostModels } = options;
+  const { t, kit, editor, profile, refRoles, roleLabel, hostModels } = options;
   if (editor.mode !== "edit" || !profile) return [];
   if (refRoles.length > 1) {
     const others = refRoles.filter((role) => role !== editor.role).map((role) => t(`routing.${role}`));
@@ -189,8 +206,11 @@ function editorNotices(options: {
   const same =
     editor.form.provider.trim().toLowerCase() === profile.provider.trim().toLowerCase() &&
     editor.form.model.trim() === profile.model.trim();
+  const hasUpstream = Boolean(kit.extends || kit.upstream);
+  const untouchedUpstream = hasUpstream && kit.profileOrigins?.[profile.id] === "upstream";
+  const inPlace = same && isSelectableCandidate(profile) && !untouchedUpstream;
   return [
-    same
+    inPlace
       ? t("routing.exclusiveKeepOverrides", { count: overrides })
       : t("routing.rebindOverridesNotice", { count: overrides }),
   ];
@@ -229,7 +249,7 @@ function CandidateRow(props: CandidateRowProps) {
   const missing = !profile || !isSelectableCandidate(profile);
   const size = compact ? "md" : "sm";
   const title = profile
-    ? `${formatProviderLabel(profile.provider, props.fleetCatalog.providerDetails?.[profile.provider]?.label)} / ${profile.model}`
+    ? `${formatProviderLabel(profile.provider, providerMetaOf(props.fleetCatalog, profile.provider)?.label)} / ${profile.model}`
     : id;
   const summary = profile ? computeRoleFleetSummary(profile, props.hostModels, t) : null;
   const provenance = provenanceTagForOrigin(kit.profileOrigins?.[id], Boolean(kit.extends || kit.upstream), t);
@@ -333,6 +353,7 @@ function CandidatePanel(props: WorkbenchProps) {
       reuseOptions={reuseOptions}
       notices={editorNotices({
         t,
+        kit,
         editor,
         profile: editingProfile,
         refRoles: editor.targetId ? (refs.get(editor.targetId) ?? []) : [],
@@ -454,9 +475,9 @@ export function RolePriorities(props: RolePrioritiesProps) {
           testID={wide ? "role-workbench-wide" : "role-workbench-compact"}
           style={{ flexDirection: wide ? "row" : "column", gap: 18 }}
         >
-          {wide && <DutyNav {...workbenchProps} />}
+          {wide && <DutyNav {...workbenchProps} stacked={false} />}
           <View style={{ flex: wide ? 1 : undefined, minWidth: 0, gap: 12 }}>
-            {!wide && <DutyNav {...workbenchProps} />}
+            {!wide && <DutyNav {...workbenchProps} stacked />}
             <CandidatePanel {...workbenchProps} />
           </View>
         </View>

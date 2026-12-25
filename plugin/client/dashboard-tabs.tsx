@@ -38,6 +38,7 @@ export function DashboardRoles(page: DashboardPageProps) {
       hiddenRestore={hiddenRestore}
       syncableTargetsCount={syncableTargets.length}
       compact={compact}
+      canvasWidth={page.workspace.canvasWidth}
       colors={colors}
       onOpenCreateRole={() => {
         if (!kitStore.kit) {

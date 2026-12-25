@@ -3,6 +3,7 @@ import type { TranslateFn } from "./i18n.ts";
 import type { KitStoreState } from "./kit-store.ts";
 import type { useFleetController } from "./use-fleet-controller.ts";
 import type { FleetHealthSummary, WorkspaceNav, WorkspaceNavItem } from "./workspace-nav-rail.tsx";
+import { ROUTE_ROLES } from "../shared/role-routes.ts";
 
 export function resolveInitialNav(raw?: string): WorkspaceNav {
   if (raw === "skills" || raw === "devices" || raw === "settings" || raw === "roles") {
@@ -133,10 +134,14 @@ export function buildNavigationItems({
   const rolesBadgeCount = kitStore.needsInit
     ? undefined
     : kitStore.kit
-      ? kitStore.kit.profiles.length
-      : hubSource?.profiles
-        ? hubSource.profiles.length
-        : undefined;
+      ? kitStore.kit.roleRoutes
+        ? ROUTE_ROLES.length
+        : kitStore.kit.profiles.length
+      : hubSource?.skills?.includes("paseo-engineering")
+        ? undefined
+        : hubSource?.profiles
+          ? hubSource.profiles.length
+          : undefined;
   const skillsBadgeCount = kitStore.needsInit
     ? undefined
     : kitStore.kit

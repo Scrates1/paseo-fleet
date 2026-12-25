@@ -1,118 +1,309 @@
 import { useState } from "react";
 import type { HubKitGetOutput } from "../shared/contracts.ts";
-import type { KitProfile } from "../shared/kit-profile.ts";
+import { validateRoleRoutes, type RoleRoutes, type RouteRole } from "../shared/role-routes.ts";
+import type { HostViewModel } from "./fleet-model.ts";
+import { createStaticTranslator, type TranslateFn } from "./i18n-resources.ts";
+import type { FleetCatalogAggregate, KitProfile } from "./kit-model.ts";
 import {
-  ROUTE_PROFILE_ID_RE, ROUTE_ROLES, isRouteCandidate, validateRoleRoutes, type RoleRoutes, type RouteRole,
-} from "../shared/role-routes.ts";
+  EMPTY_CANDIDATE_FORM,
+  MAX_ROLE_CANDIDATES,
+  areCandidateFormsEqual,
+  confirmInlineCandidate,
+  createPriorityDraft,
+  draftHasChanges,
+  finalizeDraft,
+  isSelectableCandidate,
+  kitBaseProfiles,
+  mergeProfilesWithStaged,
+  withRoleIds,
+  type CandidateFormValue,
+  type InlineEditorState,
+  type PriorityDraft,
+} from "./role-candidate-model.ts";
 
-export interface PriorityDraft {
-  role: RouteRole;
-  picker: boolean;
-  discarding: boolean;
-  reset: boolean;
-  overridden: boolean;
-  original: RoleRoutes;
-  routes: RoleRoutes;
-  repository: string;
-  branch: string;
-  baseRevision: string | null;
-  effectiveRevision: string;
+export { isSelectableCandidate } from "./role-candidate-model.ts";
+export type { CandidateFormValue, InlineEditorState, PriorityDraft } from "./role-candidate-model.ts";
+
+const defaultZhTranslator = createStaticTranslator("zh-CN");
+
+export interface UseRolePriorityOptions {
+  kit: HubKitGetOutput | null;
+  writable: boolean;
+  busy: boolean;
+  remoteChanged: boolean;
+  fleetCatalog?: FleetCatalogAggregate;
+  hostModels?: readonly HostViewModel[];
+  t?: TranslateFn;
 }
 
-type PriorityAction =
+export type PriorityAction =
   | { type: "select"; role: RouteRole }
-  | { type: "discard" | "reset" | "picker" }
   | { type: "move"; id: string; delta: -1 | 1 }
-  | { type: "add" | "remove"; id: string };
+  | { type: "remove"; id: string }
+  | { type: "add"; id: string }
+  | { type: "reset" }
+  | { type: "discard" };
 
-export function isSelectableCandidate(profile: KitProfile) {
-  return ROUTE_PROFILE_ID_RE.test(profile.id) && isRouteCandidate(profile);
+export interface RolePriorityController {
+  draft: PriorityDraft | null;
+  selectedRole: RouteRole;
+  poolExpanded: boolean;
+  inlineEditor: InlineEditorState | null;
+  inlineOpen: boolean;
+  inlineDirty: boolean;
+  hasDraftChanges: boolean;
+  canEdit: boolean;
+  canSave: boolean;
+  stale: boolean;
+  invalid: boolean;
+  effectiveProfiles: readonly KitProfile[];
+  activeRoutes: RoleRoutes | null;
+  selectRole: (role: RouteRole) => void;
+  togglePool: () => void;
+  startAdd: () => void;
+  startEdit: (index: number) => void;
+  setInlineForm: (form: CandidateFormValue) => void;
+  toggleInlineReuse: () => void;
+  cancelInline: () => void;
+  confirmInline: () => void;
+  change: (action: PriorityAction) => void;
+  close: () => void;
 }
 
-function editCandidates(
-  draft: PriorityDraft,
-  action: Extract<PriorityAction, { id: string }>,
-  kit: HubKitGetOutput,
-): PriorityDraft {
-  const { role, routes } = draft;
-  const ids = [...routes.roles[role]];
-  const index = ids.indexOf(action.id);
-  if (action.type === "add") {
-    const profile = kit.profiles.find((p) => p.id === action.id);
-    if (index >= 0 || ids.length >= 50 || !profile || !isSelectableCandidate(profile)) return draft;
-    ids.push(action.id);
-  } else if (action.type === "move") {
-    const to = index + action.delta;
-    if (index < 0 || to < 0 || to >= ids.length) return draft;
-    [ids[to], ids[index]] = [ids[index], ids[to]];
-  } else {
-    if (index < 0 || ids.length <= 1) return draft;
-    ids.splice(index, 1);
-  }
-  return { ...draft, picker: false, routes: { ...routes, roles: { ...routes.roles, [role]: ids } } };
+function isDraftStale(draft: PriorityDraft, kit: HubKitGetOutput | null): boolean {
+  return (
+    !kit?.roleRoutes ||
+    !draft.effectiveRevision ||
+    Boolean(kit.stale) ||
+    Boolean(kit.upstream?.stale) ||
+    kit.repository !== draft.repository ||
+    kit.branch !== draft.branch ||
+    kit.baseRevision !== draft.baseRevision ||
+    kit.effectiveRevision !== draft.effectiveRevision
+  );
 }
 
-function changed(draft: PriorityDraft) {
-  return draft.reset || ROUTE_ROLES.some((role) => {
-    const ids = draft.routes.roles[role];
-    const original = draft.original.roles[role];
-    return ids.length !== original.length || ids.some((id, i) => id !== original[i]);
-  });
-}
-
-function isStale(draft: PriorityDraft, kit: HubKitGetOutput | null) {
-  return !kit?.roleRoutes || !draft.effectiveRevision || kit.stale || kit.upstream?.stale ||
-    kit.repository !== draft.repository || kit.branch !== draft.branch ||
-    kit.baseRevision !== draft.baseRevision || kit.effectiveRevision !== draft.effectiveRevision;
-}
-
-function isInvalid(draft: PriorityDraft, kit: HubKitGetOutput) {
+function isInvalidRoutes(routes: RoleRoutes, profiles: readonly KitProfile[]): boolean {
   try {
-    validateRoleRoutes(draft.routes, kit.profiles);
+    validateRoleRoutes(routes, profiles);
     return false;
   } catch {
     return true;
   }
 }
 
-/** Captures the effective (including upstream) revision when editing begins. */
-export function useRolePriority(
-  kit: HubKitGetOutput | null,
-  writable: boolean,
-  busy: boolean,
-  remoteChanged: boolean,
-) {
-  const [draft, setDraft] = useState<PriorityDraft | null>(null);
-  const stale = Boolean(draft && (remoteChanged || isStale(draft, kit)));
-  const canEdit = Boolean(writable && kit?.writable && kit.baseRevision &&
-    kit.writableStatus !== "checking" && !stale && !busy);
-  const invalid = Boolean(draft && kit && !draft.reset && isInvalid(draft, kit));
-  const dirty = Boolean(draft && changed(draft));
-  const canSave = canEdit && dirty && !invalid && !draft?.discarding;
+function translateDynamic(t: TranslateFn, key: string, params?: Record<string, string>): string {
+  return (t as unknown as (k: string, p?: Record<string, string>) => string)(key, params);
+}
 
-  function open() {
-    if (busy || draft || !kit?.roleRoutes) return;
-    setDraft({
-      role: "worker", picker: false, discarding: false, reset: false,
-      original: kit.roleRoutes, routes: kit.roleRoutes, overridden: Boolean(kit.roleRoutesOverridden),
-      repository: kit.repository, branch: kit.branch, baseRevision: kit.baseRevision,
-      effectiveRevision: kit.effectiveRevision ?? "",
-    });
+interface DeriveOptions {
+  kit: HubKitGetOutput | null;
+  draft: PriorityDraft | null;
+  inlineEditor: InlineEditorState | null;
+  writable: boolean;
+  busy: boolean;
+  remoteChanged: boolean;
+  baseProfiles: readonly KitProfile[];
+}
+
+function derivePriorityState(options: DeriveOptions) {
+  const { kit, draft, inlineEditor, writable, busy, remoteChanged, baseProfiles } = options;
+  const effectiveProfiles = mergeProfilesWithStaged(baseProfiles, draft?.stagedProfiles);
+  const stale = Boolean(draft && (remoteChanged || isDraftStale(draft, kit)));
+  const canEdit = Boolean(
+    writable && kit?.writable && kit.baseRevision && kit.writableStatus !== "checking" && !stale && !busy,
+  );
+  const activeRoutes = draft?.routes ?? kit?.roleRoutes ?? null;
+  const invalid = Boolean(
+    kit?.roleRoutes && !draft?.reset && activeRoutes && isInvalidRoutes(activeRoutes, effectiveProfiles),
+  );
+  const hasDraftChanges = draftHasChanges(draft, baseProfiles);
+  const inlineOpen = inlineEditor !== null;
+  const inlineDirty =
+    inlineEditor !== null && !areCandidateFormsEqual(inlineEditor.form, inlineEditor.initialForm);
+  const canSave = canEdit && hasDraftChanges && !invalid && !draft?.discarding && !inlineOpen;
+  return {
+    effectiveProfiles,
+    stale,
+    canEdit,
+    activeRoutes,
+    invalid,
+    hasDraftChanges,
+    inlineOpen,
+    inlineDirty,
+    canSave,
+  };
+}
+
+function initialFormFor(profile: KitProfile | undefined): CandidateFormValue {
+  if (!profile) return { ...EMPTY_CANDIDATE_FORM };
+  return {
+    provider: profile.provider,
+    model: profile.model,
+    modeId: profile.modeId ?? "",
+    thinkingOptionId: profile.thinkingOptionId ?? "",
+  };
+}
+
+function createInlineAdd(role: RouteRole): InlineEditorState {
+  return {
+    role,
+    mode: "add",
+    targetIndex: null,
+    targetId: null,
+    initialForm: { ...EMPTY_CANDIDATE_FORM },
+    form: { ...EMPTY_CANDIDATE_FORM },
+    reuseOpen: false,
+    error: null,
+  };
+}
+
+function createInlineEdit(role: RouteRole, index: number, id: string, profile?: KitProfile): InlineEditorState {
+  const initial = initialFormFor(profile);
+  return {
+    role,
+    mode: "edit",
+    targetIndex: index,
+    targetId: id,
+    initialForm: { ...initial },
+    form: { ...initial },
+    reuseOpen: false,
+    error: null,
+  };
+}
+
+interface ApplyActionOptions {
+  kit: HubKitGetOutput | null;
+  prev: PriorityDraft | null;
+  action: PriorityAction;
+  selectedRole: RouteRole;
+  baseProfiles: readonly KitProfile[];
+  effectiveProfiles: readonly KitProfile[];
+  canEdit: boolean;
+}
+
+function applyPriorityAction(options: ApplyActionOptions): PriorityDraft | null {
+  const { kit, prev, action, selectedRole, baseProfiles, effectiveProfiles, canEdit } = options;
+  if (action.type === "select" || !kit?.roleRoutes) return prev;
+  const current = prev ?? createPriorityDraft(kit);
+  if (!current) return prev;
+  if (action.type === "discard") {
+    return prev ? finalizeDraft({ ...current, discarding: !current.discarding }, baseProfiles) : prev;
+  }
+  if (current.discarding || !canEdit) return prev;
+  if (action.type === "reset") {
+    if (!current.overridden) return prev;
+    return finalizeDraft({ ...current, reset: !current.reset }, baseProfiles);
+  }
+  const ids = [...current.routes.roles[selectedRole]];
+  const index = ids.indexOf(action.id);
+  if (action.type === "add") {
+    if (index >= 0 || ids.length >= MAX_ROLE_CANDIDATES) return prev;
+    const profile = effectiveProfiles.find((entry) => entry.id === action.id);
+    if (!profile || !isSelectableCandidate(profile)) return prev;
+    ids.push(action.id);
+  } else if (action.type === "move") {
+    const to = index + action.delta;
+    if (index < 0 || to < 0 || to >= ids.length) return prev;
+    [ids[to], ids[index]] = [ids[index], ids[to]];
+  } else {
+    if (index < 0 || ids.length <= 1) return prev;
+    ids.splice(index, 1);
+  }
+  return finalizeDraft({ ...current, routes: withRoleIds(current.routes, selectedRole, ids) }, baseProfiles);
+}
+
+/** Clean-live-first priority controller; a draft is only created by an actual mutation. */
+export function useRolePriority(options: UseRolePriorityOptions): RolePriorityController {
+  const { kit, writable, busy, remoteChanged, fleetCatalog, hostModels, t } = options;
+  const tr = t ?? defaultZhTranslator;
+  const [draft, setDraft] = useState<PriorityDraft | null>(null);
+  const [selectedRole, setSelectedRole] = useState<RouteRole>("worker");
+  const [poolExpanded, setPoolExpanded] = useState(false);
+  const [inlineEditor, setInlineEditor] = useState<InlineEditorState | null>(null);
+  const baseProfiles = kitBaseProfiles(kit);
+  const derived = derivePriorityState({ kit, draft, inlineEditor, writable, busy, remoteChanged, baseProfiles });
+
+  function selectRole(role: RouteRole) {
+    setInlineEditor(null);
+    setSelectedRole(role);
+  }
+
+  function startAdd() {
+    if (!derived.canEdit || busy) return;
+    setInlineEditor(createInlineAdd(selectedRole));
+  }
+
+  function startEdit(index: number) {
+    if (!derived.canEdit || busy || !kit?.roleRoutes) return;
+    const routes = draft?.routes ?? kit.roleRoutes;
+    const id = routes.roles[selectedRole][index];
+    if (!id) return;
+    const profile = derived.effectiveProfiles.find((entry) => entry.id === id);
+    setInlineEditor(createInlineEdit(selectedRole, index, id, profile));
+  }
+
+  function confirmInline() {
+    if (!kit || !inlineEditor || busy) return;
+    const result = confirmInlineCandidate({ kit, draft, editor: inlineEditor, catalog: fleetCatalog, hostModels });
+    if (!result.ok) {
+      const message = translateDynamic(tr, result.errorKey, result.errorParams);
+      setInlineEditor({ ...inlineEditor, error: message, reuseOpen: false });
+      return;
+    }
+    setDraft(result.draft);
+    setInlineEditor(null);
   }
 
   function change(action: PriorityAction) {
-    setDraft((prev) => {
-      if (!prev || busy) return prev;
-      if (action.type === "discard") return { ...prev, discarding: !prev.discarding, picker: false };
-      if (prev.discarding) return prev;
-      if (action.type === "select") return { ...prev, role: action.role, picker: false };
-      if (!kit || !canEdit) return prev;
-      if (action.type === "reset" && prev.overridden) return { ...prev, reset: !prev.reset, picker: false };
-      if (prev.reset) return prev;
-      if (action.type === "picker") return { ...prev, picker: !prev.picker };
-      return "id" in action ? editCandidates(prev, action, kit) : prev;
-    });
+    if (action.type === "select") {
+      selectRole(action.role);
+      return;
+    }
+    setInlineEditor(null);
+    setDraft((prev) =>
+      busy
+        ? prev
+        : applyPriorityAction({
+            kit,
+            prev,
+            action,
+            selectedRole,
+            baseProfiles,
+            effectiveProfiles: derived.effectiveProfiles,
+            canEdit: derived.canEdit,
+          }),
+    );
   }
 
-  return { draft, canEdit, canSave, dirty, stale, invalid, open, change, close: () => setDraft(null) };
+  return {
+    draft,
+    selectedRole,
+    poolExpanded,
+    inlineEditor,
+    inlineOpen: derived.inlineOpen,
+    inlineDirty: derived.inlineDirty,
+    hasDraftChanges: derived.hasDraftChanges,
+    canEdit: derived.canEdit,
+    canSave: derived.canSave,
+    stale: derived.stale,
+    invalid: derived.invalid,
+    effectiveProfiles: derived.effectiveProfiles,
+    activeRoutes: derived.activeRoutes,
+    selectRole,
+    togglePool: () => setPoolExpanded((prev) => !prev),
+    startAdd,
+    startEdit,
+    setInlineForm: (form: CandidateFormValue) =>
+      setInlineEditor((prev) => (prev ? { ...prev, form, error: null } : prev)),
+    toggleInlineReuse: () =>
+      setInlineEditor((prev) => (prev ? { ...prev, reuseOpen: !prev.reuseOpen } : prev)),
+    cancelInline: () => setInlineEditor(null),
+    confirmInline,
+    change,
+    close: () => {
+      setDraft(null);
+      setInlineEditor(null);
+    },
+  };
 }

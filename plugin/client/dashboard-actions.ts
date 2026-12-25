@@ -15,6 +15,17 @@ import type { useFleetController, UseFleetControllerOptions } from "./use-fleet-
 import type { useRoleReorderController } from "./use-role-reorder.ts";
 import type { WorkspaceNav } from "./workspace-nav-rail.tsx";
 
+export function handleSameTabRolesClick(roleReorder: ReturnType<typeof useRoleReorderController>) {
+  if (roleReorder.publish.isRunning || roleReorder.dirty) return;
+  if (roleReorder.priority?.inlineOpen) {
+    roleReorder.priority.cancelInline();
+    return;
+  }
+  const orderMode =
+    roleReorder.orderModeActive ?? Boolean(roleReorder.active && !roleReorder.priority);
+  if (orderMode) roleReorder.cancel();
+}
+
 export function createEditorActions({
   setRoleEditor,
   setRoleDirty,
@@ -234,13 +245,8 @@ export function createNavSwitch({
       if (activeNav === "roles" && roleEditor.open) {
         if (roleCloseHandlerRef.current) roleCloseHandlerRef.current();
         else closeRoleDetail();
-      } else if (activeNav === "roles" && roleReorder.active) {
-        if (roleReorder.publish.isRunning || roleReorder.dirty) {
-          // Stage-2 background sync is already running or user is still reordering on Roles:
-          // never pop a busy error toast or dirty switch banner when clicking the already-active Roles tab.
-          return;
-        }
-        roleReorder.cancel();
+      } else if (activeNav === "roles") {
+        handleSameTabRolesClick(roleReorder);
       } else if (activeNav === "skills" && skillEditor.open) {
         if (skillCloseHandlerRef.current) skillCloseHandlerRef.current();
         else closeSkillDetail();

@@ -353,12 +353,11 @@ test('Dispatch priorities preserve ordered references through conflicts, commit 
     const redraw = () => render(Harness);
     redraw();
     expectedHookOrder = [...hookOrderLog];
-    ctrl!.priority.open();
-    redraw();
-    assert.equal(ctrl!.active, true);
+    assert.equal(ctrl!.active, false);
     assert.equal(ctrl!.dirty, false);
     ctrl!.priority.change({ type: 'move', id: 'review', delta: -1 });
     redraw();
+    assert.equal(ctrl!.active, true);
     ctrl!.priority.change({ type: 'add', id: 'backup' });
     redraw();
     ctrl!.priority.change({ type: 'add', id: 'backup' });
@@ -446,7 +445,7 @@ test('Dispatch priorities offer only eligible IDs, support compact navigation, u
   uiHook.locale = 'en';
   try {
     kit.roleRoutes = undefined;
-    assert.doesNotMatch(textOf(render(Harness)), /Dispatch priorities/);
+    assert.doesNotMatch(textOf(render(Harness)), /Add Candidate Model/);
     expectedHookOrder = [...hookOrderLog];
     kit.roleRoutes = routes;
     const button = (name: string) => {
@@ -459,22 +458,23 @@ test('Dispatch priorities offer only eligible IDs, support compact navigation, u
       assert.ok(!item.disabled, name);
       item.onPress();
     };
-    press('Dispatch priorities');
     const initial = textOf(render(Harness));
-    assert.doesNotMatch(initial, /DeepSeek Flash · high/);
     assert.deepEqual(kit.roleRoutes.roles.worker, ['coder', 'review']);
     assert.match(initial, /gpt-5/);
     assert.match(initial, /Mode auto-review.*Reasoning high/);
     assert.doesNotMatch(initial, /[\u4e00-\u9fff]/);
     assert.ok(button('Move up coder').disabled);
     assert.ok(button('Save & Sync (2)').disabled);
+    // Inline add reuses only selectable existing profiles not already in this duty.
+    press('+ Add Candidate Model');
     const [picker] = collect(render(Harness), (el) => el.type === FormSelectRow);
     assert.deepEqual(picker.props.options.map((option: {value: string}) => option.value), ['backup']);
     picker.props.onSelect('backup');
     assert.match(textOf(render(Harness)), /gemini-lab/);
-    assert.ok(button('Edit configuration for coder').disabled);
+    assert.ok(button('Open per-device overrides and details for coder').disabled);
     press('Move up backup');
-    assert.ok(textOf(render(Harness)).indexOf('gemini-lab') < textOf(render(Harness)).indexOf('gemini-pro'));
+    const panel = collect(render(Harness), (el) => el.props?.testID === 'role-candidate-panel')[0];
+    assert.ok(textOf(panel).indexOf('gemini-lab') < textOf(panel).indexOf('gemini-pro'));
     press('Remove backup from this priority list');
     assert.ok(button('Save to Repo').disabled);
     press('Triage · 1 candidate');
@@ -493,15 +493,18 @@ test('Dispatch priorities offer only eligible IDs, support compact navigation, u
     assert.ok(!button('仅保存到仓库').disabled);
     press('取消');
     press('放弃并返回');
-    press('派单优先级');
-    press('编辑共享配置 coder');
+    uiHook.locale = 'en';
+    press('Change model for candidate #1');
+    assert.equal(collect(render(Harness), (el) => el.type === ModelConfigForm).length, 1);
+    const cancelButtons = collect(render(Harness), (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Cancel');
+    assert.ok(cancelButtons.length >= 2);
+    cancelButtons[cancelButtons.length - 1].props.onPress();
+    press('Open per-device overrides and details for coder');
     assert.equal(edited, 'coder');
     // A new upstream skill may reference a profile hidden in the overlay before this editor existed.
-    uiHook.locale = 'en';
     kit.roleRoutesOverridden = false;
     kit.roleRoutes = { ...routes, roles: { ...routes.roles, worker: ['hidden', 'coder', 'review'] } };
-    press('Dispatch priorities');
-    assert.match(textOf(render(Harness)), /Missing or ineligible configuration/);
+    assert.match(textOf(render(Harness)), /Missing or ineligible configuration \(hidden\)/);
     assert.ok(button('Save to Repo').disabled);
     press('Remove hidden from this priority list');
     assert.doesNotMatch(textOf(render(Harness)), /Missing or ineligible configuration/);
@@ -512,9 +515,8 @@ test('Dispatch priorities offer only eligible IDs, support compact navigation, u
     kit.roleRoutesOverridden = true;
     uiHook.locale = 'zh-CN';
     kit.writable = false;
-    press('派单优先级');
-    assert.match(textOf(render(Harness)), /只读预览/);
     assert.ok(button('上移角色 review').disabled);
+    assert.ok(button('+ 添加候选模型').disabled);
   } finally {
     uiHook.locale = previous;
     states = [];
@@ -584,8 +586,6 @@ test('Dispatch priorities sync once to eligible hosts and lock changes during pu
   expectedHookOrder = null;
   states = [];
   try {
-    render(Harness);
-    ctrl!.priority.open();
     render(Harness);
     ctrl!.priority.change({ type: 'reset' });
     render(Harness);
@@ -9109,11 +9109,13 @@ test('RolePriorities picker offers DeepSeek and Claude profiles and saves cleanl
   uiHook.locale = 'en';
   try {
     render(Harness);
-    ctrl.priority.open();
+    ctrl.priority.startAdd();
     const [picker] = collect(render(Harness), (el) => el.type === FormSelectRow);
     const values = picker.props.options.map((option: { value: string }) => option.value);
     assert.deepEqual(values, ['backup', 'ds_worker', 'claude_rev']);
     picker.props.onSelect('ds_worker');
+    render(Harness);
+    ctrl.priority.startAdd();
     const [picker2] = collect(render(Harness), (el) => el.type === FormSelectRow);
     picker2.props.onSelect('claude_rev');
     render(Harness);

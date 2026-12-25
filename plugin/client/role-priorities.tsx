@@ -1,88 +1,162 @@
 import React from "react";
 import { Pressable, Text, View } from "react-native";
+import type { PluginTheme } from "@getpaseo/plugin";
+import type { HubKitGetOutput } from "../shared/contracts.ts";
 import { formatProviderLabel } from "../shared/remote-ops.ts";
-import { ROUTE_ROLES } from "../shared/role-routes.ts";
-import { FormSelectRow } from "./form-select-row.tsx";
+import { ROUTE_ROLES, type RoleRoutes, type RouteRole } from "../shared/role-routes.ts";
+import type { HostViewModel } from "./fleet-model.ts";
 import type { TranslateFn } from "./i18n-resources.ts";
-import type { KitProfile } from "./kit-model.ts";
-import { isSelectableCandidate, type PriorityDraft } from "./role-priority.ts";
-import type { RolesViewProps } from "./roles-view.tsx";
-import { ActionButton, HairlineList, InlineBanner, QuietTag } from "./ui-primitives.tsx";
+import {
+  computeRoleFleetSummary,
+  type FleetCatalogAggregate,
+  type KitProfile,
+} from "./kit-model.ts";
+import { buildFleetProviderCatalog } from "./model-config-form.tsx";
+import { RoleCandidateEditor } from "./role-candidate-editor.tsx";
+import {
+  arraysEqual,
+  countHostOverrides,
+  isSelectableCandidate,
+  profileRoleReferences,
+  type InlineEditorState,
+} from "./role-candidate-model.ts";
+import { RolePoolSection } from "./role-pool-section.tsx";
+import type { HiddenUpstreamController } from "./use-hidden-upstream.ts";
+import type { RoleReorderController } from "./use-role-reorder.ts";
+import { ActionButton, HairlineList, InlineBanner, QuietTag, StatusIndicator, provenanceTagForOrigin } from "./ui-primitives.tsx";
 
-type PriorityProps = Pick<RolesViewProps,
-  "colors" | "compact" | "profiles" | "reorder" | "syncableTargetsCount" | "onOpenEditRole"
-> & { draft: PriorityDraft; t: TranslateFn };
+export interface RolePrioritiesProps {
+  t: TranslateFn;
+  colors: PluginTheme["colors"];
+  compact: boolean;
+  canvasWidth?: number;
+  kit: HubKitGetOutput;
+  reorder: RoleReorderController;
+  profiles: readonly KitProfile[];
+  fleetCatalog: FleetCatalogAggregate;
+  hostModels: readonly HostViewModel[];
+  hiddenRestore?: HiddenUpstreamController;
+  writable: boolean;
+  syncableTargetsCount: number;
+  onOpenEditRole: (id: string) => void;
+  onOpenCreateRole: () => void;
+}
 
-function PriorityHeader({ t, colors, reorder, draft, syncableTargetsCount: count }: PriorityProps) {
-  const { change, stale, invalid, canEdit, canSave } = reorder.priority;
-  const cancel = () => reorder.dirty ? change({ type: "discard" }) : reorder.cancel();
+type WorkbenchProps = RolePrioritiesProps & {
+  routes: RoleRoutes;
+  effectiveProfiles: readonly KitProfile[];
+  hiddenRestoreBusy: boolean;
+};
+
+function WorkbenchHeader({ t, colors, kit, reorder, syncableTargetsCount, hiddenRestoreBusy }: WorkbenchProps) {
+  const priority = reorder.priority;
+  const dirty = priority.hasDraftChanges;
+  const overridden = Boolean(priority.draft?.overridden ?? kit.roleRoutesOverridden);
+  const cancel = () => (dirty ? priority.change({ type: "discard" }) : reorder.cancel());
   return (
     <View style={{ gap: 10 }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <Text accessibilityRole="header" style={{ fontSize: 20, fontWeight: "600", color: colors.foreground }}>
-          {t("routing.title")}
+          {t("roles.title")}
         </Text>
-        <QuietTag text={t(draft.overridden || reorder.dirty ? "routing.custom" : "routing.defaults")} colors={colors} />
-        {reorder.dirty && <QuietTag text={t("common.unsavedChanges")} tone="warning" colors={colors} />}
+        <QuietTag text={t(overridden || dirty ? "routing.custom" : "routing.defaults")} colors={colors} />
+        {dirty && <QuietTag text={t("common.unsavedChanges")} tone="warning" colors={colors} />}
         <View style={{ flexGrow: 1 }} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          <ActionButton label={t(reorder.dirty ? "common.cancel" : "common.back")}
-            disabled={draft.discarding} onPress={cancel} colors={colors} />
-          {count > 0 && (
-            <ActionButton label={t("roleEdit.saveOnly")} disabled={!canSave}
-              onPress={() => void reorder.save(false)} colors={colors} />
+          <ActionButton label={t("common.cancel")} disabled={Boolean(priority.draft?.discarding)} onPress={cancel} colors={colors} />
+          {syncableTargetsCount > 0 && (
+            <ActionButton
+              label={t("roleEdit.saveOnly")}
+              disabled={!priority.canSave || hiddenRestoreBusy}
+              onPress={() => void reorder.save(false)}
+              colors={colors}
+            />
           )}
-          <ActionButton label={count ? t("roleEdit.saveAndSync", { count }) : t("common.save")}
-            variant="primary" disabled={!canSave} onPress={() => void reorder.save(count > 0)} colors={colors} />
+          <ActionButton
+            label={syncableTargetsCount > 0 ? t("roleEdit.saveAndSync", { count: syncableTargetsCount }) : t("common.save")}
+            variant="primary"
+            disabled={!priority.canSave || hiddenRestoreBusy}
+            onPress={() => void reorder.save(syncableTargetsCount > 0)}
+            colors={colors}
+          />
         </View>
       </View>
       <Text style={{ fontSize: 13, lineHeight: 19, color: colors.foregroundMuted }}>{t("routing.hint")}</Text>
-      {draft.discarding && (
-        <InlineBanner tone="warning" message={t("routing.discard")} colors={colors} actions={
-          <>
-            <ActionButton label={t("common.keepEditing")} colors={colors} onPress={() => change({ type: "discard" })} />
-            <ActionButton label={t("common.discardAndBack")} colors={colors} tone="danger"
-              onPress={() => reorder.cancel()} />
-          </>
-        } />
+      {priority.draft?.discarding && (
+        <InlineBanner
+          tone="warning"
+          message={t("routing.discard")}
+          colors={colors}
+          actions={
+            <>
+              <ActionButton label={t("common.keepEditing")} colors={colors} onPress={() => priority.change({ type: "discard" })} />
+              <ActionButton label={t("common.discardAndBack")} colors={colors} tone="danger" onPress={() => reorder.cancel()} />
+            </>
+          }
+        />
       )}
-      {!canEdit && <InlineBanner tone="warning" message={t(stale ? "routing.stale" : "common.readOnlyPreview")} colors={colors} />}
-      {invalid && <InlineBanner tone="danger" message={t("routing.invalid")} colors={colors} />}
+      {priority.invalid && <InlineBanner tone="danger" message={t("routing.invalid")} colors={colors} />}
     </View>
   );
 }
 
-function PriorityRoles({ t, colors, compact, draft, reorder, profiles }: PriorityProps) {
-  const eligible = new Set(profiles.filter(isSelectableCandidate).map((profile) => profile.id));
+function DutyNav(props: WorkbenchProps) {
+  const { t, colors, compact, reorder, routes, effectiveProfiles, hiddenRestoreBusy } = props;
+  const priority = reorder.priority;
+  const eligible = new Set(effectiveProfiles.filter(isSelectableCandidate).map((profile) => profile.id));
+  const byId = new Map(effectiveProfiles.map((profile) => [profile.id, profile]));
   return (
-    <View style={{
-      flexDirection: compact ? "row" : "column", flexWrap: compact ? "wrap" : "nowrap",
-      gap: 5, width: compact ? "100%" : 166,
-    }}>
+    <View
+      testID="role-duty-grid"
+      style={{
+        flexDirection: compact ? "row" : "column",
+        flexWrap: compact ? "wrap" : "nowrap",
+        gap: 6,
+        width: compact ? "100%" : 220,
+      }}
+    >
       {ROUTE_ROLES.map((role) => {
-        const ids = draft.routes.roles[role];
-        const selected = role === draft.role;
+        const ids = routes.roles[role];
+        const selected = role === priority.selectedRole;
         const label = t(`routing.${role}`);
         const warning = ids.some((id) => !eligible.has(id));
+        const changed = Boolean(props.reorder.priority.draft && !arraysEqual(ids, props.reorder.priority.draft.original.roles[role]));
+        const primary = byId.get(ids[0]);
+        const subtitle = primary
+          ? `${formatProviderLabel(primary.provider, props.fleetCatalog.providerDetails?.[primary.provider]?.label)} / ${primary.model}`
+          : t("routing.noCandidatesShort");
         return (
-          <Pressable key={role} accessibilityRole="button"
-            accessibilityLabel={[label, t("routing.candidates", { count: ids.length }),
-              warning ? t("routing.missing") : ""].filter(Boolean).join(" · ")}
-            accessibilityState={{ selected, disabled: draft.discarding }}
-            disabled={draft.discarding} onPress={() => reorder.priority.change({ type: "select", role })}
+          <Pressable
+            key={role}
+            accessibilityRole="button"
+            accessibilityLabel={[label, t("routing.candidates", { count: ids.length }), warning ? t("routing.missing") : ""].filter(Boolean).join(" · ")}
+            accessibilityState={{ selected, disabled: Boolean(priority.draft?.discarding) || hiddenRestoreBusy }}
+            disabled={Boolean(priority.draft?.discarding) || hiddenRestoreBusy}
+            onPress={() => priority.selectRole(role)}
             style={{
-              flexDirection: "row", alignItems: "center", justifyContent: "space-between",
-              flexBasis: compact ? 102 : undefined, flexGrow: compact ? 1 : 0, minHeight: 42, gap: 6,
-              borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7,
+              flexBasis: compact ? "31%" : undefined,
+              flexGrow: compact ? 1 : 0,
+              gap: 3,
+              minHeight: compact ? 44 : 52,
+              borderWidth: 1,
+              borderRadius: 8,
+              paddingHorizontal: 10,
+              paddingVertical: 7,
               borderColor: selected ? colors.accent : colors.border,
               backgroundColor: selected ? colors.surface2 : colors.surface1,
             }}
           >
-            <Text style={{ flexShrink: 1, color: colors.foreground, fontSize: 13, fontWeight: selected ? "600" : "400" }}>
-              {label}
-            </Text>
-            <QuietTag text={warning ? "!" : String(ids.length)}
-              tone={warning ? "danger" : selected ? "accent" : "neutral"} colors={colors} />
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+              <Text style={{ flexShrink: 1, color: colors.foreground, fontSize: 13, fontWeight: selected ? "600" : "400" }}>
+                {changed ? `● ${label}` : label}
+              </Text>
+              <QuietTag text={warning ? "!" : String(ids.length)} tone={warning ? "danger" : selected ? "accent" : "neutral"} colors={colors} />
+            </View>
+            {!compact && (
+              <Text numberOfLines={1} style={{ fontSize: 11, color: colors.foregroundMuted }}>
+                {subtitle}
+              </Text>
+            )}
           </Pressable>
         );
       })}
@@ -90,119 +164,304 @@ function PriorityRoles({ t, colors, compact, draft, reorder, profiles }: Priorit
   );
 }
 
-function modelSettings(profile: KitProfile, t: TranslateFn) {
-  return t("routing.settings", {
-    mode: profile.modeId || t("common.default"),
-    level: profile.thinkingOptionId || t("common.default"),
-  });
+function editorNotices(options: {
+  t: TranslateFn;
+  editor: InlineEditorState;
+  profile?: KitProfile;
+  refRoles: readonly RouteRole[];
+  roleLabel: string;
+  hostModels: readonly HostViewModel[];
+}): string[] {
+  const { t, editor, profile, refRoles, roleLabel, hostModels } = options;
+  if (editor.mode !== "edit" || !profile) return [];
+  if (refRoles.length > 1) {
+    const others = refRoles.filter((role) => role !== editor.role).map((role) => t(`routing.${role}`));
+    return [
+      t("routing.sharedForkNotice", {
+        count: refRoles.length - 1,
+        roles: others.join(t("common.listSeparator")),
+        currentRole: roleLabel,
+      }),
+    ];
+  }
+  const overrides = countHostOverrides(profile.id, hostModels);
+  if (overrides === 0) return [];
+  const same =
+    editor.form.provider.trim().toLowerCase() === profile.provider.trim().toLowerCase() &&
+    editor.form.model.trim() === profile.model.trim();
+  return [
+    same
+      ? t("routing.exclusiveKeepOverrides", { count: overrides })
+      : t("routing.rebindOverridesNotice", { count: overrides }),
+  ];
 }
 
-function modelLabel(profile: KitProfile) {
-  return [formatProviderLabel(profile.provider), profile.model].join(" / ");
+interface CandidateRowProps {
+  t: TranslateFn;
+  colors: PluginTheme["colors"];
+  compact: boolean;
+  kit: HubKitGetOutput;
+  reorder: RoleReorderController;
+  fleetCatalog: FleetCatalogAggregate;
+  hostModels: readonly HostViewModel[];
+  role: RouteRole;
+  roleLabel: string;
+  index: number;
+  id: string;
+  profile?: KitProfile;
+  refRoles: readonly RouteRole[];
+  isHiddenUpstream: boolean;
+  isStaged: boolean;
+  isFreshStaged: boolean;
+  readonlyTrial: boolean;
+  locked: boolean;
+  hiddenRestoreBusy: boolean;
+  onOpenEditRole: (id: string) => void;
+  editorCard?: React.ReactElement | null;
 }
 
-type CandidateProps = PriorityProps & {
-  index: number; id: string; profile?: KitProfile; locked: boolean;
-};
-
-function CandidateRow({ t, colors, compact, draft, reorder, onOpenEditRole, profile, id, index, locked }: CandidateProps) {
-  const { change } = reorder.priority;
-  const count = draft.routes.roles[draft.role].length;
+function CandidateRow(props: CandidateRowProps) {
+  const { t, colors, compact, kit, reorder, profile, id, index, refRoles } = props;
+  const priority = reorder.priority;
+  const draft = priority.draft;
+  const rank = index + 1;
+  const count = priority.activeRoutes?.roles[props.role].length ?? 0;
+  const missing = !profile || !isSelectableCandidate(profile);
   const size = compact ? "md" : "sm";
+  const title = profile
+    ? `${formatProviderLabel(profile.provider, props.fleetCatalog.providerDetails?.[profile.provider]?.label)} / ${profile.model}`
+    : id;
+  const summary = profile ? computeRoleFleetSummary(profile, props.hostModels, t) : null;
+  const provenance = provenanceTagForOrigin(kit.profileOrigins?.[id], Boolean(kit.extends || kit.upstream), t);
+  const detailDisabled =
+    !profile ||
+    props.isFreshStaged ||
+    Boolean(reorder.dirty) ||
+    Boolean(draft?.discarding) ||
+    Boolean(reorder.publish?.isActive) ||
+    props.hiddenRestoreBusy;
   return (
-    <View style={{
-      padding: 12, gap: 10, borderTopWidth: index ? 1 : 0, borderColor: colors.border,
-      flexDirection: compact ? "column" : "row", flexWrap: "wrap", alignItems: compact ? "stretch" : "center",
-    }}>
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10, flexGrow: 1, flexBasis: compact ? undefined : 210 }}>
-        <QuietTag text={String(index + 1)} tone={index === 0 ? "accent" : "outlined"} colors={colors} />
-        <View style={{ flex: 1, gap: 3 }}>
-          <Text style={{ fontSize: 14, fontWeight: "600", lineHeight: 20, color: colors.foreground }}>
-            {profile?.name && profile.name !== id ? profile.name + " · " + id : id}
-          </Text>
-          {profile && <>
-            <Text selectable style={{ fontSize: 13, color: colors.foreground }}>{modelLabel(profile)}</Text>
-            <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>{modelSettings(profile, t)}</Text>
-          </>}
-          {(!profile || !isSelectableCandidate(profile)) &&
-            <Text style={{ color: colors.statusDanger, fontSize: 12 }}>{t("routing.missing")}</Text>}
+    <View style={{ padding: 12, gap: 8, borderTopWidth: index ? 1 : 0, borderColor: colors.border }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+        <QuietTag text={index === 0 ? t("routing.rankPrimary") : t("routing.rankFallback", { rank })} tone={index === 0 ? "accent" : "outlined"} colors={colors} />
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <Text style={{ fontSize: 14, fontWeight: "600", lineHeight: 20, color: colors.foreground }}>{title}</Text>
+          {profile && (
+            <>
+              <Text selectable style={{ fontSize: 12, color: colors.foregroundMuted }}>{profile.model}</Text>
+              <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>
+                {t("routing.settings", { mode: profile.modeId || t("common.default"), level: profile.thinkingOptionId || t("common.default") })}
+              </Text>
+            </>
+          )}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+            {provenance && <QuietTag text={provenance.text} tone={provenance.tone} colors={colors} />}
+            {props.isFreshStaged && <QuietTag text={t("routing.stagedNewTag")} tone="accent" colors={colors} />}
+            {refRoles.length > 1 && <QuietTag text={t("routing.sharedAcross", { count: refRoles.length })} colors={colors} />}
+          </View>
+          {summary && (
+            <StatusIndicator text={summary.summaryText} tone={summary.tone} quietText={summary.tone === "success" || summary.tone === "neutral"} colors={colors} />
+          )}
+          {missing && (
+            <Text style={{ color: colors.statusDanger, fontSize: 12 }}>{t("routing.missingWithId", { id })}</Text>
+          )}
+          {missing && props.isHiddenUpstream && (
+            <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{t("routing.missingHiddenHint")}</Text>
+          )}
         </View>
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-        <ActionButton label="↑" testActionLabel={t("roles.moveUp", { id })} size={size}
-          disabled={locked || !index} colors={colors} onPress={() => change({ type: "move", id, delta: -1 })} />
-        <ActionButton label="↓" testActionLabel={t("roles.moveDown", { id })} size={size}
-          disabled={locked || index >= count - 1} colors={colors} onPress={() => change({ type: "move", id, delta: 1 })} />
-        <ActionButton label={t("common.edit")} testActionLabel={t("routing.edit", { id })} size={size}
-          disabled={locked || !profile || reorder.dirty} colors={colors} variant="ghost"
-          onPress={() => {
-            reorder.cancel();
-            onOpenEditRole(id);
-          }} />
-        <ActionButton label={t("common.remove")} testActionLabel={t("routing.remove", { id })} size={size}
-          disabled={locked || count <= 1} colors={colors} variant="ghost" tone="danger"
-          onPress={() => change({ type: "remove", id })} />
+        <ActionButton label="↑" testActionLabel={t("roles.moveUp", { id })} size={size} disabled={props.locked || !index} colors={colors} onPress={() => priority.change({ type: "move", id, delta: -1 })} />
+        <ActionButton label="↓" testActionLabel={t("roles.moveDown", { id })} size={size} disabled={props.locked || index >= count - 1} colors={colors} onPress={() => priority.change({ type: "move", id, delta: 1 })} />
+        <ActionButton label={t("routing.changeModelBtn")} testActionLabel={t("routing.changeModelA11y", { rank })} size={size} variant="ghost" disabled={props.locked} colors={colors} onPress={() => priority.startEdit(index)} />
+        <ActionButton
+          label={props.readonlyTrial ? t("routing.deviceAdaptReadOnlyBtn") : t("routing.deviceAdaptBtn")}
+          testActionLabel={t("routing.deviceAdaptA11y", { id })}
+          size={size}
+          variant="ghost"
+          disabled={detailDisabled}
+          colors={colors}
+          onPress={() => props.onOpenEditRole(id)}
+        />
+        <ActionButton label={t("common.remove")} testActionLabel={t("routing.remove", { id })} size={size} variant="ghost" tone="danger" disabled={props.locked || count <= 1} colors={colors} onPress={() => priority.change({ type: "remove", id })} />
       </View>
+      {props.editorCard}
     </View>
   );
 }
 
-function PriorityList(props: PriorityProps) {
-  const { t, colors, compact, draft, reorder, profiles } = props;
-  const { canEdit, change } = reorder.priority;
-  const locked = !canEdit || draft.discarding;
-  const ids = draft.routes.roles[draft.role];
-  const byId = new Map(profiles.map((p) => [p.id, p]));
-  const options = profiles.filter((p) => !ids.includes(p.id) && isSelectableCandidate(p)).map((p) => ({
-    value: p.id,
-    label: p.name && p.name !== p.id ? p.name + " · " + p.id : p.id,
-    sublabel: [modelLabel(p), modelSettings(p, t)].join(" · "),
-  }));
+function CandidatePanel(props: WorkbenchProps) {
+  const { t, colors, compact, kit, reorder, fleetCatalog, hostModels, hiddenRestore, writable } = props;
+  const priority = reorder.priority;
+  const draft = priority.draft;
+  const role = priority.selectedRole;
+  const roleLabel = t(`routing.${role}`);
+  const ids = props.routes.roles[role];
+  const byId = new Map(props.effectiveProfiles.map((profile) => [profile.id, profile]));
+  const refs = profileRoleReferences(props.routes);
+  const hiddenIds = new Set((kit.disabledUpstreamProfiles ?? []).map((profile) => profile.id));
+  const baseIds = new Set((kit.profiles ?? []).map((profile) => profile.id));
+  const locked = !priority.canEdit || Boolean(draft?.discarding) || props.hiddenRestoreBusy;
+  const readonlyTrial = !writable && kit.readOnlyCode === "TRIAL_UPSTREAM_ONLY";
   const full = ids.length >= 50;
+  const editor = priority.inlineEditor;
+  const catalog = buildFleetProviderCatalog(fleetCatalog, t);
+  const reuseOptions = props.effectiveProfiles
+    .filter((profile) => isSelectableCandidate(profile) && !ids.includes(profile.id))
+    .map((profile) => ({
+      value: profile.id,
+      label: profile.name && profile.name !== profile.id ? `${profile.name} · ${profile.id}` : profile.id,
+      sublabel: [profile.model, profile.modeId || t("common.default")].join(" · "),
+    }));
+  const editorKey = editor
+    ? editor.mode === "add"
+      ? `add:${editor.role}`
+      : `edit:${editor.role}:${editor.targetId ?? editor.targetIndex}`
+    : "";
+  const editingProfile = editor?.targetId ? byId.get(editor.targetId) : undefined;
+  const editorCard = editor ? (
+    <RoleCandidateEditor
+      t={t}
+      colors={colors}
+      compact={compact}
+      editor={editor}
+      editorKey={editorKey}
+      roleLabel={roleLabel}
+      rank={editor.mode === "add" ? ids.length + 1 : (editor.targetIndex ?? 0) + 1}
+      catalog={catalog}
+      fleetCatalog={fleetCatalog}
+      reuseOptions={reuseOptions}
+      notices={editorNotices({
+        t,
+        editor,
+        profile: editingProfile,
+        refRoles: editor.targetId ? (refs.get(editor.targetId) ?? []) : [],
+        roleLabel,
+        hostModels,
+      })}
+      disabled={locked}
+      onChangeForm={priority.setInlineForm}
+      onToggleReuse={priority.toggleInlineReuse}
+      onSelectReuse={(id: string) => priority.change({ type: "add", id })}
+      onCancel={priority.cancelInline}
+      onConfirm={priority.confirmInline}
+    />
+  ) : null;
   return (
-    <View style={{ flex: compact ? undefined : 1, gap: 10 }}>
-      <HairlineList title={draft.role === "worker" ? t("routing.workerRoutes") : t(`routing.${draft.role}`)} colors={colors}
-        headerRight={<QuietTag text={t("routing.candidates", { count: ids.length })} colors={colors} />}>
-        {ids.map((id, index) => (
-          <CandidateRow key={id} {...props} id={id} index={index} profile={byId.get(id)} locked={locked} />
-        ))}
-      </HairlineList>
-      {reorder.dirty && <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>{t("routing.editHint")}</Text>}
+    <View testID="role-candidate-panel" style={{ flex: 1, minWidth: 0, gap: 10 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        <View style={{ flex: 1, minWidth: 160, gap: 2 }}>
+          <Text style={{ fontSize: 15, fontWeight: "600", color: colors.foreground }}>{t("routing.roleHeading", { role: roleLabel })}</Text>
+          <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>{t(`routing.${role}Desc`)}</Text>
+        </View>
+        <QuietTag text={t("routing.candidates", { count: ids.length })} colors={colors} />
+        <ActionButton label={t("routing.addModelBtn")} variant="primary" size="sm" disabled={locked || full} onPress={priority.startAdd} colors={colors} />
+      </View>
+      {editor && editor.mode === "add" && editorCard}
       <HairlineList colors={colors}>
-        <FormSelectRow label={t("routing.add")} value="" options={options} open={!locked && draft.picker}
-          disabled={locked || full || !options.length}
-          placeholder={t(full ? "routing.limit" : options.length ? "routing.pick" : "routing.none")}
-          accessibilityLabel={t("routing.add")} helperText={t("routing.addHelp")}
-          onToggle={() => change({ type: "picker" })} onSelect={(id) => change({ type: "add", id })}
-          colors={colors} compact={compact} />
+        {ids.map((id, index) => {
+          const profile = byId.get(id);
+          const isStaged = Boolean(draft && Object.hasOwn(draft.stagedProfiles, id));
+          return (
+            <CandidateRow
+              key={id}
+              t={t}
+              colors={colors}
+              compact={compact}
+              kit={kit}
+              reorder={reorder}
+              fleetCatalog={fleetCatalog}
+              hostModels={hostModels}
+              role={role}
+              roleLabel={roleLabel}
+              index={index}
+              id={id}
+              profile={profile}
+              refRoles={refs.get(id) ?? []}
+              isHiddenUpstream={hiddenIds.has(id)}
+              isStaged={isStaged}
+              isFreshStaged={isStaged && !baseIds.has(id)}
+              readonlyTrial={readonlyTrial}
+              locked={locked}
+              hiddenRestoreBusy={props.hiddenRestoreBusy}
+              onOpenEditRole={props.onOpenEditRole}
+              editorCard={editor && editor.mode === "edit" && editor.targetIndex === index ? editorCard : null}
+            />
+          );
+        })}
       </HairlineList>
-      <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>{t("routing.details")}</Text>
-      {draft.overridden && (
+      {ids.length <= 1 && <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>{t("routing.keepOneHint")}</Text>}
+      {(draft?.overridden ?? kit.roleRoutesOverridden) && (
         <View style={{ alignItems: "flex-start" }}>
-          <ActionButton label={t("routing.reset")} variant="ghost" size="sm" disabled={locked}
-            onPress={() => change({ type: "reset" })} colors={colors} />
+          <ActionButton label={t("routing.reset")} variant="ghost" size="sm" disabled={locked} onPress={() => priority.change({ type: "reset" })} colors={colors} />
         </View>
       )}
     </View>
   );
 }
 
-export function RolePriorities(props: PriorityProps) {
-  const { draft, compact, colors, reorder, t } = props;
+/** Stateless workbench: fixed six duties on the left/top, ordered candidate pool on the right/bottom. */
+export function RolePriorities(props: RolePrioritiesProps) {
+  const { t, colors, compact, canvasWidth, kit, reorder, hiddenRestore } = props;
+  const priority = reorder.priority;
+  const draft = priority.draft;
+  const routes = draft?.routes ?? kit.roleRoutes;
+  if (!routes) return null;
+  const hiddenRestoreBusy = Boolean(hiddenRestore?.confirmRoleId || hiddenRestore?.publish.isActive);
+  const poolLocked = priority.hasDraftChanges || priority.inlineOpen || Boolean(reorder.publish?.isActive);
+  const wide = !compact && (!canvasWidth || canvasWidth >= 860);
+  const workbenchProps: WorkbenchProps = {
+    ...props,
+    routes,
+    effectiveProfiles: priority.effectiveProfiles,
+    hiddenRestoreBusy,
+  };
+  const poolProps = {
+    t,
+    colors,
+    compact,
+    kit,
+    reorder,
+    profiles: priority.effectiveProfiles,
+    routes,
+    hiddenRestore,
+    writable: props.writable,
+    syncableTargetsCount: props.syncableTargetsCount,
+    poolLocked,
+    hiddenRestoreBusy,
+    onOpenEditRole: props.onOpenEditRole,
+    onOpenCreateRole: props.onOpenCreateRole,
+  };
   return (
-    <View style={{ gap: 16 }}>
-      <PriorityHeader {...props} />
-      {draft.reset ? (
-        <InlineBanner tone="warning" message={t("routing.resetHint")} colors={colors} actions={
-          <ActionButton label={t("routing.undo")} disabled={!reorder.priority.canEdit || draft.discarding}
-            colors={colors} onPress={() => reorder.priority.change({ type: "reset" })} />
-        } />
+    <View style={{ gap: 14 }}>
+      <WorkbenchHeader {...workbenchProps} />
+      {draft?.reset ? (
+        <InlineBanner
+          tone="warning"
+          message={t("routing.resetHint")}
+          colors={colors}
+          actions={
+            <ActionButton
+              label={t("routing.undo")}
+              disabled={!priority.canEdit || Boolean(draft.discarding) || hiddenRestoreBusy}
+              colors={colors}
+              onPress={() => priority.change({ type: "reset" })}
+            />
+          }
+        />
       ) : (
-        <View style={{ flexDirection: compact ? "column" : "row", gap: compact ? 12 : 18 }}>
-          <PriorityRoles {...props} />
-          <PriorityList {...props} />
+        <View
+          testID={wide ? "role-workbench-wide" : "role-workbench-compact"}
+          style={{ flexDirection: wide ? "row" : "column", gap: 18 }}
+        >
+          {wide && <DutyNav {...workbenchProps} />}
+          <View style={{ flex: wide ? 1 : undefined, minWidth: 0, gap: 12 }}>
+            {!wide && <DutyNav {...workbenchProps} />}
+            <CandidatePanel {...workbenchProps} />
+          </View>
         </View>
       )}
+      <RolePoolSection {...poolProps} />
     </View>
   );
 }

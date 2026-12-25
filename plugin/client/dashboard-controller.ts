@@ -183,6 +183,7 @@ export function useWorkspaceKit({
     remoteChanged: Boolean(kitStore.remoteUpdateNotice),
     writable: kitStore.writable,
     hostModels,
+    fleetCatalog: fleet.fleetCatalog,
     rpc,
     onPublishBusyChange: setPublishBusy,
     onGitPublished: kitStore.applyPublishedKit,

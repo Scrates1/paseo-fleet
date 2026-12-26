@@ -43,7 +43,11 @@ export function createRoleValidation({
       setFormError(t("validation.role.idHiddenDuplicate", { id: effectiveRoleId }));
       return null;
     }
-    const existingIds = [...kit.profiles.map((p) => p.id), ...hiddenIds];
+    const existingIds = [
+      ...kit.profiles.map((p) => p.id),
+      ...(kit.disabledProfiles ?? []).map((p) => p.id),
+      ...hiddenIds,
+    ];
     const err = validateRoleDraft(candidate, existingIds, existingRole?.id, t);
     if (err) {
       setFormError(err);

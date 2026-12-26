@@ -9184,3 +9184,232 @@ test('DeviceQuota displays DeepSeek balance alongside dynamic provider pools wit
   assert.match(draw(), /DeepSeek balance Unknown/);
   assert.equal(quota.enabled, false);
 });
+
+test('RolesView and SkillsView render Personal Agents, disabled-skill Agent Flow Diagram, and 1-click enable/disable switches with clean publish reset', async (ctx) => {
+  const { useHiddenUpstreamController } = await import('../client/use-hidden-upstream.ts');
+  states = [];
+  expectedHookOrder = null;
+  const previousLocale = uiHook.locale;
+  ctx.after(() => {
+    uiHook.locale = previousLocale;
+    rpcHandler = null;
+    states = [];
+    expectedHookOrder = null;
+  });
+
+  const publishedPayloads: Record<string, unknown>[] = [];
+  const sampleWorkflow = {
+    version: 1 as const,
+    skill: 'paseo-engineering',
+    roles: [
+      {
+        id: 'coordinator',
+        tag: '[Coordinator]',
+        writable: false,
+        name: { en: 'Coordinator', 'zh-CN': '总诊·协调官' },
+        summary: { en: 'Aligns architecture and merges', 'zh-CN': '主导方案对齐与合入' },
+      },
+      {
+        id: 'worker',
+        tag: '[Worker]',
+        writable: true,
+        name: { en: 'Isolated Worker', 'zh-CN': '隔离执行员' },
+        summary: { en: 'Implements in isolated worktree', 'zh-CN': '在隔离工作树完成实现' },
+      },
+    ],
+    modes: [
+      {
+        id: 'gear-1',
+        name: { en: 'Gear 1 · Fast Fix', 'zh-CN': 'Gear 1 · 快速修复' },
+        stages: [
+          { id: 'implement', name: { en: 'Isolated Fix', 'zh-CN': '隔离实现' }, role: 'worker', count: '1' },
+          { id: 'integrate', name: { en: 'Merge', 'zh-CN': '合入' }, role: 'coordinator', count: '1' },
+        ],
+      },
+      {
+        id: 'gear-2',
+        name: { en: 'Gear 2 · Deep Solve', 'zh-CN': 'Gear 2 · 深度攻坚' },
+        stages: [
+          { id: 'align', name: { en: 'User Align', 'zh-CN': '方案对齐' }, role: 'coordinator', count: '1', humanStop: true },
+          { id: 'implement', name: { en: 'Isolated Build', 'zh-CN': '隔离实现' }, role: 'worker', count: '1..2', parallel: true },
+        ],
+      },
+    ],
+  };
+
+  const kit = {
+    ...makeSampleKit(),
+    baseRevision: 'a'.repeat(40),
+    effectiveRevision: `${'a'.repeat(40)}+${'b'.repeat(40)}`,
+    writable: true,
+    roleRoutes: undefined,
+    profiles: [
+      { id: 'gemini_carbon', name: 'Gemini 4 Carbon', provider: 'antigravity', model: 'gemini-4-carbon', modeId: 'full-access', thinkingOptionId: 'high' },
+      { id: 'my_architect', name: 'Root Architect', provider: 'antigravity', model: 'gemini-4-carbon', systemPrompt: 'Think from root invariants.' },
+    ],
+    skills: [
+      { name: 'article-publisher', skillMd: '---\nname: article-publisher\ndescription: Publish posts\n---\n# Article\n', companionFiles: [], sizeBytes: 64, origin: 'private' as const },
+      { name: 'oss-showcase', skillMd: '---\nname: oss-showcase\ndescription: Showcase\n---\n# OSS\n', companionFiles: [], sizeBytes: 48, origin: 'upstream' as const },
+    ],
+    disabledUpstreamSkills: [
+      { name: 'paseo-engineering', description: 'Disabled workflow', companionFiles: ['workflow.json'] },
+    ],
+    skillWorkflows: {
+      'paseo-engineering': sampleWorkflow,
+    },
+    unmanagedProfiles: [
+      { id: 'local_coder', name: 'Local Coder', provider: 'codex', model: 'gpt-6.3-astra', systemPrompt: 'Local prompt' },
+    ],
+  };
+
+  rpcHandler = (name, data) => {
+    assert.equal(name, 'paseoshared.hub.kit.publish');
+    publishedPayloads.push(data);
+    return {
+      ok: true,
+      unchanged: false,
+      previousRevision: kit.baseRevision,
+      newRevision: 'c'.repeat(40),
+      commitShortSha: 'ccccccc',
+      kit,
+      hubSource: { repository: kit.repository, branch: kit.branch, sourceRevision: 'c'.repeat(40) },
+    };
+  };
+
+  let hiddenCtrl!: ReturnType<typeof useHiddenUpstreamController>;
+  function RolesHarness() {
+    const reorder = useRoleReorderController({
+      kit,
+      writable: true,
+      hostModels: [],
+      rpc: uiHook.rpc,
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    hiddenCtrl = useHiddenUpstreamController({
+      kit,
+      writable: true,
+      hostModels: [],
+      rpc: uiHook.rpc,
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    return RolesView({
+      kit,
+      profiles: kit.profiles,
+      loading: false,
+      revalidating: false,
+      loadError: null,
+      writable: true,
+      isCheckingWritable: false,
+      hubSupported: true,
+      hostModels: [],
+      fleetCatalog: makeSampleFleetCatalog(),
+      remoteUpdateNotice: null,
+      reorder,
+      hiddenRestore: hiddenCtrl,
+      syncableTargetsCount: 0,
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onOpenCreateRole: () => {},
+      onOpenEditRole: () => {},
+      onDuplicateRole: () => {},
+      onRetryLoad: () => {},
+      onApplyRemoteUpdate: () => {},
+      onDismissRemoteUpdate: () => {},
+      onReloadKit: async () => true,
+    });
+  }
+
+  uiHook.locale = 'en';
+  const enTree = render(RolesHarness);
+  expectedHookOrder = [...hookOrderLog];
+  const enText = textOf(enTree);
+  assert.doesNotMatch(enText, /[\u4e00-\u9fff]/, 'Zero CJK leaks in English RolesView');
+  assert.match(enText, /Personal Agents.*Root Architect.*Think from root invariants/);
+  assert.match(enText, /Import Local Paseo Profiles.*Local Coder/);
+  assert.match(enText, /Skill Disabled · Preview Only.*Isolated Worker.*Read-Only.*Writable/);
+
+  // Switch workflow diagram mode from Gear 1 to Gear 2 while paseo-engineering stays disabled
+  const gear2Btn = collect(enTree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Gear 2 · Deep Solve')[0];
+  assert.ok(gear2Btn);
+  gear2Btn.props.onPress();
+  const afterModeSwitch = textOf(render(RolesHarness));
+  assert.match(afterModeSwitch, /Human Gate.*Parallel/);
+
+  // Toggle Personal Agent OFF via CompactSwitch -> publishes enabled:false and cleanly resets publish.isActive
+  const toggleAgentSwitch = collect(
+    render(RolesHarness),
+    (el) => el.type === 'Pressable' && el.props.accessibilityRole === 'switch' && el.props.accessibilityLabel === 'Toggle agent Root Architect',
+  )[0];
+  assert.ok(toggleAgentSwitch);
+  toggleAgentSwitch.props.onPress();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(publishedPayloads.length, 1);
+  assert.deepEqual(publishedPayloads[0].upsertedProfiles, [
+    {
+      id: 'my_architect',
+      name: 'Root Architect',
+      provider: 'antigravity',
+      model: 'gemini-4-carbon',
+      systemPrompt: 'Think from root invariants.',
+      enabled: false,
+    },
+  ]);
+  assert.equal(hiddenCtrl.publish.isActive, false, 'publish controller must reset cleanly after toggle');
+
+  // Verify SkillsView switch toggles private skill OFF via disabledSkills without deleting files
+  states = [];
+  expectedHookOrder = null;
+  uiHook.locale = 'zh-CN';
+  function SkillsHarness() {
+    hiddenCtrl = useHiddenUpstreamController({
+      kit,
+      writable: true,
+      hostModels: [],
+      rpc: uiHook.rpc,
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    return SkillsView({
+      kit,
+      skills: kit.skills,
+      loading: false,
+      revalidating: false,
+      loadError: null,
+      writable: true,
+      isCheckingWritable: false,
+      hubSupported: true,
+      hostModels: [],
+      remoteUpdateNotice: null,
+      hiddenRestore: hiddenCtrl,
+      syncableTargetsCount: 0,
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onOpenCreateSkill: () => {},
+      onOpenEditSkill: () => {},
+      onRetryLoad: () => {},
+      onApplyRemoteUpdate: () => {},
+      onDismissRemoteUpdate: () => {},
+      onReloadKit: async () => true,
+    });
+  }
+  const skillsTree = render(SkillsHarness);
+  const toggleSkillSwitch = collect(
+    skillsTree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityRole === 'switch' && el.props.accessibilityLabel === '切换技能 article-publisher 启用状态',
+  )[0];
+  assert.ok(toggleSkillSwitch);
+  toggleSkillSwitch.props.onPress();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(publishedPayloads.length, 2);
+  assert.deepEqual(publishedPayloads[1].disabledSkills, ['article-publisher']);
+  assert.deepEqual(publishedPayloads[1].deletedSkills, []);
+  assert.equal(hiddenCtrl.publish.isActive, false);
+});

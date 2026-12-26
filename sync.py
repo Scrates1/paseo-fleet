@@ -58,10 +58,43 @@ def _automatic_override(row, profile, exclusions=frozenset()):
     return row
 
 
+def _normalize_profile_system_prompt(raw):
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or "\0" in raw:
+        raise ValueError("Profile systemPrompt must be a string without NUL bytes")
+    normalized = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not normalized:
+        return None
+    if len(normalized) > 16384:
+        raise ValueError("Profile systemPrompt exceeds 16384 characters")
+    return normalized
+
+
+def _finalize_effective_profile(profile):
+    for key in ("id", "name", "provider", "model"):
+        if not isinstance(profile.get(key), str) or not profile[key].strip():
+            raise ValueError(f"Profile requires a nonempty {key}")
+    for opt_key in ("modeId", "thinkingOptionId"):
+        if opt_key in profile and (
+            not isinstance(profile[opt_key], str) or not profile[opt_key].strip()
+        ):
+            raise ValueError(f"Profile {opt_key} must be a nonempty string")
+    if "systemPrompt" in profile:
+        norm_prompt = _normalize_profile_system_prompt(profile.get("systemPrompt"))
+        if norm_prompt is None:
+            profile.pop("systemPrompt", None)
+        else:
+            profile["systemPrompt"] = norm_prompt
+
+
 def effective_profiles(bundle, host):
-    profiles = copy.deepcopy(bundle["profiles"])
-    if not profiles or not isinstance(profiles, list):
+    raw_profiles = copy.deepcopy(bundle["profiles"])
+    if not raw_profiles or not isinstance(raw_profiles, list):
         raise ValueError("profiles must be a nonempty list")
+    profiles = [p for p in raw_profiles if not (isinstance(p, dict) and p.get("enabled") is False)]
+    if not profiles:
+        raise ValueError("profiles must contain at least one enabled profile")
     ids = [p["id"] for p in profiles]
     if len(set(ids)) != len(ids):
         raise ValueError("Duplicate profile IDs")
@@ -73,6 +106,8 @@ def effective_profiles(bundle, host):
     if set(overrides) - set(ids):
         raise ValueError("Override refers to an unknown profile ID")
     for profile in profiles:
+        profile.pop("notes", None)
+        profile.pop("enabled", None)
         orig_provider = profile.get("provider")
         changes = overrides.get(profile["id"])
         if changes is None:
@@ -100,14 +135,7 @@ def effective_profiles(bundle, host):
                 profile[key] = {**(profile.get(key) or {}), **value}
             else:
                 profile[key] = value
-        for key in ("id", "name", "provider", "model"):
-            if not isinstance(profile.get(key), str) or not profile[key].strip():
-                raise ValueError(f"Profile requires a nonempty {key}")
-        for opt_key in ("modeId", "thinkingOptionId"):
-            if opt_key in profile and (
-                not isinstance(profile[opt_key], str) or not profile[opt_key].strip()
-            ):
-                raise ValueError(f"Profile {opt_key} must be a nonempty string")
+        _finalize_effective_profile(profile)
     return profiles
 
 
@@ -1135,12 +1163,35 @@ def load_bundle(root):
     bundle = read_json(root / "profiles.json")
     if bundle.get("version") != 1 or not isinstance(bundle.get("enable_paseo_tools"), bool):
         raise ValueError("Unsupported profiles.json version or missing enable_paseo_tools")
+    disabled_skills_raw = bundle.pop("disabled_skills", None)
+    if disabled_skills_raw is not None and (
+        not isinstance(disabled_skills_raw, list) or not all(isinstance(s, str) for s in disabled_skills_raw)
+    ):
+        raise ValueError("Invalid disabled_skills in profiles.json")
+    disabled_skills = set(disabled_skills_raw or ())
+    if isinstance(bundle.get("profiles"), list):
+        active_profiles = []
+        for prof in bundle["profiles"]:
+            if isinstance(prof, dict) and prof.get("enabled") is False:
+                continue
+            if isinstance(prof, dict):
+                cleaned_prof = dict(prof)
+                cleaned_prof.pop("notes", None)
+                if cleaned_prof.get("enabled") is True:
+                    cleaned_prof.pop("enabled", None)
+                active_profiles.append(cleaned_prof)
+            else:
+                active_profiles.append(prof)
+        bundle["profiles"] = active_profiles
     skills_root = root / "skills"
     if not skills_root.is_dir() or skills_root.is_symlink():
         raise ValueError("Missing skills directory")
     files = {}
     for dirpath, dirnames, filenames in os.walk(skills_root):
-        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_SKILL_DIRS)
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in IGNORED_SKILL_DIRS and not (Path(dirpath) == skills_root and d in disabled_skills)
+        )
         filenames.sort()
         current = Path(dirpath)
         if current.is_symlink():

@@ -221,6 +221,9 @@ export function RoleAdvancedFields(inputs: RoleAdvancedFieldsProps) {
     <>
       <View style={{ gap: 6 }}>
         <SectionHeader title={t("roleEdit.descriptionSection")} colors={colors} />
+        <Text style={{ fontSize: 12, lineHeight: 17, color: colors.foregroundMuted }}>
+          {t("roleEdit.systemPromptHint")}
+        </Text>
         <View
           style={{
             borderRadius: 10,
@@ -231,10 +234,10 @@ export function RoleAdvancedFields(inputs: RoleAdvancedFieldsProps) {
           }}
         >
           <TextInput
-            value={String(roleForm.notes ?? "")}
+            value={String(roleForm.systemPrompt ?? "")}
             editable={writable}
             onChangeText={(text: string) => {
-              setRoleForm((old) => ({ ...old, notes: text }));
+              setRoleForm((old) => ({ ...old, systemPrompt: text }));
               setFormError(null);
             }}
             multiline

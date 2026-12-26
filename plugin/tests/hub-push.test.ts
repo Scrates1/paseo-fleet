@@ -1668,16 +1668,16 @@ test('real bare Git remote E2E user flow: getKit, edit role+skill+create skill w
     assert.equal(kit1.writable, true);
     assert.equal(kit1.readOnlyReason, null);
     assert.equal(kit1.gitIdentityFallback, true);
-    assert.equal(kit1.profiles[0].notes, 'Initial coordinator notes.');
+    assert.equal("notes" in kit1.profiles[0], false);
     assert.deepEqual(kit1.profiles[0].featureValues, { fastMode: true, experimentalTier: 2 });
     assert.equal(kit1.skills.length, 1);
     assert.equal(kit1.skills[0].name, 'paseo-auto-dev');
     assert.deepEqual(kit1.skills[0].companionFiles, ['agents/openai.yaml']);
 
-    // 3. Edit role (preserving passthrough featureValues), update paseo-auto-dev/SKILL.md, create code-review + dotted v1..v2 (Bug #2 regression!)
+    // 3. Edit role (preserving passthrough featureValues & adding systemPrompt), update paseo-auto-dev/SKILL.md, create code-review + dotted v1..v2 (Bug #2 regression!)
     const editedProfiles = kit1.profiles.map((p: any) =>
       p.id === 'paseo_auto_dev_coordinator'
-        ? { ...p, notes: 'Updated coordinator instructions with 中文.' }
+        ? { ...p, systemPrompt: 'Updated coordinator instructions with 中文.' }
         : p,
     );
     const pub1 = await hub.publishKit(mockPaseo, {
@@ -1797,7 +1797,8 @@ test('real bare Git remote E2E user flow: getKit, edit role+skill+create skill w
       ['custom', 'paseo_auto_dev_coordinator', 'paseo_auto_dev_worker', 'paseo_auto_dev_reviewer'],
     );
     const targetCoord = targetCfg1.daemon.agentProfiles.find((p: any) => p.id === 'paseo_auto_dev_coordinator');
-    assert.equal(targetCoord.notes, 'Updated coordinator instructions with 中文.');
+    assert.equal(targetCoord.systemPrompt, 'Updated coordinator instructions with 中文.');
+    assert.equal("notes" in targetCoord, false);
     assert.deepEqual(targetCoord.featureValues, { fastMode: true, experimentalTier: 2 });
     assert.match(targetCfg1.daemon.appendSystemPrompt, /code-review\/SKILL\.md/);
     assert.match(targetCfg1.daemon.appendSystemPrompt, /v1\.\.v2\/SKILL\.md/);
@@ -2722,7 +2723,7 @@ else:
             modeId: 'auto-review',
             thinkingOptionId: 'high',
             featureValues: { codexFeature: true },
-            notes: `review${notesSuffix}`,
+            systemPrompt: `review${notesSuffix}`,
           },
         ],
       },
@@ -2827,7 +2828,7 @@ else:
     prof = cfg.daemon.agentProfiles.find((p: any) => p.id === 'paseo_auto_dev_reviewer');
     assert.equal(prof.provider, 'antigravity');
     assert.equal(prof.modeId, 'full-access');
-    assert.equal(prof.notes, 'review v2');
+    assert.equal(prof.systemPrompt, 'review v2');
 
     // Step 3: Switch back to codex/gpt-5.3-mini omitting modeId -> frame-codec merge_overrides MUST purge zombie modeId:'full-access' from host.json!
     await runRealPush(

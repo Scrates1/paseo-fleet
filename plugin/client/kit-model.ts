@@ -1,9 +1,10 @@
+import { isPersonalAgentProfile } from '../shared/kit-profile.ts';
 import { inferModelFamily as inferSharedModelFamily, type ProviderModeOption } from '../shared/remote-ops.ts';
 import { createStaticTranslator, type TranslateFn } from './i18n-resources.ts';
 
 const defaultZhTranslator = createStaticTranslator('zh-CN');
 
-export { inferSharedModelFamily };
+export { inferSharedModelFamily, isPersonalAgentProfile };
 
 export interface KitProfile {
   id: string;
@@ -12,7 +13,8 @@ export interface KitProfile {
   model: string;
   modeId?: string;
   thinkingOptionId?: string | null;
-  notes?: string;
+  systemPrompt?: string;
+  enabled?: boolean;
   [key: string]: unknown;
 }
 

@@ -9,8 +9,7 @@
       "model": "gpt-5.4",
       "modeId": "auto-review",
       "thinkingOptionId": "high",
-      "fallbackModels": ["gpt-5.3-codex", "gpt-5.2"],
-      "notes": "Understand requirements, break down work, delegate to Paseo agents, integrate results, and verify delivery. Read the auto-dev skill when orchestrating multi-agent tasks."
+      "fallbackModels": ["gpt-5.3-codex", "gpt-5.2"]
     },
     {
       "id": "auto_dev_worker",
@@ -19,8 +18,7 @@
       "model": "gpt-5.4",
       "modeId": "auto-review",
       "thinkingOptionId": "medium",
-      "fallbackModels": ["gpt-5.3-codex", "gpt-5.2"],
-      "notes": "Execute the delegated implementation, investigation, or testing task and report concrete changes with verification evidence."
+      "fallbackModels": ["gpt-5.3-codex", "gpt-5.2"]
     },
     {
       "id": "auto_dev_reviewer",
@@ -29,8 +27,7 @@
       "model": "gpt-5.4",
       "modeId": "read-only",
       "thinkingOptionId": "high",
-      "fallbackModels": ["gpt-5.3-codex", "gpt-5.2"],
-      "notes": "Independently review diffs for correctness, regressions, edge cases, and missing tests. Report evidence-backed findings without modifying code."
+      "fallbackModels": ["gpt-5.3-codex", "gpt-5.2"]
     }
   ]
 }

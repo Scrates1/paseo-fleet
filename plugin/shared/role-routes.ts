@@ -30,7 +30,8 @@ export function isRouteCandidate(profile: Pick<KitProfile, "provider" | "model">
   }
   if (profile.disabled !== undefined && profile.disabled !== false) return false;
   if (profile.archivedAt != null || (profile.archived !== undefined && profile.archived !== false)) return false;
-  const { enabled, status, provider, model } = profile;
+  const { status, provider, model } = profile;
+  const enabled: unknown = profile.enabled;
   if (enabled !== undefined && enabled !== true &&
       (typeof enabled !== "string" || !["enabled", "true"].includes(enabled.toLowerCase()))) return false;
   if (status !== undefined && status !== "available") return false;

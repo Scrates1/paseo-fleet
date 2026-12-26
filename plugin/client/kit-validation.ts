@@ -28,13 +28,19 @@ export function normalizeRoleForSave(raw: Record<string, unknown>): KitProfile {
         out[k] = v;
       }
     } else if (k === 'notes') {
+      continue;
+    } else if (k === 'systemPrompt') {
       if (v === null) continue;
       if (typeof v === 'string') {
-        const norm = v.replace(/\r\n?/g, '\n');
-        if (norm.trim()) out[k] = norm;
+        const norm = v.replace(/\r\n?/g, '\n').trim();
+        if (norm) out[k] = norm;
       } else {
         out[k] = v;
       }
+    } else if (k === 'enabled') {
+      if (v === null || v === true) continue;
+      if (v === false) out[k] = false;
+      else out[k] = v;
     } else {
       out[k] = typeof v === 'object' && v !== null ? JSON.parse(JSON.stringify(v)) : v;
     }

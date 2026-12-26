@@ -52,8 +52,11 @@ function describeRoleChanges(before: KitProfile, after: KitProfile, t: Translate
       }),
     );
   }
-  if ((before.notes ?? '') !== (after.notes ?? '')) {
+  if ((before.systemPrompt ?? '') !== (after.systemPrompt ?? '')) {
     notes.push(t('publish.diff.roleNotesUpdated'));
+  }
+  if ((before.enabled !== false) !== (after.enabled !== false)) {
+    notes.push(after.enabled === false ? t('common.disabled') : t('common.enabled'));
   }
   if (notes.length === 0) {
     notes.push(t('publish.diff.roleExtraUpdated'));

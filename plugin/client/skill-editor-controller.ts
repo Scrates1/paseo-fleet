@@ -40,10 +40,32 @@ export function useSkillDraft({
     { id: "zh-CN", label: t("onboarding.trialLocaleZh") },
   ];
   const isCreate = originalName === null;
-  const existingSkill = useMemo(
-    () => (originalName ? (skills.find((s) => s.name === originalName) ?? null) : null),
-    [originalName, skills],
-  );
+  const existingSkill = useMemo(() => {
+    if (!originalName) return null;
+    const active = skills.find((s) => s.name === originalName);
+    if (active) return active;
+    const disabledLocal = kit?.disabledSkills?.find((s) => s.name === originalName);
+    if (disabledLocal) {
+      return {
+        name: disabledLocal.name,
+        skillMd: disabledLocal.skillMd,
+        companionFiles: disabledLocal.companionFiles,
+        sizeBytes: disabledLocal.sizeBytes,
+        origin: disabledLocal.origin,
+      };
+    }
+    const disabledUp = kit?.disabledUpstreamSkills?.find((s) => s.name === originalName);
+    if (disabledUp && disabledUp.skillMd) {
+      return {
+        name: disabledUp.name,
+        skillMd: disabledUp.skillMd,
+        companionFiles: disabledUp.companionFiles,
+        sizeBytes: utf8ByteLength(disabledUp.skillMd),
+        origin: "upstream" as const,
+      };
+    }
+    return null;
+  }, [originalName, skills, kit?.disabledSkills, kit?.disabledUpstreamSkills]);
   const hydratedNameRef = useRef<string | null>(existingSkill?.name ?? null);
 
   const hasUpstream = Boolean(kit?.extends || kit?.upstream);
@@ -268,10 +290,11 @@ export function createSkillSaveAction(
       setFormError(t("validation.skill.nameHiddenDuplicate", { name: trimmedName }));
       return;
     }
+    const disabledLocalNames = (kit.disabledSkills ?? []).map((s) => s.name);
     const err = validateSkillDraft(
       trimmedName,
       skillMd,
-      [...skills.map((s) => s.name), ...hiddenSkillNames],
+      [...skills.map((s) => s.name), ...disabledLocalNames, ...hiddenSkillNames],
       originalName ?? undefined,
       t,
     );
@@ -280,10 +303,12 @@ export function createSkillSaveAction(
       return;
     }
     const normalizedMd = normalizeSkillMarkdown(skillMd);
+    const wasDisabledLocal = Boolean(originalName && disabledLocalNames.includes(originalName));
     // Delta-first CoW skill publish: OMIT `profiles`!
     const publishInput: KitPublishInputDraft = {
       baseRevision: kit.baseRevision,
       enablePaseoTools: kit.enablePaseoTools,
+      ...(wasDisabledLocal ? { disabledSkills: disabledLocalNames } : {}),
       upsertedSkills: [{ name: trimmedName, skillMd: normalizedMd }],
       deletedSkills: [],
       commitMessage: sanitizeCommitMessage(
@@ -327,7 +352,16 @@ export function createSkillFileActions(
   { syncableHosts }: ReturnType<typeof useSkillEditing>,
 ) {
   async function executeDelete(withFleetPush: boolean) {
-    if (publish.isRunning || !kit || !kit.baseRevision || !originalName || skills.length <= 1) {
+    const isDisabledLocal = Boolean(
+      originalName && (kit?.disabledSkills ?? []).some((s) => s.name === originalName),
+    );
+    if (
+      publish.isRunning ||
+      !kit ||
+      !kit.baseRevision ||
+      !originalName ||
+      (!isDisabledLocal && skills.length <= 1)
+    ) {
       return;
     }
     const delName = originalName;

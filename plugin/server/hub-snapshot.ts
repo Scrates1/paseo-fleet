@@ -1,14 +1,18 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import type {
-  DisabledUpstreamProfile,
-  DisabledUpstreamSkill,
-  ExtendsConfig,
-  ExtendsLocale,
-  KitItemOrigin,
-  KitSkillItem,
-  UpstreamLayerInfo,
-  UpstreamWarningCode,
+import {
+  parseSkillWorkflow,
+  type DisabledProfileItem,
+  type DisabledSkillItem,
+  type DisabledUpstreamProfile,
+  type DisabledUpstreamSkill,
+  type ExtendsConfig,
+  type ExtendsLocale,
+  type KitItemOrigin,
+  type KitSkillItem,
+  type SkillWorkflow,
+  type UpstreamLayerInfo,
+  type UpstreamWarningCode,
 } from "../shared/contracts.ts";
 import { EMBEDDED_SYNC_PY } from "./embedded-sync-py.ts";
 import { KitValidationError, composeRevision } from "./hub-types.ts";
@@ -40,12 +44,19 @@ export function composeLayeredSnapshot(
   upstreamResult: UpstreamMirrorResult | null,
   opts?: { locale?: ExtendsLocale; readingExisting?: boolean },
 ): HubSnapshot {
-  const { cleanProfiles, profileOrigins, disabledUpstreamProfiles } = composeProfiles(privateLayer, upstreamResult);
-
-  const { effectiveSkills, effectiveFiles, skillOrigins, disabledUpstreamSkills } = composeSkills(
+  const { cleanProfiles, profileOrigins, disabledProfiles, disabledUpstreamProfiles } = composeProfiles(
     privateLayer,
     upstreamResult,
   );
+
+  const {
+    effectiveSkills,
+    effectiveFiles,
+    skillOrigins,
+    disabledSkills,
+    disabledUpstreamSkills,
+    skillWorkflows,
+  } = composeSkills(privateLayer, upstreamResult);
 
   // Older kits could hide profiles before the upstream skill shipped default routes.
   // Verify those IDs on fetch only. Keep the actual bundle and UI profiles filtered so
@@ -150,8 +161,11 @@ export function composeLayeredSnapshot(
     skillOrigins,
     extends: privateLayer.extends ?? null,
     upstream: upstreamInfo,
+    disabledProfiles,
+    disabledSkills,
     disabledUpstreamProfiles,
     disabledUpstreamSkills,
+    ...(Object.keys(skillWorkflows).length > 0 ? { skillWorkflows } : {}),
   };
 }
 
@@ -219,16 +233,26 @@ function composeProfiles(privateLayer: RawLayerData, upstreamResult: UpstreamMir
   const disabledProfileIds = new Set(privateLayer.extends ? (privateLayer.disabledUpstreamProfiles ?? []) : []);
 
   const profileOrigins: Record<string, KitItemOrigin> = {};
+  const disabledProfiles: DisabledProfileItem[] = [];
   const disabledUpstreamProfiles: DisabledUpstreamProfile[] = [];
   const defaultOrderedProfiles: HubProfile[] = [];
 
   for (const up of upstreamProfiles) {
     if (privateProfileMap.has(up.id)) {
-      defaultOrderedProfiles.push(privateProfileMap.get(up.id)!);
-      profileOrigins[up.id] = "override";
+      const overrideProfile = privateProfileMap.get(up.id)!;
+      if (overrideProfile.enabled === false) {
+        const cleaned = structuredClone(overrideProfile);
+        delete cleaned.notes;
+        disabledProfiles.push({ ...cleaned, origin: "override" });
+      } else {
+        defaultOrderedProfiles.push(overrideProfile);
+        profileOrigins[up.id] = "override";
+      }
     } else if (disabledProfileIds.has(up.id)) {
+      const cleanedUp = structuredClone(up);
+      delete cleanedUp.notes;
       disabledUpstreamProfiles.push({
-        ...up,
+        ...cleanedUp,
         id: up.id,
         name: up.name,
         provider: up.provider,
@@ -241,8 +265,14 @@ function composeProfiles(privateLayer: RawLayerData, upstreamResult: UpstreamMir
   }
   for (const pr of privateLayer.profiles) {
     if (!upstreamProfileMap.has(pr.id)) {
-      defaultOrderedProfiles.push(pr);
-      profileOrigins[pr.id] = "private";
+      if (pr.enabled === false) {
+        const cleaned = structuredClone(pr);
+        delete cleaned.notes;
+        disabledProfiles.push({ ...cleaned, origin: "private" });
+      } else {
+        defaultOrderedProfiles.push(pr);
+        profileOrigins[pr.id] = "private";
+      }
     }
   }
   for (const disabledId of disabledProfileIds) {
@@ -279,28 +309,67 @@ function composeProfiles(privateLayer: RawLayerData, upstreamResult: UpstreamMir
     effectiveRawProfiles = defaultOrderedProfiles;
   }
 
-  // Strip any stray origin key so bundle.profiles stays 100% pure for sync.py
+  // Strip transient origin/notes/enabled keys so bundle.profiles stays 100% pure for sync.py
   const cleanProfiles = effectiveRawProfiles.map((p) => {
     const cloned = structuredClone(p);
     delete cloned.origin;
+    delete cloned.notes;
+    delete cloned.enabled;
     return cloned;
   });
 
   if (cleanProfiles.length === 0) {
     throw new KitValidationError("至少需要保留 1 个有效共享角色");
   }
-  return { cleanProfiles, profileOrigins, disabledUpstreamProfiles };
+  return { cleanProfiles, profileOrigins, disabledProfiles, disabledUpstreamProfiles };
+}
+
+function buildDisabledSkillItem(
+  sourceFiles: Record<string, string>,
+  name: string,
+  origin: KitItemOrigin,
+): DisabledSkillItem {
+  const skillMd = sourceFiles[`${name}/SKILL.md`] ?? "";
+  const desc = extractSkillDescription(skillMd);
+  const companionFiles = extractSkillCompanionFiles(sourceFiles, name);
+  return {
+    name,
+    skillMd,
+    ...(desc ? { description: desc } : {}),
+    companionFiles,
+    sizeBytes: Buffer.byteLength(skillMd, "utf8"),
+    origin,
+  };
+}
+
+function collectSkillWorkflows(
+  privateLayer: RawLayerData,
+  upstreamResult: UpstreamMirrorResult | null,
+): Record<string, SkillWorkflow> {
+  const privateSkillSet = new Set(privateLayer.skills);
+  const allSkillNames = new Set<string>([...privateLayer.skills, ...(upstreamResult?.layer.skills ?? [])]);
+  const workflows: Record<string, SkillWorkflow> = {};
+  for (const name of [...allSkillNames].sort()) {
+    const raw = privateSkillSet.has(name)
+      ? privateLayer.files[`${name}/workflow.json`]
+      : upstreamResult?.layer.files[`${name}/workflow.json`];
+    const parsed = parseSkillWorkflow(raw);
+    if (parsed) workflows[name] = parsed;
+  }
+  return workflows;
 }
 
 function composeSkills(privateLayer: RawLayerData, upstreamResult: UpstreamMirrorResult | null) {
   const privateSkillSet = new Set(privateLayer.skills);
   const upstreamSkillList = upstreamResult?.layer.skills ?? [];
   const upstreamSkillSet = new Set(upstreamSkillList);
-  const disabledSkillNames = new Set(privateLayer.extends ? (privateLayer.disabledUpstreamSkills ?? []) : []);
+  const disabledPrivateNames = new Set(privateLayer.disabledSkills ?? []);
+  const disabledUpstreamNames = new Set(privateLayer.extends ? (privateLayer.disabledUpstreamSkills ?? []) : []);
 
   const effectiveFiles: Record<string, string> = {};
   const effectiveSkills: string[] = [];
   const skillOrigins: Record<string, KitItemOrigin> = {};
+  const disabledSkills: DisabledSkillItem[] = [];
   const disabledUpstreamSkills: DisabledUpstreamSkill[] = [];
 
   const copySkillEntries = (sourceFiles: Record<string, string>, skillName: string) => {
@@ -314,14 +383,20 @@ function composeSkills(privateLayer: RawLayerData, upstreamResult: UpstreamMirro
 
   for (const name of upstreamSkillList) {
     if (privateSkillSet.has(name)) {
-      copySkillEntries(privateLayer.files, name);
-      skillOrigins[name] = "override";
-      effectiveSkills.push(name);
-    } else if (disabledSkillNames.has(name)) {
-      const desc = extractSkillDescription(upstreamResult!.layer.files[`${name}/SKILL.md`]);
+      if (disabledPrivateNames.has(name)) {
+        disabledSkills.push(buildDisabledSkillItem(privateLayer.files, name, "override"));
+      } else {
+        copySkillEntries(privateLayer.files, name);
+        skillOrigins[name] = "override";
+        effectiveSkills.push(name);
+      }
+    } else if (disabledUpstreamNames.has(name) || disabledPrivateNames.has(name)) {
+      const skillMd = upstreamResult!.layer.files[`${name}/SKILL.md`];
+      const desc = extractSkillDescription(skillMd);
       const companionFiles = extractSkillCompanionFiles(upstreamResult!.layer.files, name);
       disabledUpstreamSkills.push({
         name,
+        ...(skillMd ? { skillMd } : {}),
         ...(desc ? { description: desc } : {}),
         companionFiles,
       });
@@ -333,12 +408,16 @@ function composeSkills(privateLayer: RawLayerData, upstreamResult: UpstreamMirro
   }
   for (const name of privateLayer.skills) {
     if (!upstreamSkillSet.has(name)) {
-      copySkillEntries(privateLayer.files, name);
-      skillOrigins[name] = "private";
-      effectiveSkills.push(name);
+      if (disabledPrivateNames.has(name)) {
+        disabledSkills.push(buildDisabledSkillItem(privateLayer.files, name, "private"));
+      } else {
+        copySkillEntries(privateLayer.files, name);
+        skillOrigins[name] = "private";
+        effectiveSkills.push(name);
+      }
     }
   }
-  for (const disabledName of disabledSkillNames) {
+  for (const disabledName of disabledUpstreamNames) {
     if (!upstreamSkillSet.has(disabledName) && !privateSkillSet.has(disabledName)) {
       disabledUpstreamSkills.push({
         name: disabledName,
@@ -352,5 +431,13 @@ function composeSkills(privateLayer: RawLayerData, upstreamResult: UpstreamMirro
   if (effectiveSkills.length === 0) {
     throw new KitValidationError("Hub snapshot requires at least one skills/<name>/SKILL.md");
   }
-  return { effectiveSkills, effectiveFiles, skillOrigins, disabledUpstreamSkills };
+  const skillWorkflows = collectSkillWorkflows(privateLayer, upstreamResult);
+  return {
+    effectiveSkills,
+    effectiveFiles,
+    skillOrigins,
+    disabledSkills,
+    disabledUpstreamSkills,
+    skillWorkflows,
+  };
 }

@@ -237,12 +237,13 @@ test('hubKitPublishRpc input validation: passthrough normalization, prototype po
     model: ' gpt-5.4-mini ',
     modeId: '  ',
     thinkingOptionId: null,
-    notes: 'line 1\r\nline 2',
+    notes: 'legacy notes stripped silently',
+    systemPrompt: '  line 1\r\nline 2  ',
     featureValues: { fastMode: true, nested: { a: [1, 2, 3] } },
     fallbackModels: ['gpt-5.3-mini', 'gpt-5.2-mini'],
   };
 
-  // Valid payload trims required fields, strips blank/null optional fields, preserves passthrough fields, and allows valid emoji + dotted skill slug
+  // Valid payload trims required fields, strips blank/null optional fields & legacy notes, normalizes systemPrompt, preserves passthrough fields, and allows valid emoji + dotted skill slug
   const parsed = rpcs.hubKitPublishRpc.input.parse({
     baseRevision: validRev,
     enablePaseoTools: true,
@@ -256,7 +257,7 @@ test('hubKitPublishRpc input validation: passthrough normalization, prototype po
     name: '自动开发·执行 🚀',
     provider: 'codex',
     model: 'gpt-5.4-mini',
-    notes: 'line 1\nline 2',
+    systemPrompt: 'line 1\nline 2',
     featureValues: { fastMode: true, nested: { a: [1, 2, 3] } },
     fallbackModels: ['gpt-5.3-mini', 'gpt-5.2-mini'],
   });

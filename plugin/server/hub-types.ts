@@ -1,4 +1,6 @@
 import type {
+  DisabledProfileItem,
+  DisabledSkillItem,
   DisabledUpstreamProfile,
   DisabledUpstreamSkill,
   ExtendsConfig,
@@ -6,6 +8,7 @@ import type {
   KitItemOrigin,
   KitPublishErrorCode,
   KitReadOnlyCode,
+  SkillWorkflow,
   UpstreamLayerInfo,
   UpstreamWarningCode,
 } from "../shared/contracts.ts";
@@ -115,8 +118,11 @@ export interface HubSnapshot {
   skillOrigins?: Record<string, KitItemOrigin>;
   extends?: ExtendsConfig | null;
   upstream?: UpstreamLayerInfo | null;
+  disabledProfiles?: DisabledProfileItem[];
+  disabledSkills?: DisabledSkillItem[];
   disabledUpstreamProfiles?: DisabledUpstreamProfile[];
   disabledUpstreamSkills?: DisabledUpstreamSkill[];
+  skillWorkflows?: Record<string, SkillWorkflow>;
 }
 
 export interface CachedMirrorSummary {
@@ -170,6 +176,7 @@ export interface PublishHubKitOptions {
   upsertedSkills: Array<{ name: string; skillMd: string }>;
   deletedSkills: string[];
   resetSkills?: string[];
+  disabledSkills?: string[];
   disabledUpstreamProfiles?: string[];
   disabledUpstreamSkills?: string[];
   extends?: ExtendsConfig | null;
@@ -212,6 +219,7 @@ export interface RawLayerData {
   extends?: ExtendsConfig;
   profileOrder?: string[];
   roleRoutes?: RoleRoutes;
+  disabledSkills?: string[];
   disabledUpstreamProfiles?: string[];
   disabledUpstreamSkills?: string[];
   requestedLocale?: ExtendsLocale;

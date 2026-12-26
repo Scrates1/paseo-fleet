@@ -90,7 +90,7 @@ export function createEditorActions({
         model: role.model,
         modeId: role.modeId ?? "",
         thinkingOptionId: role.thinkingOptionId ?? "",
-        notes: role.notes ?? "",
+        systemPrompt: role.systemPrompt ?? "",
       },
     });
   }
@@ -102,6 +102,7 @@ export function createEditorActions({
     }
     const existingNames = [
       ...kitSkillsList.map((s) => s.name),
+      ...(kitStore.kit.disabledSkills ?? []).map((s) => s.name),
       ...(kitStore.disabledUpstreamSkills ?? []).map((s) => s.name),
     ];
     const nextSlug = generateDuplicateSkillSlug(skill.name, existingNames);

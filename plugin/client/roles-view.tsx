@@ -1,19 +1,25 @@
 import React from "react";
 import { ActivityIndicator, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
-import type { HubKitGetOutput } from "../shared/contracts.ts";
+import type { HubKitGetOutput, KitItemOrigin } from "../shared/contracts.ts";
 import type { HostViewModel } from "./fleet-model.ts";
 import { useFleetTranslation, type UpstreamLocale } from "./i18n.ts";
 import type { TranslateFn } from "./i18n-resources.ts";
 import type { FleetCatalogAggregate, KitProfile } from "./kit-model.ts";
 import type { RemoteKitUpdateNotice } from "./kit-store.ts";
-import { RolePriorities } from "./role-priorities.tsx";
+import {
+  ModelPresetsSection,
+  PersonalAgentsSection,
+  collectUnifiedProfiles,
+} from "./personal-agents-section.tsx";
+import { PublishProgressPanel } from "./publish-progress-panel.tsx";
 import {
   ClassicRoleList,
   HiddenUpstreamRolesSection,
   RolesAccessBanners,
 } from "./role-pool-section.tsx";
-import { PublishProgressPanel } from "./publish-progress-panel.tsx";
+import { RolePriorities } from "./role-priorities.tsx";
+import { SkillWorkflowCard } from "./skill-workflow-card.tsx";
 import { ActionButton, InlineBanner, StatusIndicator } from "./ui-primitives.tsx";
 import type { HiddenUpstreamController } from "./use-hidden-upstream.ts";
 import type { RoleReorderController } from "./use-role-reorder.ts";
@@ -37,6 +43,7 @@ export interface RolesViewProps {
   canvasWidth?: number;
   colors: PluginTheme["colors"];
   onOpenCreateRole: () => void;
+  onOpenCreatePersonalAgent?: () => void;
   onOpenEditRole: (roleId: string) => void;
   onDuplicateRole: (role: KitProfile) => void;
   onConnectPrivateRepo?: () => void;
@@ -166,9 +173,76 @@ function ClassicRolesHeader({
   );
 }
 
+function SkillWorkflowsSection(props: {
+  kit: HubKitGetOutput | null;
+  writable: boolean;
+  busy: boolean;
+  hiddenRestore?: HiddenUpstreamController;
+  reorder: RoleReorderController;
+  locale: UpstreamLocale;
+  compact: boolean;
+  colors: PluginTheme["colors"];
+  t: TranslateFn;
+}) {
+  const { kit, writable, busy, hiddenRestore, reorder, locale, compact, colors, t } = props;
+  const workflows = kit?.skillWorkflows;
+  if (!workflows) return null;
+  const entries = Object.entries(workflows);
+  if (entries.length === 0) return null;
+
+  const activeSkills = new Map((kit?.skills ?? []).map((s) => [s.name, s.origin]));
+  const disabledLocalSkills = new Map((kit?.disabledSkills ?? []).map((s) => [s.name, s.origin]));
+
+  return (
+    <View style={{ gap: 10 }}>
+      <View style={{ gap: 2 }}>
+        <Text style={{ fontSize: 16, fontWeight: "600", color: colors.foreground }}>
+          {t("workflow.sectionTitle")}
+        </Text>
+        <Text style={{ fontSize: 12, lineHeight: 17, color: colors.foregroundMuted }}>
+          {t("workflow.sectionSubtitle")}
+        </Text>
+      </View>
+      {entries.map(([skillName, wf]) => {
+        const isEnabled = activeSkills.has(skillName);
+        const origin: KitItemOrigin | undefined =
+          activeSkills.get(skillName) ?? disabledLocalSkills.get(skillName) ?? "upstream";
+        const disableTurnOff = isEnabled && (kit?.skills.length ?? 0) <= 1;
+        return (
+          <SkillWorkflowCard
+            key={skillName}
+            skillName={skillName}
+            workflow={wf}
+            skillEnabled={isEnabled}
+            selectedModeId={hiddenRestore?.workflowModes?.[skillName]}
+            onSelectMode={
+              hiddenRestore ? (modeId) => hiddenRestore.setWorkflowMode(skillName, modeId) : undefined
+            }
+            onToggleSkill={
+              hiddenRestore?.toggleSkill
+                ? (next) => void hiddenRestore.toggleSkill(skillName, origin, next)
+                : undefined
+            }
+            toggleDisabled={!writable || busy || disableTurnOff}
+            onSelectDuty={
+              isEnabled && reorder.priority
+                ? (duty) => reorder.priority?.selectRole(duty)
+                : undefined
+            }
+            locale={locale}
+            compact={compact}
+            colors={colors}
+            t={t}
+          />
+        );
+      })}
+    </View>
+  );
+}
+
 /**
  * Stateless Agent Roles view (zero stateful hooks).
- * Renders the six-duty workbench when `kit.roleRoutes` exists, otherwise the classic profile list.
+ * Separates Personal Agents ("我的角色"), Model Presets, and Skill Agent Workflow Diagrams cleanly.
  */
 export function RolesView({
   kit,
@@ -189,6 +263,7 @@ export function RolesView({
   canvasWidth,
   colors,
   onOpenCreateRole,
+  onOpenCreatePersonalAgent,
   onOpenEditRole,
   onDuplicateRole,
   onConnectPrivateRepo,
@@ -200,12 +275,26 @@ export function RolesView({
   onDismissRemoteUpdate,
   onReloadKit,
 }: RolesViewProps) {
-  const { t, upstreamLocale } = useFleetTranslation();
+  const { t, locale, upstreamLocale } = useFleetTranslation();
+  const uiLocale: UpstreamLocale = /^zh\b/i.test(locale) ? "zh-CN" : "en";
   const priority = reorder.priority;
   const orderMode = reorder.orderModeActive ?? Boolean(reorder.active && !reorder.priority);
   const publishActive = Boolean(reorder.publish?.isActive);
   const workbench = Boolean(kit?.roleRoutes && priority) && !orderMode;
   const hiddenProfiles = kit?.disabledUpstreamProfiles ?? [];
+  const toggleBusy = Boolean(
+    loading ||
+      reorder.active ||
+      hiddenRestore?.publish.isRunning ||
+      hiddenRestore?.publish.isActive,
+  );
+  const { personal } = collectUnifiedProfiles(kit, profiles);
+  const showTwoTierSections = Boolean(
+    hiddenRestore?.toggleProfile ||
+      personal.length > 0 ||
+      (kit?.disabledProfiles?.length ?? 0) > 0 ||
+      (kit?.unmanagedProfiles?.length ?? 0) > 0,
+  );
 
   return (
     <View style={{ gap: 14 }}>
@@ -245,22 +334,60 @@ export function RolesView({
           actions={<ActionButton label={t("common.retry")} variant="primary" size="sm" onPress={onRetryLoad} colors={colors} />}
         />
       ) : workbench && kit && priority ? (
-        <RolePriorities
-          t={t}
-          colors={colors}
-          compact={compact}
-          canvasWidth={canvasWidth}
-          kit={kit}
-          reorder={reorder}
-          profiles={profiles}
-          fleetCatalog={fleetCatalog}
-          hostModels={hostModels}
-          hiddenRestore={hiddenRestore}
-          writable={writable}
-          syncableTargetsCount={syncableTargetsCount}
-          onOpenEditRole={onOpenEditRole}
-          onOpenCreateRole={onOpenCreateRole}
-        />
+        <>
+          {showTwoTierSections && (
+            <PersonalAgentsSection
+              kit={kit}
+              activeProfiles={profiles}
+              hostModels={hostModels}
+              writable={writable}
+              busy={toggleBusy}
+              compact={compact}
+              colors={colors}
+              t={t}
+              onOpenCreatePersonalAgent={onOpenCreatePersonalAgent ?? onOpenCreateRole}
+              onOpenEditRole={onOpenEditRole}
+              onDuplicateRole={onDuplicateRole}
+              onToggleProfile={
+                hiddenRestore?.toggleProfile
+                  ? (prof, origin, next) => void hiddenRestore.toggleProfile(prof, origin, next)
+                  : undefined
+              }
+              onImportProfile={
+                hiddenRestore?.importProfile
+                  ? (prof) => void hiddenRestore.importProfile(prof)
+                  : undefined
+              }
+            />
+          )}
+          <RolePriorities
+            t={t}
+            colors={colors}
+            compact={compact}
+            canvasWidth={canvasWidth}
+            kit={kit}
+            reorder={reorder}
+            profiles={profiles}
+            fleetCatalog={fleetCatalog}
+            hostModels={hostModels}
+            hiddenRestore={hiddenRestore}
+            writable={writable}
+            syncableTargetsCount={syncableTargetsCount}
+            onOpenEditRole={onOpenEditRole}
+            onOpenCreateRole={onOpenCreateRole}
+          />
+          <SkillWorkflowsSection
+            kit={kit}
+            writable={writable}
+            busy={toggleBusy}
+            hiddenRestore={hiddenRestore}
+            reorder={reorder}
+            locale={uiLocale}
+            compact={compact}
+            colors={colors}
+            t={t}
+          />
+        </>
       ) : (
         <>
           <ClassicRolesHeader
@@ -272,22 +399,80 @@ export function RolesView({
           {revalidating && !loading && (
             <StatusIndicator text={t("common.syncingLatest")} tone="accent" quietText colors={colors} />
           )}
-          <ClassicRoleList
-            t={t} colors={colors} compact={compact} orderMode={orderMode}
-            orderedProfiles={reorder.orderedProfiles} profiles={profiles} kit={kit}
-            hostModels={hostModels} fleetCatalog={fleetCatalog} writable={writable}
-            reorder={reorder} onOpenEditRole={onOpenEditRole} onDuplicateRole={onDuplicateRole}
-          />
-          {!orderMode && (
-            <HiddenUpstreamRolesSection
-              t={t}
-              colors={colors}
-              compact={compact}
-              writable={writable}
-              syncableTargetsCount={syncableTargetsCount}
-              hiddenRestore={hiddenRestore}
-              hiddenProfiles={hiddenProfiles}
+          {!orderMode && showTwoTierSections ? (
+            <>
+              <PersonalAgentsSection
+                kit={kit}
+                activeProfiles={profiles}
+                hostModels={hostModels}
+                writable={writable}
+                busy={toggleBusy}
+                compact={compact}
+                colors={colors}
+                t={t}
+                onOpenCreatePersonalAgent={onOpenCreatePersonalAgent ?? onOpenCreateRole}
+                onOpenEditRole={onOpenEditRole}
+                onDuplicateRole={onDuplicateRole}
+                onToggleProfile={
+                  hiddenRestore?.toggleProfile
+                    ? (prof, origin, next) => void hiddenRestore.toggleProfile(prof, origin, next)
+                    : undefined
+                }
+                onImportProfile={
+                  hiddenRestore?.importProfile
+                    ? (prof) => void hiddenRestore.importProfile(prof)
+                    : undefined
+                }
+              />
+              <ModelPresetsSection
+                kit={kit}
+                activeProfiles={profiles}
+                hostModels={hostModels}
+                writable={writable}
+                busy={toggleBusy}
+                compact={compact}
+                colors={colors}
+                t={t}
+                onOpenEditRole={onOpenEditRole}
+                onDuplicateRole={onDuplicateRole}
+                onToggleProfile={
+                  hiddenRestore?.toggleProfile
+                    ? (prof, origin, next) => void hiddenRestore.toggleProfile(prof, origin, next)
+                    : undefined
+                }
+              />
+            </>
+          ) : (
+            <ClassicRoleList
+              t={t} colors={colors} compact={compact} orderMode={orderMode}
+              orderedProfiles={reorder.orderedProfiles} profiles={profiles} kit={kit}
+              hostModels={hostModels} fleetCatalog={fleetCatalog} writable={writable}
+              reorder={reorder} onOpenEditRole={onOpenEditRole} onDuplicateRole={onDuplicateRole}
             />
+          )}
+          {!orderMode && (
+            <>
+              <SkillWorkflowsSection
+                kit={kit}
+                writable={writable}
+                busy={toggleBusy}
+                hiddenRestore={hiddenRestore}
+                reorder={reorder}
+                locale={uiLocale}
+                compact={compact}
+                colors={colors}
+                t={t}
+              />
+              <HiddenUpstreamRolesSection
+                t={t}
+                colors={colors}
+                compact={compact}
+                writable={writable}
+                syncableTargetsCount={syncableTargetsCount}
+                hiddenRestore={hiddenRestore}
+                hiddenProfiles={hiddenProfiles}
+              />
+            </>
           )}
         </>
       )}

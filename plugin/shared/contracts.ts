@@ -4,6 +4,7 @@ import { ObservationRecordSchema, sanitizeObservationRecord } from "./contracts-
 import {
   contractIdSchema,
   SharedProfileSchema,
+  normalizeSystemPrompt,
   ExtendsLocaleSchema,
   ExtendsConfigSchema,
   UpstreamLayerInfoSchema,
@@ -16,6 +17,16 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { GIT_BRANCH_INVALID_RE, validateExtendsRepositoryUrl } from "./settings.ts";
 
+import { SkillWorkflowSchema } from "./skill-workflow.ts";
+export { SkillWorkflowSchema, parseSkillWorkflow, pickWorkflowText } from "./skill-workflow.ts";
+export type {
+  SkillWorkflow,
+  SkillWorkflowRole,
+  SkillWorkflowMode,
+  SkillWorkflowStage,
+  LocalizedWorkflowText,
+} from "./skill-workflow.ts";
+export { normalizeSystemPrompt, MAX_SYSTEM_PROMPT_CHARS } from "./contracts-push-shared.ts";
 export { ObservationRecordSchema, sanitizeObservationRecord } from "./contracts-observation.ts";
 export type { ObservationRecord } from "./contracts-observation.ts";
 export {
@@ -73,21 +84,38 @@ export const DisabledUpstreamProfileSchema = z
     model: z.string(),
     modeId: z.string().optional(),
     thinkingOptionId: z.string().nullable().optional(),
-    notes: z.string().optional(),
+    systemPrompt: z.string().optional(),
     missingFromUpstream: z.boolean().optional(),
   })
   .passthrough();
 export type DisabledUpstreamProfile = z.infer<typeof DisabledUpstreamProfileSchema>;
 
+export const DisabledProfileItemSchema = SharedProfileSchema.extend({
+  name: z.string(),
+  origin: KitItemOriginSchema.optional(),
+});
+export type DisabledProfileItem = z.infer<typeof DisabledProfileItemSchema>;
+
 export const DisabledUpstreamSkillSchema = z
   .object({
     name: z.string(),
+    skillMd: z.string().optional(),
     description: z.string().optional(),
     companionFiles: z.array(z.string()).default([]),
     missingFromUpstream: z.boolean().optional(),
   })
   .passthrough();
 export type DisabledUpstreamSkill = z.infer<typeof DisabledUpstreamSkillSchema>;
+
+export const DisabledSkillItemSchema = z.object({
+  name: z.string(),
+  skillMd: z.string(),
+  description: z.string().optional(),
+  companionFiles: z.array(z.string()).default([]),
+  sizeBytes: z.number().int().nonnegative(),
+  origin: KitItemOriginSchema.optional(),
+});
+export type DisabledSkillItem = z.infer<typeof DisabledSkillItemSchema>;
 
 export const KitReadOnlyCodeSchema = z.enum([
   "PROTECTED_BRANCH",
@@ -194,7 +222,7 @@ function sanitizeJsonValue(value: unknown, depth = 0): unknown {
   throw Error("Unsupported value in profile");
 }
 
-export function sanitizeKitProfile(input: unknown): KitProfile & { name: string } {
+export function sanitizeKitProfile(input: unknown): KitProfile & { name: string; modeId?: string } {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("Profile must be an object");
   const cleaned = sanitizeJsonValue(input, 0) as Record<string, unknown>;
   const req = (key: string, maxLen: number): string => {
@@ -212,7 +240,7 @@ export function sanitizeKitProfile(input: unknown): KitProfile & { name: string 
   const provider = req("provider", 128);
   const model = req("model", 256);
 
-  const out: KitProfile & { name: string } = { id: pid, name, provider, model };
+  const out: KitProfile & { name: string; modeId?: string } = { id: pid, name, provider, model };
   for (const [k, v] of Object.entries(cleaned)) {
     if (k === "id" || k === "name" || k === "provider" || k === "model") continue;
     if (k === "modeId") {
@@ -230,12 +258,15 @@ export function sanitizeKitProfile(input: unknown): KitProfile & { name: string 
       if (t.length > 128) throw Error("Profile thinkingOptionId exceeds 128 characters");
       out.thinkingOptionId = t;
     } else if (k === "notes") {
-      if (v === null || v === undefined) continue;
-      if (typeof v !== "string") throw Error("Profile notes must be a string");
-      if (v.length > 16384) throw Error("Profile notes exceeds 16384 characters");
-      const normalized = v.replace(/\r\n?/g, "\n");
-      if (!normalized.trim()) continue;
-      out.notes = normalized;
+      // Legacy notes field is retired in favor of native systemPrompt.
+      continue;
+    } else if (k === "systemPrompt") {
+      const prompt = normalizeSystemPrompt(v);
+      if (prompt !== undefined) out.systemPrompt = prompt;
+    } else if (k === "enabled") {
+      if (v === null || v === undefined || v === true) continue;
+      if (v !== false) throw Error("Profile enabled must be a boolean");
+      out.enabled = false;
     } else {
       out[k] = v;
     }
@@ -283,8 +314,12 @@ export const HubKitGetOutputSchema = z
     skills: z.array(KitSkillItemSchema),
     extends: ExtendsConfigSchema.nullable().optional(),
     upstream: UpstreamLayerInfoSchema.nullable().optional(),
+    disabledProfiles: z.array(DisabledProfileItemSchema).optional(),
+    disabledSkills: z.array(DisabledSkillItemSchema).optional(),
     disabledUpstreamProfiles: z.array(DisabledUpstreamProfileSchema).optional(),
     disabledUpstreamSkills: z.array(DisabledUpstreamSkillSchema).optional(),
+    skillWorkflows: z.record(z.string(), SkillWorkflowSchema).optional(),
+    unmanagedProfiles: z.array(SharedProfileSchema).optional(),
     writable: z.boolean(),
     writableStatus: KitWritableStatusSchema.optional(),
     fromCache: z.boolean().optional(),
@@ -377,6 +412,7 @@ export const HubKitPublishInputSchema = z
     upsertedSkills: z.array(UpsertedSkillInputSchema).max(30).default([]),
     deletedSkills: z.array(z.string().regex(SKILL_SLUG_RE, "Invalid deleted skill slug")).max(30).default([]),
     resetSkills: z.array(z.string().regex(SKILL_SLUG_RE, "Invalid reset skill slug")).max(30).optional(),
+    disabledSkills: z.array(z.string().regex(SKILL_SLUG_RE, "Invalid disabled skill slug")).max(30).optional(),
     disabledUpstreamProfiles: z
       .array(z.string().regex(PROFILE_ID_RE, "Invalid disabled upstream profile id"))
       .max(50)
@@ -447,6 +483,7 @@ export const HubKitPublishInputSchema = z
     const deletedProfileIds = checkUniqueStrings(data.deletedProfiles, "deletedProfiles");
     checkUniqueStrings(data.resetProfiles, "resetProfiles");
     checkUniqueStrings(data.profileOrder, "profileOrder");
+    checkUniqueStrings(data.disabledSkills, "disabledSkills");
     checkUniqueStrings(data.disabledUpstreamProfiles, "disabledUpstreamProfiles");
     checkUniqueStrings(data.disabledUpstreamSkills, "disabledUpstreamSkills");
 

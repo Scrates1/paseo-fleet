@@ -87,7 +87,8 @@ test('createNewSkillTemplate, countLines, formatBytes, normalizeSkillMarkdown, a
     model: ' gpt-5.4-mini ',
     modeId: '   ',
     thinkingOptionId: null,
-    notes: 'line1\r\nline2',
+    notes: 'legacy notes dropped',
+    systemPrompt: '  line1\r\nline2  ',
     featureValues: { nested: { flag: true } },
     fallbackModels: ['gpt-5.3-mini'],
   };
@@ -97,7 +98,7 @@ test('createNewSkillTemplate, countLines, formatBytes, normalizeSkillMarkdown, a
     name: 'Role A',
     provider: 'codex',
     model: 'gpt-5.4-mini',
-    notes: 'line1\nline2',
+    systemPrompt: 'line1\nline2',
     featureValues: { nested: { flag: true } },
     fallbackModels: ['gpt-5.3-mini'],
   });
@@ -174,7 +175,7 @@ test('computeKitDiff, generateDefaultCommitMessage, and formatCopyableDraft cove
         model: 'gpt-5.4',
         modeId: 'auto-review',
         thinkingOptionId: 'high',
-        notes: 'Coord notes',
+        systemPrompt: 'Coord prompt',
         featureValues: { a: 1 },
       },
       {
@@ -225,7 +226,7 @@ test('computeKitDiff, generateDefaultCommitMessage, and formatCopyableDraft cove
     model: 'gpt-5.5',
     thinkingOptionId: 'xhigh',
     modeId: 'full-access',
-    notes: 'Updated notes',
+    systemPrompt: 'Updated prompt',
   };
   edited.profiles = [
     edited.profiles[0],

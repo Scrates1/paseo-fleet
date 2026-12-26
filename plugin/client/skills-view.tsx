@@ -2,15 +2,24 @@ import React from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import type { HubKitGetOutput, KitSkillItem } from "../shared/contracts.ts";
+import type {
+  DisabledSkillItem,
+  DisabledUpstreamSkill,
+  HubKitGetOutput,
+  KitItemOrigin,
+  KitSkillItem,
+} from "../shared/contracts.ts";
 import { shortRepo, shortSha, type HostViewModel } from "./fleet-model.ts";
 import { resolveReadOnlyMessage, useFleetTranslation, type UpstreamLocale } from "./i18n.ts";
+import type { TranslateFn } from "./i18n-resources.ts";
 import { countLines, formatBytes, parseSkillFrontmatter } from "./kit-model.ts";
 import type { RemoteKitUpdateNotice } from "./kit-store.ts";
 import { PublishProgressPanel } from "./publish-progress-panel.tsx";
+import { SkillWorkflowCard } from "./skill-workflow-card.tsx";
 import type { HiddenUpstreamController } from "./use-hidden-upstream.ts";
 import {
   ActionButton,
+  CompactSwitch,
   HairlineList,
   InlineBanner,
   ListRow,
@@ -45,10 +54,404 @@ export interface SkillsViewProps {
   onReloadKit?: () => Promise<boolean>;
 }
 
+interface UnifiedSkillEntry {
+  name: string;
+  skillMd: string;
+  companionFiles: string[];
+  sizeBytes: number;
+  origin?: KitItemOrigin;
+  enabled: boolean;
+}
+
+function buildUnifiedSkills(
+  skills: readonly KitSkillItem[],
+  disabledSkills: readonly DisabledSkillItem[],
+): UnifiedSkillEntry[] {
+  const out: UnifiedSkillEntry[] = skills.map((s) => ({ ...s, enabled: true }));
+  for (const d of disabledSkills) {
+    out.push({
+      name: d.name,
+      skillMd: d.skillMd,
+      companionFiles: d.companionFiles,
+      sizeBytes: d.sizeBytes,
+      origin: d.origin,
+      enabled: false,
+    });
+  }
+  return out;
+}
+
+function SkillsMainList(props: {
+  unifiedSkills: readonly UnifiedSkillEntry[];
+  activeSkillCount: number;
+  kit: HubKitGetOutput | null;
+  hasUpstream: boolean;
+  writable: boolean;
+  toggleBusy: boolean;
+  managedOnlineCount: number;
+  inspectedOnlineCount: number;
+  syncedMountedCount: number;
+  hiddenRestore?: HiddenUpstreamController;
+  uiLocale: UpstreamLocale;
+  compact: boolean;
+  colors: PluginTheme["colors"];
+  t: TranslateFn;
+  onOpenEditSkill: (skillName: string) => void;
+}) {
+  const {
+    unifiedSkills,
+    activeSkillCount,
+    kit,
+    hasUpstream,
+    writable,
+    toggleBusy,
+    managedOnlineCount,
+    inspectedOnlineCount,
+    syncedMountedCount,
+    hiddenRestore,
+    uiLocale,
+    compact,
+    colors,
+    t,
+    onOpenEditSkill,
+  } = props;
+
+  return (
+    <HairlineList
+      colors={colors}
+      emptyState={
+        unifiedSkills.length === 0 ? (
+          <View style={{ padding: 24, alignItems: "center" }}>
+            <Text style={{ fontSize: 13, color: colors.foregroundMuted }}>
+              {t("skills.emptyListText")}
+            </Text>
+          </View>
+        ) : undefined
+      }
+    >
+      {unifiedSkills.map((skill, index) => {
+        const parsed = parseSkillFrontmatter(skill.skillMd);
+        const wf = kit?.skillWorkflows?.[skill.name];
+        const flowOpen = Boolean(hiddenRestore?.expandedWorkflows?.[skill.name]);
+        const metaParts = [
+          t("skills.lineCount", { count: countLines(skill.skillMd) }),
+          formatBytes(skill.sizeBytes),
+          ...(skill.companionFiles.length > 0
+            ? [t("skills.companionFilesMeta", { count: skill.companionFiles.length })]
+            : []),
+        ];
+        const metaText = metaParts.join(t("common.dotSeparator"));
+        const provenanceTag = !skill.enabled
+          ? { text: t("personalAgents.disabledTag"), tone: "neutral" as const }
+          : provenanceTagForOrigin(skill.origin, hasUpstream, t);
+        const mountStatus =
+          skill.enabled && managedOnlineCount > 0 && inspectedOnlineCount > 0 ? (
+            <StatusIndicator
+              text={
+                syncedMountedCount === 0
+                  ? t("roles.fleetSummary.pendingSync")
+                  : syncedMountedCount >= managedOnlineCount
+                    ? t("skills.allReadyCount", { count: syncedMountedCount })
+                    : t("skills.partialReadyCount", {
+                        ready: syncedMountedCount,
+                        total: managedOnlineCount,
+                      })
+              }
+              tone={syncedMountedCount >= managedOnlineCount ? "success" : "warning"}
+              quietText={syncedMountedCount >= managedOnlineCount}
+              colors={colors}
+            />
+          ) : null;
+        const disableTurnOff = skill.enabled && activeSkillCount <= 1;
+
+        return (
+          <View key={skill.name}>
+            <ListRow
+              index={index}
+              title={skill.name}
+              tag={provenanceTag}
+              subtitle={
+                parsed.description
+                  ? `${parsed.description}${t("common.dotSeparator")}${metaText}`
+                  : metaText
+              }
+              subtitleLines={2}
+              rightMeta={
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                  {mountStatus}
+                  <Text style={{ fontSize: 12, fontWeight: "500", color: colors.accent }}>
+                    {writable ? t("common.edit") : t("common.view")}
+                  </Text>
+                </View>
+              }
+              rightAction={
+                Boolean(hiddenRestore?.toggleSkill) || Boolean(wf) ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    {wf && hiddenRestore?.toggleWorkflowExpanded ? (
+                      <ActionButton
+                        label={
+                          flowOpen
+                            ? t("workflow.hideFlowBtn")
+                            : t("workflow.viewFlowBtn", { count: wf.roles.length })
+                        }
+                        testActionLabel={t("workflow.viewFlowA11y", { name: skill.name })}
+                        variant="secondary"
+                        size="sm"
+                        onPress={() => hiddenRestore.toggleWorkflowExpanded(skill.name)}
+                        colors={colors}
+                      />
+                    ) : null}
+                    {hiddenRestore?.toggleSkill ? (
+                      <CompactSwitch
+                        value={skill.enabled}
+                        caption={skill.enabled ? t("common.enabled") : t("common.disabled")}
+                        disabled={!writable || toggleBusy || disableTurnOff}
+                        accessibilityLabel={t("personalAgents.toggleSkillA11y", { name: skill.name })}
+                        onValueChange={(next) =>
+                          void hiddenRestore.toggleSkill(skill.name, skill.origin, next)
+                        }
+                        colors={colors}
+                      />
+                    ) : null}
+                  </View>
+                ) : undefined
+              }
+              showChevron
+              accessibilityLabel={
+                writable
+                  ? t("skills.editSkillA11y", { name: skill.name })
+                  : t("skills.viewSkillA11y", { name: skill.name })
+              }
+              onPress={() => onOpenEditSkill(skill.name)}
+              compact={compact}
+              colors={colors}
+            />
+            {wf && flowOpen ? (
+              <View style={{ padding: 12, borderTopWidth: 1, borderTopColor: colors.border }}>
+                <SkillWorkflowCard
+                  skillName={skill.name}
+                  workflow={wf}
+                  skillEnabled={skill.enabled}
+                  selectedModeId={hiddenRestore?.workflowModes?.[skill.name]}
+                  onSelectMode={
+                    hiddenRestore ? (mId) => hiddenRestore.setWorkflowMode(skill.name, mId) : undefined
+                  }
+                  locale={uiLocale}
+                  compact={compact}
+                  colors={colors}
+                  t={t}
+                />
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+    </HairlineList>
+  );
+}
+
+function HiddenUpstreamSkillsList(props: {
+  hiddenSkills: readonly DisabledUpstreamSkill[];
+  kit: HubKitGetOutput | null;
+  writable: boolean;
+  toggleBusy: boolean;
+  syncableTargetsCount: number;
+  hiddenRestore?: HiddenUpstreamController;
+  uiLocale: UpstreamLocale;
+  compact: boolean;
+  colors: PluginTheme["colors"];
+  t: TranslateFn;
+  onOpenEditSkill: (skillName: string) => void;
+}) {
+  const {
+    hiddenSkills,
+    kit,
+    writable,
+    toggleBusy,
+    syncableTargetsCount,
+    hiddenRestore,
+    uiLocale,
+    compact,
+    colors,
+    t,
+    onOpenEditSkill,
+  } = props;
+  if (hiddenSkills.length === 0) return null;
+  const confirmingHiddenSkill = hiddenRestore?.confirmSkillName
+    ? hiddenSkills.find((s) => s.name === hiddenRestore.confirmSkillName) ?? null
+    : null;
+
+  return (
+    <View style={{ gap: 8 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: Boolean(hiddenRestore?.skillsExpanded) }}
+        onPress={() => hiddenRestore?.toggleSkillsExpanded()}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          paddingVertical: 4,
+          alignSelf: "flex-start",
+        }}
+      >
+        <Icon
+          name={hiddenRestore?.skillsExpanded ? "ChevronDown" : "ChevronRight"}
+          size={13}
+          color={colors.foregroundMuted}
+        />
+        <Text style={{ fontSize: 12, fontWeight: "600", color: colors.foregroundMuted }}>
+          {t("provenance.hiddenSkillsSection", { count: hiddenSkills.length })}
+        </Text>
+      </Pressable>
+
+      {hiddenRestore?.skillsExpanded &&
+        !(hiddenRestore.publish.isActive && hiddenRestore.activeKind === "skill") && (
+          <View style={{ gap: 10 }}>
+            {confirmingHiddenSkill && writable && (
+              <InlineBanner
+                tone="accent"
+                title={t("provenance.restoreConfirmTitle", { name: confirmingHiddenSkill.name })}
+                message={t("provenance.restoreConfirmBody")}
+                colors={colors}
+                actions={
+                  <>
+                    <ActionButton
+                      label={t("common.cancel")}
+                      variant="secondary"
+                      size="sm"
+                      onPress={() => hiddenRestore.setConfirmSkillName(null)}
+                      colors={colors}
+                    />
+                    {syncableTargetsCount > 0 && (
+                      <ActionButton
+                        label={t("provenance.restoreInRepoOnly")}
+                        variant="secondary"
+                        size="sm"
+                        onPress={() => void hiddenRestore.restoreSkill(confirmingHiddenSkill.name, false)}
+                        colors={colors}
+                      />
+                    )}
+                    <ActionButton
+                      label={
+                        syncableTargetsCount > 0
+                          ? t("provenance.restoreAndSync", { count: syncableTargetsCount })
+                          : t("provenance.restore")
+                      }
+                      variant="primary"
+                      size="sm"
+                      onPress={() =>
+                        void hiddenRestore.restoreSkill(
+                          confirmingHiddenSkill.name,
+                          syncableTargetsCount > 0,
+                        )
+                      }
+                      colors={colors}
+                    />
+                  </>
+                }
+              />
+            )}
+
+            <HairlineList colors={colors}>
+              {hiddenSkills.map((item, idx) => {
+                const wf = kit?.skillWorkflows?.[item.name];
+                const flowOpen = Boolean(hiddenRestore.expandedWorkflows?.[item.name]);
+                const subParts = [
+                  ...(item.description ? [item.description] : []),
+                  ...(item.companionFiles.length > 0
+                    ? [t("skills.companionFilesMeta", { count: item.companionFiles.length })]
+                    : []),
+                ];
+                return (
+                  <View key={item.name}>
+                    <ListRow
+                      index={idx}
+                      title={item.name}
+                      tag={{
+                        text: item.missingFromUpstream
+                          ? t("provenance.hiddenMissingUpstream")
+                          : t("provenance.hidden"),
+                        tone: "neutral",
+                      }}
+                      subtitle={subParts.join(t("common.dotSeparator")) || undefined}
+                      onPress={item.skillMd ? () => onOpenEditSkill(item.name) : undefined}
+                      showChevron={Boolean(item.skillMd)}
+                      rightAction={
+                        writable || Boolean(wf) ? (
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                            {wf && Boolean(hiddenRestore.toggleWorkflowExpanded) ? (
+                              <ActionButton
+                                label={
+                                  flowOpen
+                                    ? t("workflow.hideFlowBtn")
+                                    : t("workflow.viewFlowBtn", { count: wf.roles.length })
+                                }
+                                testActionLabel={t("workflow.viewFlowA11y", { name: item.name })}
+                                variant="secondary"
+                                size="sm"
+                                onPress={() => hiddenRestore.toggleWorkflowExpanded(item.name)}
+                                colors={colors}
+                              />
+                            ) : null}
+                            {writable && Boolean(hiddenRestore.toggleSkill) && !item.missingFromUpstream ? (
+                              <CompactSwitch
+                                value={false}
+                                caption={t("common.disabled")}
+                                disabled={toggleBusy}
+                                accessibilityLabel={t("personalAgents.toggleSkillA11y", {
+                                  name: item.name,
+                                })}
+                                onValueChange={(next) =>
+                                  void hiddenRestore.toggleSkill(item.name, "upstream", next)
+                                }
+                                colors={colors}
+                              />
+                            ) : null}
+                            {writable ? (
+                              <ActionButton
+                                label={t("provenance.restore")}
+                                variant="secondary"
+                                size="sm"
+                                disabled={hiddenRestore.publish.isRunning}
+                                onPress={() => hiddenRestore.setConfirmSkillName(item.name)}
+                                colors={colors}
+                              />
+                            ) : null}
+                          </View>
+                        ) : undefined
+                      }
+                      compact={compact}
+                      colors={colors}
+                    />
+                    {wf && flowOpen ? (
+                      <View style={{ padding: 12, borderTopWidth: 1, borderTopColor: colors.border }}>
+                        <SkillWorkflowCard
+                          skillName={item.name}
+                          workflow={wf}
+                          skillEnabled={false}
+                          selectedModeId={hiddenRestore.workflowModes?.[item.name]}
+                          onSelectMode={(mId) => hiddenRestore.setWorkflowMode(item.name, mId)}
+                          locale={uiLocale}
+                          compact={compact}
+                          colors={colors}
+                          t={t}
+                        />
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </HairlineList>
+          </View>
+        )}
+    </View>
+  );
+}
+
 /**
  * Stateless Skills List view (zero stateful hooks).
- * Displays provenance tags when upstream inheritance is active, truthful mount status,
- * Direct Read-Only Trial CTA, and collapsible Hidden Upstream Skills restoration.
+ * Supports 1-click enable/disable switches and inline multi-agent workflow diagram previews.
  */
 export function SkillsView({
   kit,
@@ -76,27 +479,20 @@ export function SkillsView({
   onDismissRemoteUpdate,
   onReloadKit,
 }: SkillsViewProps) {
-  const { t, upstreamLocale } = useFleetTranslation();
+  const { t, locale, upstreamLocale } = useFleetTranslation();
+  const uiLocale: UpstreamLocale = /^zh\b/i.test(locale) ? "zh-CN" : "en";
   const effectiveTrialLocale: UpstreamLocale =
     trialLocale ?? kit?.upstream?.locale ?? upstreamLocale;
   const trialLocaleOptions: ReadonlyArray<{ id: UpstreamLocale; label: string }> = [
     { id: "en", label: t("onboarding.trialLocaleEn") },
     { id: "zh-CN", label: t("onboarding.trialLocaleZh") },
   ];
-  const skillMetaByName = new Map<string, { description?: string; lines: number }>();
-  for (const skill of skills) {
-    const parsed = parseSkillFrontmatter(skill.skillMd);
-    skillMetaByName.set(skill.name, {
-      description: parsed.description,
-      lines: countLines(skill.skillMd),
-    });
-  }
+  const unifiedSkills = buildUnifiedSkills(skills, kit?.disabledSkills ?? []);
   const managedOnlineHosts = hostModels.filter(
     (m) => !m.excluded && m.online && m.host.hasRealServerId,
   );
   const managedOnlineCount = managedOnlineHosts.length;
   const inspectedOnlineCount = managedOnlineHosts.filter((m) => Boolean(m.live)).length;
-  // Truthful ready count: host MUST be confirmed on the latest target revision AND have skills mounted.
   const syncedMountedCount = managedOnlineHosts.filter(
     (m) => m.isConfirmedSynced && Boolean(m.live?.skillMounted),
   ).length;
@@ -108,9 +504,7 @@ export function SkillsView({
   const resolvedReadOnlyMsg = kit
     ? resolveReadOnlyMessage(kit.readOnlyCode, kit.readOnlyReason, t)
     : null;
-  const confirmingHiddenSkill = hiddenRestore?.confirmSkillName
-    ? hiddenSkills.find((s) => s.name === hiddenRestore.confirmSkillName) ?? null
-    : null;
+  const toggleBusy = Boolean(loading || hiddenRestore?.publish.isRunning || hiddenRestore?.publish.isActive);
 
   return (
     <View style={{ gap: 14 }}>
@@ -123,29 +517,16 @@ export function SkillsView({
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <Text
-            style={{
-              fontSize: 20,
-              lineHeight: 26,
-              fontWeight: "600",
-              color: colors.foreground,
-            }}
-          >
+          <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: "600", color: colors.foreground }}>
             {t("skills.title")}
           </Text>
           {revalidating && !loading && (
             <StatusIndicator text={t("common.syncingLatest")} tone="accent" quietText colors={colors} />
           )}
           {!loading && kit && !writable && isCheckingWritable && (
-            <StatusIndicator
-              text={t("common.checkingWriteAccess")}
-              tone="neutral"
-              quietText
-              colors={colors}
-            />
+            <StatusIndicator text={t("common.checkingWriteAccess")} tone="neutral" quietText colors={colors} />
           )}
         </View>
-
         {showCreateBtn && (
           <View style={{ alignSelf: compact ? "flex-start" : "auto" }}>
             <ActionButton
@@ -187,9 +568,7 @@ export function SkillsView({
                         <Pressable
                           key={opt.id}
                           accessibilityRole="button"
-                          accessibilityLabel={t("onboarding.trialLocaleSwitchA11y", {
-                            locale: opt.label,
-                          })}
+                          accessibilityLabel={t("onboarding.trialLocaleSwitchA11y", { locale: opt.label })}
                           accessibilityState={{ selected, disabled: trialLocaleBusy }}
                           disabled={trialLocaleBusy}
                           onPress={() => onSwitchTrialLocale(opt.id)}
@@ -244,20 +623,8 @@ export function SkillsView({
           colors={colors}
           actions={
             <>
-              <ActionButton
-                label={t("common.loadLatest")}
-                variant="primary"
-                size="sm"
-                onPress={onApplyRemoteUpdate}
-                colors={colors}
-              />
-              <ActionButton
-                label={t("common.ignore")}
-                variant="ghost"
-                size="sm"
-                onPress={onDismissRemoteUpdate}
-                colors={colors}
-              />
+              <ActionButton label={t("common.loadLatest")} variant="primary" size="sm" onPress={onApplyRemoteUpdate} colors={colors} />
+              <ActionButton label={t("common.ignore")} variant="ghost" size="sm" onPress={onDismissRemoteUpdate} colors={colors} />
             </>
           }
         />
@@ -286,97 +653,28 @@ export function SkillsView({
           title={t("skills.loadFailedTitle")}
           message={loadError}
           colors={colors}
-          actions={
-            <ActionButton
-              label={t("common.retry")}
-              variant="primary"
-              size="sm"
-              onPress={onRetryLoad}
-              colors={colors}
-            />
-          }
+          actions={<ActionButton label={t("common.retry")} variant="primary" size="sm" onPress={onRetryLoad} colors={colors} />}
         />
       ) : (
         <>
-          <HairlineList
+          <SkillsMainList
+            unifiedSkills={unifiedSkills}
+            activeSkillCount={skills.length}
+            kit={kit}
+            hasUpstream={hasUpstream}
+            writable={writable}
+            toggleBusy={toggleBusy}
+            managedOnlineCount={managedOnlineCount}
+            inspectedOnlineCount={inspectedOnlineCount}
+            syncedMountedCount={syncedMountedCount}
+            hiddenRestore={hiddenRestore}
+            uiLocale={uiLocale}
+            compact={compact}
             colors={colors}
-            emptyState={
-              skills.length === 0 ? (
-                <View style={{ padding: 24, alignItems: "center" }}>
-                  <Text style={{ fontSize: 13, color: colors.foregroundMuted }}>
-                    {t("skills.emptyListText")}
-                  </Text>
-                </View>
-              ) : undefined
-            }
-          >
-            {skills.map((skill, index) => {
-              const skillMeta = skillMetaByName.get(skill.name);
-              const metaParts = [
-                t("skills.lineCount", { count: skillMeta?.lines ?? countLines(skill.skillMd) }),
-                formatBytes(skill.sizeBytes),
-              ];
-              if (skill.companionFiles.length > 0) {
-                metaParts.push(
-                  t("skills.companionFilesMeta", { count: skill.companionFiles.length }),
-                );
-              }
-              const metaText = metaParts.join(t("common.dotSeparator"));
-              const provenanceTag = provenanceTagForOrigin(skill.origin, hasUpstream, t);
-              const mountStatus =
-                managedOnlineCount > 0 && inspectedOnlineCount > 0 ? (
-                  <StatusIndicator
-                    text={
-                      syncedMountedCount === 0
-                        ? t("roles.fleetSummary.pendingSync")
-                        : syncedMountedCount >= managedOnlineCount
-                          ? t("skills.allReadyCount", { count: syncedMountedCount })
-                          : t("skills.partialReadyCount", {
-                              ready: syncedMountedCount,
-                              total: managedOnlineCount,
-                            })
-                    }
-                    tone={syncedMountedCount >= managedOnlineCount ? "success" : "warning"}
-                    quietText={syncedMountedCount >= managedOnlineCount}
-                    colors={colors}
-                  />
-                ) : null;
+            t={t}
+            onOpenEditSkill={onOpenEditSkill}
+          />
 
-              return (
-                <ListRow
-                  key={skill.name}
-                  index={index}
-                  title={skill.name}
-                  tag={provenanceTag}
-                  subtitle={
-                    skillMeta?.description
-                      ? `${skillMeta.description}${t("common.dotSeparator")}${metaText}`
-                      : metaText
-                  }
-                  subtitleLines={2}
-                  rightMeta={
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                      {mountStatus}
-                      <Text style={{ fontSize: 12, fontWeight: "500", color: colors.accent }}>
-                        {writable ? t("common.edit") : t("common.view")}
-                      </Text>
-                    </View>
-                  }
-                  showChevron
-                  accessibilityLabel={
-                    writable
-                      ? t("skills.editSkillA11y", { name: skill.name })
-                      : t("skills.viewSkillA11y", { name: skill.name })
-                  }
-                  onPress={() => onOpenEditSkill(skill.name)}
-                  compact={compact}
-                  colors={colors}
-                />
-              );
-            })}
-          </HairlineList>
-
-          {/* P0-4: Keep hidden-skill restore PublishProgressPanel mounted even when last hidden skill is restored (count 1 -> 0) */}
           {hiddenRestore?.publish.isActive && hiddenRestore.activeKind === "skill" && (
             <PublishProgressPanel
               state={hiddenRestore.publish.state}
@@ -395,8 +693,7 @@ export function SkillsView({
                   : undefined
               }
               onBackToEdit={
-                !hiddenRestore.publish.state.withGit ||
-                hiddenRestore.publish.state.gitStatus === "error"
+                !hiddenRestore.publish.state.withGit || hiddenRestore.publish.state.gitStatus === "error"
                   ? () => hiddenRestore.dismiss()
                   : undefined
               }
@@ -405,131 +702,19 @@ export function SkillsView({
             />
           )}
 
-          {/* Collapsible Hidden Upstream Skills Section */}
-          {hiddenSkills.length > 0 && (
-            <View style={{ gap: 8 }}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: Boolean(hiddenRestore?.skillsExpanded) }}
-                onPress={() => hiddenRestore?.toggleSkillsExpanded()}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                  paddingVertical: 4,
-                  alignSelf: "flex-start",
-                }}
-              >
-                <Icon
-                  name={hiddenRestore?.skillsExpanded ? "ChevronDown" : "ChevronRight"}
-                  size={13}
-                  color={colors.foregroundMuted}
-                />
-                <Text style={{ fontSize: 12, fontWeight: "600", color: colors.foregroundMuted }}>
-                  {t("provenance.hiddenSkillsSection", { count: hiddenSkills.length })}
-                </Text>
-              </Pressable>
-
-              {hiddenRestore?.skillsExpanded &&
-                !(hiddenRestore.publish.isActive && hiddenRestore.activeKind === "skill") && (
-                  <View style={{ gap: 10 }}>
-                    {confirmingHiddenSkill && writable && (
-                      <InlineBanner
-                        tone="accent"
-                        title={t("provenance.restoreConfirmTitle", {
-                          name: confirmingHiddenSkill.name,
-                        })}
-                        message={t("provenance.restoreConfirmBody")}
-                        colors={colors}
-                        actions={
-                          <>
-                            <ActionButton
-                              label={t("common.cancel")}
-                              variant="secondary"
-                              size="sm"
-                              onPress={() => hiddenRestore.setConfirmSkillName(null)}
-                              colors={colors}
-                            />
-                            {syncableTargetsCount > 0 && (
-                              <ActionButton
-                                label={t("provenance.restoreInRepoOnly")}
-                                variant="secondary"
-                                size="sm"
-                                onPress={() =>
-                                  void hiddenRestore.restoreSkill(
-                                    confirmingHiddenSkill.name,
-                                    false,
-                                  )
-                                }
-                                colors={colors}
-                              />
-                            )}
-                            <ActionButton
-                              label={
-                                syncableTargetsCount > 0
-                                  ? t("provenance.restoreAndSync", {
-                                      count: syncableTargetsCount,
-                                    })
-                                  : t("provenance.restore")
-                              }
-                              variant="primary"
-                              size="sm"
-                              onPress={() =>
-                                void hiddenRestore.restoreSkill(
-                                  confirmingHiddenSkill.name,
-                                  syncableTargetsCount > 0,
-                                )
-                              }
-                              colors={colors}
-                            />
-                          </>
-                        }
-                      />
-                    )}
-
-                    <HairlineList colors={colors}>
-                      {hiddenSkills.map((item, idx) => {
-                        const subParts: string[] = [];
-                        if (item.description) subParts.push(item.description);
-                        if (item.companionFiles.length > 0) {
-                          subParts.push(
-                            t("skills.companionFilesMeta", { count: item.companionFiles.length }),
-                          );
-                        }
-                        return (
-                          <ListRow
-                            key={item.name}
-                            index={idx}
-                            title={item.name}
-                            tag={{
-                              text: item.missingFromUpstream
-                                ? t("provenance.hiddenMissingUpstream")
-                                : t("provenance.hidden"),
-                              tone: "neutral",
-                            }}
-                            subtitle={subParts.join(t("common.dotSeparator")) || undefined}
-                            rightAction={
-                              writable && hiddenRestore ? (
-                                <ActionButton
-                                  label={t("provenance.restore")}
-                                  variant="secondary"
-                                  size="sm"
-                                  disabled={hiddenRestore.publish.isRunning}
-                                  onPress={() => hiddenRestore.setConfirmSkillName(item.name)}
-                                  colors={colors}
-                                />
-                              ) : undefined
-                            }
-                            compact={compact}
-                            colors={colors}
-                          />
-                        );
-                      })}
-                    </HairlineList>
-                  </View>
-                )}
-            </View>
-          )}
+          <HiddenUpstreamSkillsList
+            hiddenSkills={hiddenSkills}
+            kit={kit}
+            writable={writable}
+            toggleBusy={toggleBusy}
+            syncableTargetsCount={syncableTargetsCount}
+            hiddenRestore={hiddenRestore}
+            uiLocale={uiLocale}
+            compact={compact}
+            colors={colors}
+            t={t}
+            onOpenEditSkill={onOpenEditSkill}
+          />
         </>
       )}
     </View>

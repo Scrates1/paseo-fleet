@@ -48,12 +48,21 @@ function materializeInheritedSkills({
 
 export function applySkillOverlay(edits: ValidatedPublishOptions, layers: PublishLayers, skillsRoot: string) {
   const { nextExtends, prevExtends, nextUpstreamResult, prevPrivateLayer, prevUpstreamResult } = layers;
-  const { upsertedSkills, disabledUpstreamSkills, materializeOnDisconnect, resetSkills, deletedSkills, profiles } =
-    edits;
+  const {
+    upsertedSkills,
+    disabledSkills,
+    disabledUpstreamSkills,
+    materializeOnDisconnect,
+    resetSkills,
+    deletedSkills,
+    profiles,
+  } = edits;
+  const prevDisabledPrivateSkills = prevPrivateLayer?.disabledSkills ?? [];
   const prevDisabledSkills = prevPrivateLayer?.disabledUpstreamSkills ?? [];
   let preservedPrompt = prevPrivateLayer?.appendSystemPrompt;
   let preservedSkillTargets = prevPrivateLayer?.skillTargets;
   // Step 3b: Apply skill mutations (with CoW companion preservation & disconnect materialization).
+  const workingDisabledPrivateSkills = new Set<string>(disabledSkills ?? prevDisabledPrivateSkills);
   const workingDisabledSkills = new Set<string>(nextExtends ? (disabledUpstreamSkills ?? prevDisabledSkills) : []);
   const upstreamFiles = nextUpstreamResult?.layer.files ?? {};
   const upstreamSkillSet = new Set(nextUpstreamResult?.layer.skills ?? []);
@@ -70,6 +79,7 @@ export function applySkillOverlay(edits: ValidatedPublishOptions, layers: Publis
   });
 
   for (const skillName of resetSkills ?? []) {
+    workingDisabledPrivateSkills.delete(skillName);
     const removed = removeSkillDirSafe(skillsRoot, skillName);
     if (!removed.ok) {
       throw new KitWriteError({ ok: false, code: "VALIDATION_ERROR", message: removed.message });
@@ -77,6 +87,7 @@ export function applySkillOverlay(edits: ValidatedPublishOptions, layers: Publis
   }
 
   for (const skillName of deletedSkills) {
+    workingDisabledPrivateSkills.delete(skillName);
     const removed = removeSkillDirSafe(skillsRoot, skillName);
     if (!removed.ok) {
       throw new KitWriteError({ ok: false, code: "VALIDATION_ERROR", message: removed.message });
@@ -103,6 +114,9 @@ export function applySkillOverlay(edits: ValidatedPublishOptions, layers: Publis
   for (const item of upsertedSkills) {
     if (!SKILL_DIR_RE.test(item.name)) {
       throw new KitWriteError({ ok: false, code: "VALIDATION_ERROR", message: `非法技能名称：${item.name}` });
+    }
+    if (disabledSkills === undefined) {
+      workingDisabledPrivateSkills.delete(item.name);
     }
     workingDisabledSkills.delete(item.name);
     const finalMd = normalizeSkillMd(item.skillMd);
@@ -141,6 +155,14 @@ export function applySkillOverlay(edits: ValidatedPublishOptions, layers: Publis
     }
   }
 
+  // Prune any stale disabled_skills entries whose local skill directory does not exist.
+  const trackedLocalSkills = new Set(collectOptionalSkills(skillsRoot).skills);
+  for (const name of [...workingDisabledPrivateSkills]) {
+    if (!trackedLocalSkills.has(name)) {
+      workingDisabledPrivateSkills.delete(name);
+    }
+  }
+
   // Clean up empty skills/ directory so thin overlay repos stay clean.
   if (existsSync(skillsRoot)) {
     const remainingEntries = readdirSync(skillsRoot);
@@ -148,5 +170,10 @@ export function applySkillOverlay(edits: ValidatedPublishOptions, layers: Publis
       rmSync(skillsRoot, { recursive: true, force: true });
     }
   }
-  return { workingDisabledSkills, preservedSkillTargets, preservedPrompt };
+  return {
+    workingDisabledPrivateSkills,
+    workingDisabledSkills,
+    preservedSkillTargets,
+    preservedPrompt,
+  };
 }

@@ -54,8 +54,18 @@ export function useRoleDraft({
   const existingRole = useMemo<KitProfile | null>(() => {
     if (!roleId || !kit) return null;
     const found = kit.profiles.find((p) => p.id === roleId);
-    if (!found) return null;
-    return { ...found, name: found.name ?? found.id } as KitProfile;
+    if (found) return { ...found, name: found.name ?? found.id } as KitProfile;
+    const disabledFound = kit.disabledProfiles?.find((p) => p.id === roleId);
+    if (disabledFound) {
+      const copy: Record<string, unknown> = {
+        ...disabledFound,
+        name: disabledFound.name ?? disabledFound.id,
+        enabled: false,
+      };
+      delete copy.origin;
+      return copy as KitProfile;
+    }
+    return null;
   }, [roleId, kit]);
   const stableFallbackIdRef = useRef<string>(createStableFallbackRoleId());
   const hydratedRoleIdRef = useRef<string | null>(existingRole?.id ?? null);
@@ -72,7 +82,7 @@ export function useRoleDraft({
         model: initialDraft.model ?? def.model,
         modeId: initialDraft.modeId ?? "",
         thinkingOptionId: initialDraft.thinkingOptionId ?? "",
-        notes: initialDraft.notes ?? "",
+        systemPrompt: initialDraft.systemPrompt ?? "",
       };
     }
     return {
@@ -82,7 +92,7 @@ export function useRoleDraft({
       model: def.model,
       modeId: def.modeId,
       thinkingOptionId: def.thinkingOptionId,
-      notes: "",
+      systemPrompt: "",
     };
   });
   const [modelRefresh, setModelRefresh] = useState<Record<string, CatalogRefreshState>>({});
@@ -267,14 +277,17 @@ export function useRoleNavigation(
     if (manual) return manual;
     const existingIds = [
       ...(kit?.profiles ?? []).map((p) => p.id),
+      ...(kit?.disabledProfiles ?? []).map((p) => p.id),
       ...(kit?.disabledUpstreamProfiles ?? []).map((p) => p.id),
     ];
     return generateRoleId(String(roleForm.name ?? ""), existingIds, stableFallbackIdRef.current);
-  }, [existingRole, roleForm.id, roleForm.name, kit?.profiles, kit?.disabledUpstreamProfiles]);
+  }, [existingRole, roleForm.id, roleForm.name, kit?.profiles, kit?.disabledProfiles, kit?.disabledUpstreamProfiles]);
 
   const sharedDirty = useMemo(() => {
     if (isCreate) {
-      return Boolean(String(roleForm.name ?? "").trim() || String(roleForm.notes ?? "").trim());
+      return Boolean(
+        String(roleForm.name ?? "").trim() || String(roleForm.systemPrompt ?? "").trim(),
+      );
     }
     if (!existingRole) return false;
     return !areRolesEqual(existingRole, { ...roleForm, id: existingRole.id });
@@ -387,13 +400,19 @@ export function useRoleDetails(
   const activeProfilesCount = kit?.profiles.length ?? 0;
   const hasUpstream = Boolean(kit?.extends || kit?.upstream);
   const roleOrigin: KitItemOrigin | undefined =
-    !isCreate && existingRole ? kit?.profileOrigins?.[existingRole.id] : undefined;
+    !isCreate && existingRole
+      ? (kit?.profileOrigins?.[existingRole.id] ??
+        kit?.disabledProfiles?.find((p) => p.id === existingRole.id)?.origin)
+      : undefined;
   const isUpstreamRole = hasUpstream && roleOrigin === "upstream";
   const isOverrideRole = hasUpstream && roleOrigin === "override";
   const isPrivateRole = !isCreate && !isUpstreamRole && !isOverrideRole;
   const inPriority = Boolean(existingRole && kit?.roleRoutes &&
     Object.values(kit.roleRoutes.roles).some((ids) => ids.includes(existingRole.id)));
-  const canRemoveOrHide = Boolean(writable && existingRole && activeProfilesCount > 1 && !inPriority);
+  const isDisabledExisting = existingRole?.enabled === false;
+  const canRemoveOrHide = Boolean(
+    writable && existingRole && (isDisabledExisting || activeProfilesCount > 1) && !inPriority,
+  );
   const provenanceTag = provenanceTagForOrigin(roleOrigin, hasUpstream, t);
   const isTrialMode = kit?.readOnlyCode === "TRIAL_UPSTREAM_ONLY";
   const resolvedReadOnlyMsg = kit

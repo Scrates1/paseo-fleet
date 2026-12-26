@@ -1,0 +1,462 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import "./setup.ts";
+
+const {
+  isPersonalAgentProfile,
+  parseSkillWorkflow,
+  pickWorkflowText,
+  sanitizeKitProfile,
+} = await import("../shared/contracts.ts").then(async (c) => {
+  const kp = await import("../shared/kit-profile.ts");
+  return { ...c, ...kp };
+});
+const {
+  fetchHubSnapshot,
+  publishHubKit,
+  clearHubSnapshotCache,
+} = await import("../server/hub-sync.ts");
+const { HubManager } = await import("../server/hub-manager.ts");
+const { EnrollmentLeaseCoordinator, ObservationStore } = await import("../server/coordinator.ts");
+const { PolicySchema } = await import("../shared/settings.ts");
+
+const SAMPLE_ENGINEERING_WORKFLOW = JSON.stringify(
+  {
+    version: 1,
+    skill: "paseo-engineering",
+    roles: [
+      { id: "coordinator", tag: "[Coordinator]", writable: false, name: { en: "Coordinator", "zh-CN": "总诊·协调官" }, summary: { en: "Aligns gates", "zh-CN": "主导诊断与合入" } },
+      { id: "triage", tag: "[Triage]", writable: false, name: { en: "Essence Triage", "zh-CN": "本质分流官" }, summary: { en: "Finds root cause", "zh-CN": "定位根因" } },
+      { id: "explorer", tag: "[Explorer]", writable: false, name: { en: "Orthogonal Explorer", "zh-CN": "正交探路员" }, summary: { en: "Compares options", "zh-CN": "方案权衡" } },
+      { id: "redteam", tag: "[Red-Team]", writable: false, name: { en: "Red-Team Skeptic", "zh-CN": "独立红队官" }, summary: { en: "Falsifies plans", "zh-CN": "红队证伪" } },
+      { id: "worker", tag: "[Worker]", writable: true, name: { en: "Isolated Worker", "zh-CN": "隔离执行员" }, summary: { en: "Writes code in worktree", "zh-CN": "隔离实现" } },
+      { id: "reviewer", tag: "[Reviewer]", writable: false, name: { en: "Independent Reviewer", "zh-CN": "独立审查官" }, summary: { en: "Audits diffs", "zh-CN": "独立终审" } },
+    ],
+    modes: [
+      {
+        id: "gear-1",
+        name: { en: "Gear 1 · Fast Fix", "zh-CN": "Gear 1 · 快速修复" },
+        stages: [
+          { id: "triage", name: { en: "Root Triage", "zh-CN": "本质分流" }, role: "triage", count: "1" },
+          { id: "implement", name: { en: "Isolated Fix", "zh-CN": "隔离实现" }, role: "worker", count: "1" },
+          { id: "postreview", name: { en: "Post-Review", "zh-CN": "独立终审" }, role: "reviewer", count: "1" },
+          { id: "integrate", name: { en: "Merge & Verify", "zh-CN": "合入验证" }, role: "coordinator", count: "1" },
+        ],
+      },
+      {
+        id: "gear-2",
+        name: { en: "Gear 2 · Deep Solve", "zh-CN": "Gear 2 · 深度攻坚" },
+        stages: [
+          { id: "triage", name: { en: "Root Triage", "zh-CN": "本质分流" }, role: "triage", count: "1" },
+          { id: "redteam", name: { en: "Red-Team", "zh-CN": "红队反证" }, role: "redteam", count: "1" },
+          { id: "align", name: { en: "User Align", "zh-CN": "方案对齐" }, role: "coordinator", count: "1", humanStop: true },
+          { id: "implement", name: { en: "Isolated Build", "zh-CN": "隔离实现" }, role: "worker", count: "1..2", parallel: true },
+          { id: "postreview", name: { en: "Dual Post-Review", "zh-CN": "双路终审" }, role: "reviewer", count: "2", parallel: true },
+        ],
+      },
+      {
+        id: "gear-3",
+        name: { en: "Gear 3 · Explore & Spike", "zh-CN": "Gear 3 · 探索试炼" },
+        stages: [
+          { id: "explore", name: { en: "Prior-Art Survey", "zh-CN": "正交调研" }, role: "explorer", count: "1..2", parallel: true },
+          { id: "spike", name: { en: "PoC Spike", "zh-CN": "隔离试炼" }, role: "worker", count: "1" },
+          { id: "decision", name: { en: "Go / Pivot / Kill", "zh-CN": "路线裁决" }, role: "coordinator", count: "1", humanStop: true },
+        ],
+      },
+    ],
+  },
+  null,
+  2,
+);
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+}
+
+function initGitBareWithCommit(
+  workRoot: string,
+  name: string,
+  files: Record<string, string>,
+): { barePath: string; head: string } {
+  const barePath = join(workRoot, `${name}.git`);
+  const seedPath = join(workRoot, `${name}-seed`);
+  mkdirSync(barePath, { recursive: true });
+  mkdirSync(seedPath, { recursive: true });
+  git(barePath, "init", "--bare", "--initial-branch=main");
+  git(seedPath, "init", "--initial-branch=main");
+  git(seedPath, "config", "user.name", "Test Bot");
+  git(seedPath, "config", "user.email", "bot@example.com");
+  for (const [rel, content] of Object.entries(files)) {
+    const full = join(seedPath, rel);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content, "utf8");
+  }
+  git(seedPath, "add", "-A");
+  git(seedPath, "commit", "-m", "initial commit");
+  git(seedPath, "remote", "add", "origin", barePath);
+  git(seedPath, "push", "origin", "HEAD:refs/heads/main");
+  const head = git(seedPath, "rev-parse", "HEAD");
+  return { barePath, head };
+}
+
+test("Personal agent systemPrompt normalization, legacy notes stripping, and generic workflow.json schema", () => {
+  const cleaned = sanitizeKitProfile({
+    id: "my_architect",
+    name: "  My Architect  ",
+    provider: "antigravity",
+    model: "gemini-4-carbon",
+    notes: "Legacy notes should disappear",
+    systemPrompt: "  Review from root invariants.\r\nAvoid redundant code.  ",
+    enabled: true,
+  });
+  assert.equal("notes" in cleaned, false);
+  assert.equal("enabled" in cleaned, false);
+  assert.equal(cleaned.systemPrompt, "Review from root invariants.\nAvoid redundant code.");
+  assert.equal(isPersonalAgentProfile(cleaned), true);
+
+  const disabledProfile = sanitizeKitProfile({
+    id: "paused_agent",
+    name: "Paused Agent",
+    provider: "codex",
+    model: "gpt-6.3-astra",
+    systemPrompt: "Focused security auditor.",
+    enabled: false,
+  });
+  assert.equal(disabledProfile.enabled, false);
+  assert.equal(isPersonalAgentProfile(disabledProfile), true);
+
+  const plainPreset = sanitizeKitProfile({
+    id: "gemini_carbon",
+    name: "Gemini 4 Carbon",
+    provider: "antigravity",
+    model: "gemini-4-carbon",
+    systemPrompt: "   \r\n  ",
+  });
+  assert.equal("systemPrompt" in plainPreset, false);
+  assert.equal(isPersonalAgentProfile(plainPreset), false);
+
+  const wf = parseSkillWorkflow(SAMPLE_ENGINEERING_WORKFLOW);
+  assert.ok(wf, "Expected paseo-engineering/workflow.json to parse cleanly");
+  assert.equal(wf.roles.length, 6);
+  assert.equal(wf.modes.length, 3);
+  assert.equal(pickWorkflowText(wf.roles[4].name, "en"), "Isolated Worker");
+  assert.equal(pickWorkflowText(wf.roles[4].name, "zh-CN"), "隔离执行员");
+  assert.equal(wf.roles[4].writable, true);
+  assert.equal(wf.roles[0].writable, false);
+
+  // Generic custom skill workflow (not hardcoded to paseo-engineering!)
+  const customWf = parseSkillWorkflow(
+    JSON.stringify({
+      version: 1,
+      skill: "article-pipeline",
+      roles: [
+        { id: "drafter", writable: true, name: "Drafter", summary: "Writes draft" },
+        { id: "editor", writable: false, name: "Editor", summary: "Polishes prose" },
+      ],
+      modes: [
+        {
+          id: "default",
+          name: "Publish Flow",
+          stages: [
+            { id: "draft", name: "Draft", role: "drafter", count: "1" },
+            { id: "review", name: "Polish", role: "editor", count: "1", humanStop: true },
+          ],
+        },
+      ],
+    }),
+  );
+  assert.ok(customWf);
+  assert.equal(customWf.skill, "article-pipeline");
+  assert.equal(parseSkillWorkflow(JSON.stringify({ version: 1, roles: [], modes: [] })), null);
+});
+
+test("Disabled paseo-engineering stays unmounted while exposing its workflow diagram, personal agents, unmanaged import, and non-destructive skill/agent toggles", async () => {
+  const work = mkdtempSync(join(tmpdir(), "fleet-personal-wf-"));
+  try {
+    clearHubSnapshotCache();
+    const rawWf = SAMPLE_ENGINEERING_WORKFLOW;
+    const upstream = initGitBareWithCommit(work, "upstream", {
+      "profiles.zh-CN.json": JSON.stringify(
+        {
+          version: 1,
+          enable_paseo_tools: true,
+          append_system_prompt:
+            "Global engineering entry: {{SKILL_PATH:paseo-engineering}}",
+          profiles: [
+            {
+              id: "paseo_eng_coordinator",
+              name: "总诊·协调官",
+              provider: "antigravity",
+              model: "gemini-4-carbon",
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+      "skills/paseo-engineering/SKILL.md":
+        "---\nname: paseo-engineering\ndescription: Multi-agent workflow\n---\n# Engineering\n",
+      "skills/paseo-engineering/workflow.json": rawWf,
+      "skills/oss-showcase/SKILL.md":
+        "---\nname: oss-showcase\ndescription: OSS showcase skill\n---\n# Showcase\n",
+    });
+
+    const privateRepo = initGitBareWithCommit(work, "private-shared", {
+      "profiles.json": JSON.stringify(
+        {
+          version: 1,
+          enable_paseo_tools: true,
+          extends: {
+            repository: upstream.barePath,
+            branch: "main",
+            locale: "zh-CN",
+          },
+          disabled_upstream_skills: ["paseo-engineering"],
+          disabled_upstream_profiles: ["paseo_eng_coordinator"],
+          profiles: [
+            {
+              id: "gemini_carbon",
+              name: "Gemini 4 Carbon",
+              provider: "antigravity",
+              model: "gemini-4-carbon",
+              modeId: "full-access",
+              thinkingOptionId: "high",
+            },
+            {
+              id: "my_reviewer",
+              name: "我的架构师",
+              provider: "antigravity",
+              model: "gemini-4-carbon",
+              systemPrompt: "始终从根因审视设计，拒绝冗余兼容代码。",
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+      "skills/article-publisher/SKILL.md":
+        "---\nname: article-publisher\ndescription: Publish articles\n---\n# Publisher\n",
+      "skills/article-publisher/scripts/helper.py": "#!/usr/bin/env python3\nprint('ok')\n",
+    });
+
+    const mirrorRoot = join(work, "mirror");
+    const snap1 = await fetchHubSnapshot({
+      repository: privateRepo.barePath,
+      branch: "main",
+      mirrorRoot,
+      allowLocalForTesting: true,
+    });
+
+    // 1. paseo-engineering stays 100% disabled in bundle.files and append_system_prompt!
+    assert.equal(snap1.skills.includes("paseo-engineering"), false);
+    assert.equal(
+      Object.keys(snap1.bundle.files).some((k) => k.startsWith("paseo-engineering/")),
+      false,
+    );
+    assert.equal(snap1.bundle.append_system_prompt, undefined);
+    // Yet its workflow diagram metadata IS available for preview!
+    assert.ok(snap1.skillWorkflows?.["paseo-engineering"]);
+    assert.equal(snap1.skillWorkflows["paseo-engineering"].roles.length, 6);
+    assert.equal(snap1.skillWorkflows["paseo-engineering"].modes.length, 3);
+
+    // 2. Toggle private skill `article-publisher` OFF -> preserved in Git on disk, unmounted from bundle.files!
+    const pubDisableSkill = await publishHubKit({
+      repository: privateRepo.barePath,
+      branch: "main",
+      baseRevision: privateRepo.head,
+      enablePaseoTools: true,
+      disabledSkills: ["article-publisher"],
+      upsertedSkills: [],
+      deletedSkills: [],
+      mirrorRoot,
+      allowLocalForTesting: true,
+    });
+    assert.equal(pubDisableSkill.ok, true);
+    if (!pubDisableSkill.ok) throw Error(pubDisableSkill.message);
+    assert.deepEqual(pubDisableSkill.snapshot.skills, ["oss-showcase"]);
+    assert.equal(
+      Object.keys(pubDisableSkill.snapshot.bundle.files).some((k) =>
+        k.startsWith("article-publisher/"),
+      ),
+      false,
+    );
+    assert.equal(pubDisableSkill.snapshot.disabledSkills?.length, 1);
+    assert.equal(pubDisableSkill.snapshot.disabledSkills?.[0].name, "article-publisher");
+    assert.deepEqual(pubDisableSkill.snapshot.disabledSkills?.[0].companionFiles, [
+      "scripts/helper.py",
+    ]);
+    // Verify files in Git repository were NOT deleted!
+    const keptHelper = execFileSync(
+      "git",
+      [
+        "--git-dir",
+        privateRepo.barePath,
+        "show",
+        `${pubDisableSkill.newRevision}:skills/article-publisher/scripts/helper.py`,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.match(keptHelper, /print\('ok'\)/);
+
+    // 3. Toggle Personal Agent `my_reviewer` OFF -> preserved in profiles.json with enabled:false, excluded from bundle.profiles!
+    const pubDisableAgent = await publishHubKit({
+      repository: privateRepo.barePath,
+      branch: "main",
+      baseRevision: pubDisableSkill.newRevision,
+      enablePaseoTools: true,
+      upsertedProfiles: [
+        {
+          id: "my_reviewer",
+          name: "我的架构师",
+          provider: "antigravity",
+          model: "gemini-4-carbon",
+          systemPrompt: "始终从根因审视设计，拒绝冗余兼容代码。",
+          enabled: false,
+        },
+      ],
+      upsertedSkills: [],
+      deletedSkills: [],
+      mirrorRoot,
+      allowLocalForTesting: true,
+    });
+    assert.equal(pubDisableAgent.ok, true);
+    if (!pubDisableAgent.ok) throw Error(pubDisableAgent.message);
+    assert.deepEqual(
+      pubDisableAgent.snapshot.bundle.profiles.map((p) => p.id),
+      ["gemini_carbon"],
+    );
+    assert.equal(pubDisableAgent.snapshot.disabledProfiles?.length, 1);
+    assert.equal(pubDisableAgent.snapshot.disabledProfiles?.[0].id, "my_reviewer");
+    assert.equal(
+      pubDisableAgent.snapshot.disabledProfiles?.[0].systemPrompt,
+      "始终从根因审视设计，拒绝冗余兼容代码。",
+    );
+
+    // 4. HubManager.getKit discovers local unmanaged Paseo profiles without resurrecting disabled/hidden profiles!
+    const store = new ObservationStore(join(work, "obs.json"));
+    const leases = new EnrollmentLeaseCoordinator();
+    const policyValues = PolicySchema.parse({
+      repository: "https://example.com/Scrates1/paseo-shared.git",
+      branch: "main",
+      locale: "zh-CN",
+    });
+    const hub = new HubManager({
+      store,
+      leases,
+      allowLocalExtendsForTesting: true,
+      fetchSnapshot: (opts) =>
+        fetchHubSnapshot({
+          ...opts,
+          repository: privateRepo.barePath,
+          mirrorRoot,
+          allowLocalForTesting: true,
+        }),
+      settings: {
+        read: async () => ({ status: "ready" as const, values: policyValues }),
+      },
+    });
+    const mockPaseo = {
+      hosts: {
+        list: async () => ({ self: { serverId: "srv_hub", label: "hub" }, hosts: [] }),
+        client: () => ({
+          config: {
+            get: async () => ({
+              config: {
+                agentProfiles: [
+                  // Active managed: must NOT appear in unmanagedProfiles
+                  { id: "gemini_carbon", name: "Gemini 4 Carbon", provider: "antigravity", model: "gemini-4-carbon" },
+                  // Disabled personal agent: must NOT be resurrected as unmanaged!
+                  { id: "my_reviewer", name: "我的架构师", provider: "antigravity", model: "gemini-4-carbon" },
+                  // Disabled upstream role: must NOT be resurrected as unmanaged!
+                  { id: "paseo_eng_coordinator", name: "总诊·协调官", provider: "antigravity", model: "gemini-4-carbon" },
+                  // Genuine local unmanaged Paseo profile: MUST appear for 1-click import!
+                  {
+                    id: "local_rust_expert",
+                    name: "Local Rust Expert",
+                    provider: "codex",
+                    model: "gpt-6.3-astra",
+                    systemPrompt: "Write zero-copy Rust.",
+                  },
+                ],
+              },
+            }),
+          },
+        }),
+      },
+    };
+    const kitOut = await hub.getKit(mockPaseo as never, { forceRefresh: true, checkWritable: false });
+    // Even with checkWritable:false, re-test with checkWritable:true using stub probe
+    const hubWritable = new HubManager({
+      store,
+      leases,
+      allowLocalExtendsForTesting: true,
+      fetchSnapshot: (opts) =>
+        fetchHubSnapshot({
+          ...opts,
+          repository: privateRepo.barePath,
+          mirrorRoot,
+          allowLocalForTesting: true,
+        }),
+      probeWriteAccess: async () => ({
+        writable: true,
+        reason: null,
+        readOnlyCode: null,
+        gitIdentityFallback: false,
+      }),
+      settings: {
+        read: async () => ({ status: "ready" as const, values: policyValues }),
+      },
+    });
+    assert.equal(kitOut.skills.includes("paseo-engineering" as never), false);
+    const liveKit = await hubWritable.getKit(mockPaseo as never, {
+      forceRefresh: true,
+      checkWritable: true,
+    });
+    assert.deepEqual(
+      (liveKit.unmanagedProfiles ?? []).map((p) => p.id),
+      ["local_rust_expert"],
+    );
+    assert.equal(liveKit.unmanagedProfiles?.[0].systemPrompt, "Write zero-copy Rust.");
+    assert.ok(liveKit.skillWorkflows?.["paseo-engineering"]);
+
+    // 5. Re-enable both `article-publisher` and `my_reviewer` cleanly!
+    const pubReEnable = await publishHubKit({
+      repository: privateRepo.barePath,
+      branch: "main",
+      baseRevision: pubDisableAgent.newRevision,
+      enablePaseoTools: true,
+      disabledSkills: [],
+      upsertedProfiles: [
+        {
+          id: "my_reviewer",
+          name: "我的架构师",
+          provider: "antigravity",
+          model: "gemini-4-carbon",
+          systemPrompt: "始终从根因审视设计，拒绝冗余兼容代码。",
+          enabled: true,
+        },
+      ],
+      upsertedSkills: [],
+      deletedSkills: [],
+      mirrorRoot,
+      allowLocalForTesting: true,
+    });
+    assert.equal(pubReEnable.ok, true);
+    if (!pubReEnable.ok) throw Error(pubReEnable.message);
+    assert.deepEqual(pubReEnable.snapshot.skills, ["article-publisher", "oss-showcase"]);
+    assert.deepEqual(
+      pubReEnable.snapshot.bundle.profiles.map((p) => p.id),
+      ["gemini_carbon", "my_reviewer"],
+    );
+    assert.equal(
+      pubReEnable.snapshot.bundle.profiles[1].systemPrompt,
+      "始终从根因审视设计，拒绝冗余兼容代码。",
+    );
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

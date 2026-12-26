@@ -1,3 +1,4 @@
+import { sanitizeKitProfile } from "../shared/contracts.ts";
 import { inspectHostViaRpc } from "../shared/remote-ops.ts";
 import type * as c from "../shared/contracts.ts";
 import { DEFAULT_SHARED_PROFILES } from "../shared/manifest.ts";
@@ -51,6 +52,7 @@ export abstract class HubKitService extends HubManagerState {
       writableStatus?: c.KitWritableStatus;
       fromCache?: boolean;
       readOnlyCode?: c.KitReadOnlyCode | null;
+      unmanagedProfiles?: c.HubKitGetOutput["profiles"];
     },
   ): c.HubKitGetOutput {
     const privateRevision = snapshot.privateRevision ?? snapshot.sourceRevision.split("+")[0];
@@ -70,11 +72,21 @@ export abstract class HubKitService extends HubManagerState {
       skills: extractKitSkillsFromSnapshot(snapshot),
       ...(snapshot.extends !== undefined ? { extends: snapshot.extends } : {}),
       ...(snapshot.upstream !== undefined ? { upstream: snapshot.upstream } : {}),
+      ...(snapshot.disabledProfiles && snapshot.disabledProfiles.length > 0
+        ? { disabledProfiles: snapshot.disabledProfiles }
+        : {}),
+      ...(snapshot.disabledSkills && snapshot.disabledSkills.length > 0
+        ? { disabledSkills: snapshot.disabledSkills }
+        : {}),
       ...(snapshot.disabledUpstreamProfiles !== undefined
         ? { disabledUpstreamProfiles: snapshot.disabledUpstreamProfiles }
         : {}),
       ...(snapshot.disabledUpstreamSkills !== undefined
         ? { disabledUpstreamSkills: snapshot.disabledUpstreamSkills }
+        : {}),
+      ...(snapshot.skillWorkflows ? { skillWorkflows: snapshot.skillWorkflows } : {}),
+      ...(extra?.unmanagedProfiles && extra.unmanagedProfiles.length > 0
+        ? { unmanagedProfiles: extra.unmanagedProfiles }
         : {}),
       writable,
       ...(extra?.writableStatus !== undefined ? { writableStatus: extra.writableStatus } : {}),
@@ -142,11 +154,13 @@ export abstract class HubKitService extends HubManagerState {
       const cachedProbe = this.peekWriteProbe(policy.repository, policy.branch);
       if (mode === "refresh" && cachedProbe?.fresh && cachedProbe.result.writable) {
         const snapshot = await this.ensureSnapshot(forceRefresh);
+        const unmanagedProfiles = await this.discoverUnmanagedHubProfiles(paseo, snapshot);
         return this.buildKitPayload(snapshot, cachedProbe.result.writable, cachedProbe.result.reason, {
           gitIdentityFallback: cachedProbe.result.gitIdentityFallback,
           writableStatus: "ready",
           fromCache: false,
           readOnlyCode: cachedProbe.result.readOnlyCode,
+          unmanagedProfiles,
         });
       }
 
@@ -172,11 +186,13 @@ export abstract class HubKitService extends HubManagerState {
         probe = await this.runWriteProbe(policy, probeForce);
       }
 
+      const unmanagedProfiles = await this.discoverUnmanagedHubProfiles(paseo, snapshot);
       return this.buildKitPayload(snapshot, probe.writable, probe.reason, {
         gitIdentityFallback: probe.gitIdentityFallback,
         writableStatus: "ready",
         fromCache: false,
         readOnlyCode: probe.readOnlyCode,
+        unmanagedProfiles,
       });
     } catch (error) {
       if (error instanceof HubRepoUninitializedError) {
@@ -257,6 +273,7 @@ export abstract class HubKitService extends HubManagerState {
       upsertedSkills: input.upsertedSkills ?? [],
       deletedSkills: input.deletedSkills ?? [],
       ...(input.resetSkills !== undefined ? { resetSkills: input.resetSkills } : {}),
+      ...(input.disabledSkills !== undefined ? { disabledSkills: input.disabledSkills } : {}),
       ...(input.disabledUpstreamProfiles !== undefined
         ? { disabledUpstreamProfiles: input.disabledUpstreamProfiles }
         : {}),
@@ -292,6 +309,7 @@ export abstract class HubKitService extends HubManagerState {
         getWriteProbeCacheGeneration(),
       );
     }
+    const unmanagedProfiles = await this.discoverUnmanagedHubProfiles(paseo, res.snapshot);
     return {
       ok: true,
       unchanged: res.unchanged,
@@ -303,6 +321,7 @@ export abstract class HubKitService extends HubManagerState {
         gitIdentityFallback: res.gitIdentityFallback,
         writableStatus: "ready",
         fromCache: false,
+        unmanagedProfiles,
       }),
     };
   }
@@ -329,6 +348,57 @@ export abstract class HubKitService extends HubManagerState {
       stale: false,
       error: null,
     };
+  }
+
+  private async discoverUnmanagedHubProfiles(
+    paseo: PaseoApi,
+    snapshot: HubSnapshot,
+  ): Promise<c.HubKitGetOutput["profiles"]> {
+    const managedIds = new Set<string>([
+      ...snapshot.bundle.profiles.map((p) => p.id),
+      ...(snapshot.disabledProfiles ?? []).map((p) => p.id),
+      ...(snapshot.disabledUpstreamProfiles ?? []).map((p) => p.id),
+    ]);
+    const extractRawProfiles = (cfgRes: unknown): unknown[] | null => {
+      if (!cfgRes || typeof cfgRes !== "object") return null;
+      const root = cfgRes as Record<string, unknown>;
+      const cfg = root.config && typeof root.config === "object" ? (root.config as Record<string, unknown>) : root;
+      if (Array.isArray(cfg.agentProfiles)) return cfg.agentProfiles;
+      const daemon = cfg.daemon && typeof cfg.daemon === "object" ? (cfg.daemon as Record<string, unknown>) : null;
+      return daemon && Array.isArray(daemon.agentProfiles) ? daemon.agentProfiles : null;
+    };
+    try {
+      let rawList: unknown[] | null = null;
+      if (typeof paseo?.config?.get === "function") {
+        rawList = extractRawProfiles(await paseo.config.get());
+      }
+      if (!rawList && typeof paseo?.hosts?.list === "function" && typeof paseo?.hosts?.client === "function") {
+        const dir = await paseo.hosts.list();
+        const selfId = dir?.self?.serverId;
+        if (selfId) {
+          rawList = await this.withHostClient(paseo, selfId, async (api) =>
+            extractRawProfiles(await api.config.get()),
+          );
+        }
+      }
+      if (!Array.isArray(rawList)) return [];
+      const out: c.HubKitGetOutput["profiles"] = [];
+      for (const item of rawList) {
+        if (!item || typeof item !== "object") continue;
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.id !== "string" || managedIds.has(rec.id)) continue;
+        try {
+          const name = typeof rec.name === "string" && rec.name.trim() ? rec.name : rec.id;
+          out.push(sanitizeKitProfile({ ...rec, name }));
+          managedIds.add(rec.id);
+        } catch {
+          // Ignore malformed local unmanaged entries without failing kit fetch.
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    }
   }
 
   private async discoverStarterProfileFromHub(paseo: PaseoApi): Promise<StarterProfileSeed | null> {

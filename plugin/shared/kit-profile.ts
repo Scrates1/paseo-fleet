@@ -10,6 +10,13 @@ export interface KitProfile extends KitProfileOverride {
   name?: string;
   provider: string;
   model: string;
-  notes?: string;
+  systemPrompt?: string;
+  enabled?: boolean;
   [key: string]: unknown;
+}
+
+export function isPersonalAgentProfile(
+  profile: Pick<KitProfile, "systemPrompt"> | null | undefined,
+): boolean {
+  return Boolean(typeof profile?.systemPrompt === "string" && profile.systemPrompt.trim());
 }

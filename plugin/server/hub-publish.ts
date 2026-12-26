@@ -500,7 +500,14 @@ function writePublishOverlay(
 
   const routes = edits.roleRoutes === undefined ? layers.prevPrivateLayer?.roleRoutes : edits.roleRoutes;
   const sortedDisabledProfiles = [...workingDisabledProfiles].sort();
+  const sortedDisabledPrivateSkills = [...skillOverlay.workingDisabledPrivateSkills].sort();
   const sortedDisabledSkills = [...skillOverlay.workingDisabledSkills].sort();
+  const nextProfilesSanitized = nextPrivateProfilesArray.map((p) => {
+    const copy = { ...p };
+    delete copy.notes;
+    if (copy.enabled === true) delete copy.enabled;
+    return copy;
+  });
   const profilesDoc: Record<string, unknown> = {
     version: 1,
     enable_paseo_tools: Boolean(edits.enablePaseoTools),
@@ -508,10 +515,11 @@ function writePublishOverlay(
     ...(skillOverlay.preservedPrompt !== undefined ? { append_system_prompt: skillOverlay.preservedPrompt } : {}),
     ...(skillOverlay.preservedSkillTargets !== undefined ? { skill_targets: skillOverlay.preservedSkillTargets } : {}),
     ...(finalProfileOrder && finalProfileOrder.length > 0 ? { profile_order: finalProfileOrder } : {}),
+    ...(sortedDisabledPrivateSkills.length > 0 ? { disabled_skills: sortedDisabledPrivateSkills } : {}),
     ...(nextExtends && sortedDisabledProfiles.length > 0 ? { disabled_upstream_profiles: sortedDisabledProfiles } : {}),
     ...(nextExtends && sortedDisabledSkills.length > 0 ? { disabled_upstream_skills: sortedDisabledSkills } : {}),
     ...(routes != null ? { role_routes: routes } : {}),
-    profiles: nextPrivateProfilesArray,
+    profiles: nextProfilesSanitized,
   };
   writeTextFileAtomicSync(profilesPath, JSON.stringify(profilesDoc, null, 2) + "\n");
 }

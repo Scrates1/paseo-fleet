@@ -51,6 +51,17 @@ export function DashboardRoles(page: DashboardPageProps) {
           instanceKey: `create_${nextCreateKeyRef.current++}`,
         });
       }}
+      onOpenCreatePersonalAgent={() => {
+        if (!kitStore.kit) {
+          toast.show(t("nav.loadingKitWait"));
+          return;
+        }
+        setRoleEditor({
+          open: true,
+          mode: "create",
+          instanceKey: `create_personal_${nextCreateKeyRef.current++}`,
+        });
+      }}
       onOpenEditRole={(roleId) => {
         if (!kitStore.kit) {
           toast.show(t("nav.loadingKitWait"));

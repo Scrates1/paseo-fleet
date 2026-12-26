@@ -1,10 +1,12 @@
 import { hubQuotaRpc } from "./shared/contracts-quota.ts";
+import { personalAgentInvokeRpc, personalAgentsListRpc } from "./shared/contracts-invoke.ts";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { policySettings, workerTargetSettings } from "./shared/settings.ts";
 import * as c from "./shared/contracts.ts";
 import { hubPushStartRpc, hubPushStatusRpc } from "./shared/contracts-push.ts";
 import { EnrollmentLeaseCoordinator, HostOverrideStore, ObservationStore } from "./server/coordinator.ts";
 import { HubManager } from "./server/hub-manager.ts";
+import { PersonalAgentInvoker } from "./server/personal-agent-invoke.ts";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(policySettings);
@@ -13,6 +15,7 @@ export default function contribute(server: PluginServerContext) {
   const store = new ObservationStore();
   const overrideStore = new HostOverrideStore();
   const hub = new HubManager({ leases, store, overrideStore, settings });
+  const invoker = new PersonalAgentInvoker();
   const cleanups: Array<() => void> = [];
 
   if (typeof server.addHook === "function") {
@@ -51,6 +54,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(c.hubKitPublishRpc, (q, ctx) => hub.publishKit(ctx.paseo, q));
   server.handle(c.hubKitInitRpc, (q, ctx) => hub.initKit(ctx.paseo, q));
   server.handle(c.hubPluginVersionRpc, (q, ctx) => hub.checkPluginVersion(ctx.paseo, q));
+  server.handle(personalAgentsListRpc, (_q, ctx) => invoker.list(ctx.paseo));
+  server.handle(personalAgentInvokeRpc, (q, ctx) => invoker.invoke(ctx.paseo, q));
 
   return () => {
     for (const off of cleanups) {
@@ -60,6 +65,7 @@ export default function contribute(server: PluginServerContext) {
         // Ignore hook cleanup failure on teardown.
       }
     }
+    invoker.dispose();
     hub.dispose();
     leases.clear();
   };

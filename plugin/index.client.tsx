@@ -1,4 +1,5 @@
 import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { registerPersonalAgentComposer } from "./client/composer-personal-agent.tsx";
 import { Dashboard } from "./client/dashboard.tsx";
 import { messages } from "./client/i18n.ts";
 import { SettingsScreen } from "./client/settings-screen.tsx";
@@ -14,6 +15,7 @@ export default function contribute(client: PluginClientContext) {
   );
 
   const cleanups = [
+    ...registerPersonalAgentComposer(client),
     client.addScreen({
       id: "manager",
       title: messages.message("surface.screenTitle"),

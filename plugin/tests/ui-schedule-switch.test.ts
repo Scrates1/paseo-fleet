@@ -9413,3 +9413,128 @@ test('RolesView and SkillsView render Personal Agents, disabled-skill Agent Flow
   assert.deepEqual(publishedPayloads[1].deletedSkills, []);
   assert.equal(hiddenCtrl.publish.isActive, false);
 });
+
+test('Composer @ Personal Agent pill, popover, and /agent slash command summon synced personal agents', async () => {
+  const { registerPersonalAgentComposer } = await import('../client/composer-personal-agent.tsx');
+  type SlashContrib = {
+    name: string;
+    onSubmit: (ctx: Record<string, unknown>) => Promise<void>;
+  };
+  type PillContrib = {
+    id: string;
+    Component: (props: Record<string, unknown>) => unknown;
+  };
+  let registeredSlash: SlashContrib | null = null;
+  let registeredPill: PillContrib | null = null;
+  const mockClient = {
+    i18n: { locale: 'zh-CN' },
+    addSlashCommand(contrib: SlashContrib) {
+      registeredSlash = contrib;
+      return () => {
+        registeredSlash = null;
+      };
+    },
+    addComposerPillItem(contrib: PillContrib) {
+      registeredPill = contrib;
+      return () => {
+        registeredPill = null;
+      };
+    },
+  };
+
+  const cleanups = registerPersonalAgentComposer(mockClient as never);
+  assert.equal(cleanups.length, 2);
+  assert.equal(registeredSlash?.name, 'agent');
+  assert.equal(registeredPill?.id, 'personal-agent');
+  if (!registeredSlash || !registeredPill) throw Error('Expected slash and pill contributions');
+  const slash = registeredSlash as SlashContrib;
+  const pill = registeredPill as PillContrib;
+
+  const invokedPayloads: Array<Record<string, unknown>> = [];
+  const fakeRpc = async (contract: { name: string }, input: Record<string, unknown>) => {
+    if (contract.name === 'paseoshared.personal.list') {
+      return {
+        profiles: [
+          {
+            id: 'rust_auditor',
+            name: 'Rust 安全审计员',
+            provider: 'codex',
+            model: 'gpt-5.4',
+            thinkingOptionId: 'high',
+            systemPrompt: '只读审计并发安全。',
+          },
+        ],
+      };
+    }
+    if (contract.name === 'paseoshared.personal.invoke') {
+      invokedPayloads.push(input);
+      return {
+        ok: true,
+        childAgentId: 'agt_child_1',
+        profileId: 'rust_auditor',
+        profileName: 'Rust 安全审计员',
+        mode: typeof input.mode === 'string' ? input.mode : 'delegate',
+      };
+    }
+    throw Error(`Unexpected RPC ${contract.name}`);
+  };
+
+  // 1. /agent with no args throws localized usage hint listing active @id (name)
+  await assert.rejects(
+    () =>
+      slash.onSubmit({
+        context: 'agent',
+        workspace: { id: 'wks_1' },
+        agent: { id: 'agt_parent_1' },
+        args: '',
+        rpc: fakeRpc,
+      }),
+    /@rust_auditor \(Rust 安全审计员\)/,
+  );
+
+  // 2. /agent @rust_auditor <task> invokes personalAgentInvokeRpc in delegate mode
+  await slash.onSubmit({
+    context: 'agent',
+    workspace: { id: 'wks_1' },
+    agent: { id: 'agt_parent_1' },
+    args: '@rust_auditor 帮我检查刚写的锁顺序',
+    rpc: fakeRpc,
+  });
+  assert.equal(invokedPayloads.length, 1);
+  assert.deepEqual(invokedPayloads[0], {
+    workspaceId: 'wks_1',
+    parentAgentId: 'agt_parent_1',
+    profileId: 'rust_auditor',
+    task: '帮我检查刚写的锁顺序',
+    mode: 'delegate',
+    includeRecentContext: true,
+  });
+
+  // 3. Composer pill renders and opens popover cleanly
+  states = [];
+  expectedHookOrder = null;
+  uiHook.locale = 'zh-CN';
+  let PopoverComp: unknown = null;
+  const pillTree = render(() =>
+    pill.Component({
+      workspaceId: 'wks_1',
+      agentId: 'agt_parent_1',
+      theme: { colors: FALLBACK_COLORS },
+      layout: { compact: false, platform: 'web' },
+      host: { id: 'srv_1', label: 'Hub' },
+      openScreen: () => {},
+      openPopover: (Comp: unknown) => {
+        PopoverComp = Comp;
+      },
+    }),
+  );
+  const pillBtn = collect(pillTree, (el) => el.type === 'Pressable')[0];
+  assert.ok(pillBtn);
+  assert.ok(textOf(pillTree).includes('@ 个人 Agent'));
+  pillBtn.props.onPress();
+  assert.equal(typeof PopoverComp, 'function');
+
+  for (const fn of cleanups) fn();
+  assert.equal(registeredSlash, null);
+  assert.equal(registeredPill, null);
+});

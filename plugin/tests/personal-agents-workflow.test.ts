@@ -23,6 +23,15 @@ const {
 const { HubManager } = await import("../server/hub-manager.ts");
 const { EnrollmentLeaseCoordinator, ObservationStore } = await import("../server/coordinator.ts");
 const { PolicySchema } = await import("../shared/settings.ts");
+const {
+  extractPersonalAgentSummary,
+  parseSlashAgentCommand,
+} = await import("../shared/contracts-invoke.ts");
+const {
+  PersonalAgentInvoker,
+  buildPersonalAgentPrompt,
+  resolveTargetPersonalAgent,
+} = await import("../server/personal-agent-invoke.ts");
 
 const SAMPLE_ENGINEERING_WORKFLOW = JSON.stringify(
   {
@@ -459,4 +468,205 @@ test("Disabled paseo-engineering stays unmounted while exposing its workflow dia
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+});
+
+test("PersonalAgentInvoker and /agent parser summon synced personal agents with context and relay replies back to parent", async () => {
+  // 1. Slash / @mention command parsing
+  assert.deepEqual(parseSlashAgentCommand("@rust_auditor 检查并发死锁"), {
+    ok: true,
+    target: "rust_auditor",
+    task: "检查并发死锁",
+    mode: "delegate",
+    includeRecentContext: true,
+  });
+  assert.deepEqual(parseSlashAgentCommand('--new --no-context "Rust 安全审计员" 独立审计 auth.ts'), {
+    ok: true,
+    target: "Rust 安全审计员",
+    task: "独立审计 auth.ts",
+    mode: "standalone",
+    includeRecentContext: false,
+  });
+  assert.deepEqual(parseSlashAgentCommand("@「文章润色官」 精简首段"), {
+    ok: true,
+    target: "文章润色官",
+    task: "精简首段",
+    mode: "delegate",
+    includeRecentContext: true,
+  });
+  assert.deepEqual(parseSlashAgentCommand("   "), { ok: false, reason: "missing_target" });
+  assert.deepEqual(parseSlashAgentCommand("@rust_auditor"), {
+    ok: false,
+    reason: "missing_task",
+    target: "rust_auditor",
+  });
+
+  // 2. Filtering personal agents vs bare model presets / disabled profiles
+  assert.equal(
+    extractPersonalAgentSummary({ id: "bare_preset", provider: "codex", model: "gpt-5.4" }),
+    null,
+  );
+  assert.equal(
+    extractPersonalAgentSummary({
+      id: "disabled_agent",
+      provider: "codex",
+      model: "gpt-5.4",
+      systemPrompt: "Audit code.",
+      enabled: false,
+    }),
+    null,
+  );
+  const validSummary = extractPersonalAgentSummary({
+    id: "rust_auditor",
+    name: "Rust 安全审计员",
+    provider: "codex",
+    model: "gpt-5.4",
+    thinkingOptionId: "high",
+    systemPrompt: "  专职并发与内存边界审查。  ",
+  });
+  assert.ok(validSummary);
+  assert.equal(validSummary.systemPrompt, "专职并发与内存边界审查。");
+
+  // 3. Target resolution (exact ID, exact/CI name, unambiguous prefix, ambiguous prefix rejected)
+  const pool = [
+    { id: "rust_auditor", name: "Rust 安全审计员" },
+    { id: "rust_perf", name: "Rust 性能官" },
+    { id: "prose_editor", name: "文章润色官" },
+  ];
+  assert.equal(resolveTargetPersonalAgent(pool, "@rust_auditor")?.id, "rust_auditor");
+  assert.equal(resolveTargetPersonalAgent(pool, "文章润色官")?.id, "prose_editor");
+  assert.equal(resolveTargetPersonalAgent(pool, "prose")?.id, "prose_editor");
+  assert.equal(resolveTargetPersonalAgent(pool, "rust"), null);
+
+  assert.equal(buildPersonalAgentPrompt("Fix it", ""), "Fix it");
+  assert.match(
+    buildPersonalAgentPrompt("Check lock order", "[User]:\nAdded mutex"),
+    /<parent_conversation_context>[\s\S]*Added mutex[\s\S]*<delegated_task>\nCheck lock order/,
+  );
+
+  // 4. End-to-end server invocation + background completion relay back to parent agent
+  const createdCalls: Array<Record<string, unknown>> = [];
+  const parentSentMessages: Array<{ text: string; options: Record<string, unknown> }> = [];
+  let finishResolver: ((val: { status: string; lastMessage: string | null; error: string | null }) => void) | null = null;
+
+  const mockPaseo = {
+    config: {
+      get: async () => ({
+        config: {
+          agentProfiles: [
+            { id: "gemini_carbon", name: "Gemini Carbon", provider: "antigravity", model: "gemini-4-carbon" },
+            {
+              id: "rust_auditor",
+              name: "Rust 安全审计员",
+              provider: "codex",
+              model: "gpt-5.4",
+              modeId: "read-only",
+              thinkingOptionId: "high",
+              systemPrompt: "只读审查并发锁与 unsafe 边界。",
+              options: { fast_mode: true },
+            },
+          ],
+        },
+      }),
+    },
+    workspaces: {
+      ref: (workspaceId: string) => ({
+        agents: {
+          create: async (opts: Record<string, unknown>) => {
+            createdCalls.push({ workspaceId, ...opts });
+            return {
+              id: "agt_child_rust_01",
+              waitForFinish: () =>
+                new Promise((resolve) => {
+                  finishResolver = resolve;
+                }),
+              timeline: {
+                refetch: async () => ({ entries: [] }),
+              },
+            };
+          },
+        },
+      }),
+    },
+    agents: {
+      ref: (agentId: string) => ({
+        timeline: {
+          refetch: async () => ({
+            entries:
+              agentId === "agt_parent_main"
+                ? [
+                    { item: { type: "user_message", text: "我刚改了 RwLock 升级路径。" } },
+                    { item: { type: "assistant_message", text: "已完成初步重构。" } },
+                  ]
+                : [],
+          }),
+        },
+        send: async (text: string, options: Record<string, unknown>) => {
+          parentSentMessages.push({ text, options });
+        },
+      }),
+    },
+  };
+
+  const invoker = new PersonalAgentInvoker();
+  const listed = await invoker.list(mockPaseo as never);
+  assert.deepEqual(
+    listed.profiles.map((p) => p.id),
+    ["rust_auditor"],
+    "Only profiles with non-empty systemPrompt should appear as summonable personal agents",
+  );
+
+  const notFound = await invoker.invoke(mockPaseo as never, {
+    workspaceId: "wks_demo",
+    parentAgentId: "agt_parent_main",
+    profileId: "nonexistent",
+    task: "看下锁",
+    mode: "delegate",
+    includeRecentContext: true,
+  });
+  assert.equal(notFound.ok, false);
+  if (notFound.ok) throw Error("Expected PROFILE_NOT_FOUND");
+  assert.equal(notFound.code, "PROFILE_NOT_FOUND");
+
+  const launched = await invoker.invoke(mockPaseo as never, {
+    workspaceId: "wks_demo",
+    parentAgentId: "agt_parent_main",
+    profileId: "Rust 安全审计员",
+    task: "检查上面 RwLock 是否可能死锁",
+    mode: "delegate",
+    includeRecentContext: true,
+  });
+  assert.equal(launched.ok, true);
+  if (!launched.ok) throw Error(launched.message);
+  assert.equal(launched.childAgentId, "agt_child_rust_01");
+  assert.equal(launched.profileId, "rust_auditor");
+  assert.equal(createdCalls.length, 1);
+  assert.equal(createdCalls[0].parent, "agt_parent_main");
+  assert.deepEqual(createdCalls[0].config, {
+    provider: "codex/gpt-5.4",
+    modeId: "read-only",
+    thinkingOptionId: "high",
+    systemPrompt: "只读审查并发锁与 unsafe 边界。",
+    options: { fast_mode: true },
+  });
+  assert.match(String(createdCalls[0].prompt), /我刚改了 RwLock 升级路径/);
+  assert.match(String(createdCalls[0].prompt), /检查上面 RwLock 是否可能死锁/);
+
+  // Simulate child completion after browser popover has already closed -> daemon relays answer to parent!
+  assert.ok(finishResolver);
+  (finishResolver as (v: { status: string; lastMessage: string | null; error: string | null }) => void)({
+    status: "idle",
+    lastMessage: "发现一处读锁未释放即尝试获取写锁的重入死锁风险。",
+    error: null,
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(parentSentMessages.length, 1);
+  assert.match(parentSentMessages[0].text, /\[@Rust 安全审计员\]/);
+  assert.match(parentSentMessages[0].text, /重入死锁风险/);
+  assert.deepEqual(parentSentMessages[0].options, {
+    sourceAgentId: "agt_child_rust_01",
+    activeTurnBehavior: "steer",
+    messageId: "fleet-personal-agt_child_rust_01",
+  });
+
+  invoker.dispose();
 });

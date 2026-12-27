@@ -9479,7 +9479,7 @@ test('Composer @ Personal Agent pill, popover, and /agent slash command summon s
     throw Error(`Unexpected RPC ${contract.name}`);
   };
 
-  // 1. /agent with no args throws localized usage hint listing active @id (name)
+  // 1. /agent with no args throws localized usage hint listing active &Name (id)
   await assert.rejects(
     () =>
       slash.onSubmit({
@@ -9489,15 +9489,15 @@ test('Composer @ Personal Agent pill, popover, and /agent slash command summon s
         args: '',
         rpc: fakeRpc,
       }),
-    /@rust_auditor \(Rust 安全审计员\)/,
+    /&Rust 安全审计员 \(rust_auditor\)/,
   );
 
-  // 2. /agent @rust_auditor <task> invokes personalAgentInvokeRpc in delegate mode
+  // 2. /agent &rust_auditor <task> invokes personalAgentInvokeRpc in delegate mode
   await slash.onSubmit({
     context: 'agent',
     workspace: { id: 'wks_1' },
     agent: { id: 'agt_parent_1' },
-    args: '@rust_auditor 帮我检查刚写的锁顺序',
+    args: '&rust_auditor 帮我检查刚写的锁顺序',
     rpc: fakeRpc,
   });
   assert.equal(invokedPayloads.length, 1);
@@ -9530,7 +9530,7 @@ test('Composer @ Personal Agent pill, popover, and /agent slash command summon s
   );
   const pillBtn = collect(pillTree, (el) => el.type === 'Pressable')[0];
   assert.ok(pillBtn);
-  assert.ok(textOf(pillTree).includes('@ 个人 Agent'));
+  assert.ok(textOf(pillTree).includes('& 个人 Agent'));
   pillBtn.props.onPress();
   assert.equal(typeof PopoverComp, 'function');
 

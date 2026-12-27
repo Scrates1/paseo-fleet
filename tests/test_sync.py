@@ -1392,6 +1392,63 @@ class RoleRoutesTests(unittest.TestCase):
         ]:
             self.assertFalse(sync.route_candidate(bad), f"Expected invalid candidate: {bad!r}")
 
+    def test_personal_agents_ampersand_roster_synced_only_when_active(self):
+        bare_only = sync.merge_config(
+            {},
+            [{"id": "gemini_carbon", "name": "Gemini Carbon", "provider": "antigravity", "model": "gemini-4-carbon"}],
+            Path("/tmp/skills/oss-showcase/SKILL.md"),
+            True,
+        )
+        self.assertNotIn("可用个人 Agent", bare_only["daemon"]["appendSystemPrompt"])
+
+        with_personal_zh = sync.merge_config(
+            {},
+            [
+                {"id": "gemini_carbon", "name": "Gemini Carbon", "provider": "antigravity", "model": "gemini-4-carbon"},
+                {
+                    "id": "prose_editor",
+                    "name": "文章润色官",
+                    "provider": "claude",
+                    "model": "claude-sonnet-4-6",
+                    "systemPrompt": "专注中文技术文章精修。",
+                },
+            ],
+            Path("/tmp/skills/oss-showcase/SKILL.md"),
+            True,
+        )
+        zh_prompt = with_personal_zh["daemon"]["appendSystemPrompt"]
+        self.assertIn("&文章润色官 (id: prose_editor)", zh_prompt)
+        self.assertNotIn("&Gemini Carbon", zh_prompt)
+
+        with_personal_en = sync.merge_config(
+            {},
+            [
+                {
+                    "id": "rust_auditor",
+                    "name": "Rust Auditor",
+                    "provider": "codex",
+                    "model": "gpt-5.4",
+                    "systemPrompt": "Audit concurrency boundaries.",
+                },
+            ],
+            Path("/tmp/skills/oss-showcase/SKILL.md"),
+            True,
+            prompt_locale="en",
+        )
+        en_prompt = with_personal_en["daemon"]["appendSystemPrompt"]
+        self.assertIn("&Rust Auditor (id: rust_auditor)", en_prompt)
+        self.assertIsNone(sync.CJK_RE.search(en_prompt))
+
+        after_disable = sync.merge_config(
+            with_personal_zh,
+            [{"id": "gemini_carbon", "name": "Gemini Carbon", "provider": "antigravity", "model": "gemini-4-carbon"}],
+            Path("/tmp/skills/oss-showcase/SKILL.md"),
+            True,
+            removed_profile_ids=["prose_editor"],
+        )
+        self.assertNotIn("prose_editor", after_disable["daemon"]["appendSystemPrompt"])
+        self.assertNotIn("可用个人 Agent", after_disable["daemon"]["appendSystemPrompt"])
+
 
 if __name__ == "__main__":
     unittest.main()

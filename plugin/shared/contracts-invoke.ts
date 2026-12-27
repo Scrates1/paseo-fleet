@@ -99,7 +99,8 @@ function consumeLeadingToken(input: string): { token: string; rest: string } | n
     ["「", "」"],
   ];
   const first = trimmed[0];
-  const quotedPrefix = first === "@" && trimmed.length > 1 ? trimmed.slice(1) : trimmed;
+  const quotedPrefix =
+    (first === "&" || first === "@") && trimmed.length > 1 ? trimmed.slice(1) : trimmed;
   for (const [open, close] of pairs) {
     if (quotedPrefix.startsWith(open)) {
       const endIdx = quotedPrefix.indexOf(close, open.length);
@@ -112,11 +113,47 @@ function consumeLeadingToken(input: string): { token: string; rest: string } | n
     }
   }
   const wsMatch = /\s/.exec(trimmed);
-  if (!wsMatch) return { token: trimmed.replace(/^@+/, "").trim(), rest: "" };
+  if (!wsMatch) return { token: trimmed.replace(/^[&@]+/, "").trim(), rest: "" };
   return {
-    token: trimmed.slice(0, wsMatch.index).replace(/^@+/, "").trim(),
+    token: trimmed.slice(0, wsMatch.index).replace(/^[&@]+/, "").trim(),
     rest: trimmed.slice(wsMatch.index).trim(),
   };
+}
+
+export interface AmpersandTriggerMatch {
+  start: number;
+  end: number;
+  query: string;
+}
+
+const TRAILING_AMPERSAND_RE = /(?:^|\s)&(?!&)([^\s&]*)$/;
+
+export function findActiveAmpersandTrigger(text: string): AmpersandTriggerMatch | null {
+  if (!text) return null;
+  const match = TRAILING_AMPERSAND_RE.exec(text);
+  if (!match) return null;
+  const query = match[1] ?? "";
+  const ampOffset = text.length - query.length - 1;
+  if (ampOffset < 0 || text[ampOffset] !== "&") return null;
+  if (ampOffset > 0 && text[ampOffset - 1] === "&") return null;
+  return {
+    start: ampOffset,
+    end: text.length,
+    query,
+  };
+}
+
+export function applyAmpersandMentionReplacement(
+  text: string,
+  agentName: string,
+  trigger: AmpersandTriggerMatch | null,
+): string {
+  const formatted = /\s/.test(agentName) ? `&「${agentName}」 ` : `&${agentName} `;
+  if (trigger) {
+    return `${text.slice(0, trigger.start)}${formatted}`;
+  }
+  const trimmedEnd = text.replace(/\s+$/, "");
+  return trimmedEnd ? `${trimmedEnd} ${formatted}` : formatted;
 }
 
 export function parseSlashAgentCommand(rawArgs: string): ParsedSlashAgentCommand {

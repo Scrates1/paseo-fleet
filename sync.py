@@ -391,7 +391,49 @@ def render_custom_prompt(template, release, skill_entries):
     return rendered.strip()
 
 
-def merge_prompt(prompt, skill_path=None, extra_skills=None, custom_prompt=None, prompt_locale=None):
+def _format_personal_agents_line(personal_agents, effective_locale):
+    if not personal_agents:
+        return ""
+    entries = []
+    seen_ids = set()
+    for item in personal_agents:
+        if not isinstance(item, dict) or item.get("enabled") is False:
+            continue
+        pid = item.get("id")
+        sp = item.get("systemPrompt")
+        if not isinstance(pid, str) or not pid.strip() or pid in seen_ids:
+            continue
+        if not isinstance(sp, str) or not sp.strip():
+            continue
+        seen_ids.add(pid)
+        raw_name = item.get("name")
+        label = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else pid.strip()
+        entries.append((pid.strip(), label))
+    if not entries:
+        return ""
+    if effective_locale == "en":
+        roster = "; ".join(f"&{label} (id: {pid})" for pid, label in entries)
+        return (
+            "Available personal agents (ONLY when the user explicitly summons one with &Name or &id, "
+            "call list_profiles to read its config and create_agent with notifyOnFinish=true to delegate "
+            f"and report back; never trigger without an explicit & mention): {roster}"
+        )
+    roster = "、".join(f"&{label} (id: {pid})" for pid, label in entries)
+    return (
+        "可用个人 Agent（仅当用户消息显式以 &名称 或 &ID 点名召唤时，调用 list_profiles 读取对应配置并通过 "
+        f"create_agent(notifyOnFinish=true) 派生后台子 Agent 执行后回传；未以 & 点名时绝不自动触发）：{roster}"
+    )
+
+
+def merge_prompt(
+    prompt,
+    skill_path=None,
+    extra_skills=None,
+    custom_prompt=None,
+    prompt_locale=None,
+    *,
+    personal_agents=None,
+):
     if prompt.count(START) != prompt.count(END) or prompt.count(START) > 1:
         raise ValueError("Malformed paseo-shared prompt markers")
     if START in prompt:
@@ -440,6 +482,9 @@ def merge_prompt(prompt, skill_path=None, extra_skills=None, custom_prompt=None,
         else:
             listed = "；".join(f"{name}: {path.as_posix()}" for name, path in skills_list)
             lines.append(f"可用共享技能（按需读取对应 SKILL.md）：{listed}")
+    roster_line = _format_personal_agents_line(personal_agents, effective_locale)
+    if roster_line:
+        lines.append(roster_line)
     block = f"{START}\n" + "\n".join(lines) + f"\n{END}"
     return f"{prompt}\n\n{block}" if prompt else block
 
@@ -483,6 +528,7 @@ def merge_config(
         extra_skills,
         custom_prompt=custom_prompt,
         prompt_locale=prompt_locale,
+        personal_agents=daemon["agentProfiles"] if enable_tools else None,
     )
     if enable_tools:
         if daemon.get("mcp") is None:

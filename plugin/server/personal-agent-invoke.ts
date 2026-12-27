@@ -66,7 +66,7 @@ export function resolveTargetPersonalAgent<T extends Pick<PersonalAgentSummary, 
   profiles: readonly T[],
   rawTarget: string,
 ): T | null {
-  const target = rawTarget.replace(/^@+/, "").trim();
+  const target = rawTarget.replace(/^[&@]+/, "").trim();
   if (!target) return null;
   const lower = target.toLowerCase();
 
@@ -93,7 +93,7 @@ function formatProviderSpec(provider: string, model: string): string {
 function summarizeTaskTitle(profileName: string, task: string): string {
   const firstLine = task.split("\n")[0]?.trim().replace(/\s+/g, " ") ?? "";
   const clipped = firstLine.length > 36 ? `${firstLine.slice(0, 35)}…` : firstLine;
-  const raw = clipped ? `[@${profileName}] ${clipped}` : `[@${profileName}]`;
+  const raw = clipped ? `[&${profileName}] ${clipped}` : `[&${profileName}]`;
   return raw.slice(0, 60);
 }
 
@@ -198,7 +198,7 @@ export class PersonalAgentInvoker {
     const matched = resolveTargetPersonalAgent(entries, input.profileId);
     if (!matched) {
       const availableProfiles = entries.map(({ id, name }) => ({ id, name }));
-      const listLabel = availableProfiles.map((p) => `@${p.id} (${p.name})`).join(", ");
+      const listLabel = availableProfiles.map((p) => `&${p.name} (${p.id})`).join(", ");
       return {
         ok: false,
         code: "PROFILE_NOT_FOUND",
@@ -284,7 +284,7 @@ export class PersonalAgentInvoker {
           paseo,
           parentAgentId,
           child.id,
-          `[@${profileName}]\n\n${reply}`,
+          `[&${profileName}]\n\n${reply}`,
           `fleet-personal-${child.id}`,
         );
         return;
@@ -296,7 +296,7 @@ export class PersonalAgentInvoker {
           paseo,
           parentAgentId,
           child.id,
-          `[@${profileName} · Error]\n\n${reason}`,
+          `[&${profileName} · Error]\n\n${reason}`,
           `fleet-personal-err-${child.id}`,
         );
         return;

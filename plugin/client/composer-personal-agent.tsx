@@ -1,4 +1,4 @@
-import React, { type ComponentType, useEffect, useState } from "react";
+import React, { type ComponentType, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import * as pluginClient from "@getpaseo/plugin/client";
 import type {
@@ -11,9 +11,12 @@ import type { PluginText, PluginTheme } from "@getpaseo/plugin";
 import * as pluginUi from "@getpaseo/plugin/client/ui";
 import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import {
+  applyAmpersandMentionReplacement,
+  findActiveAmpersandTrigger,
   parseSlashAgentCommand,
   personalAgentInvokeRpc,
   personalAgentsListRpc,
+  type AmpersandTriggerMatch,
   type PersonalAgentInvokeMode,
   type PersonalAgentSummary,
 } from "../shared/contracts-invoke.ts";
@@ -45,6 +48,7 @@ interface RuntimeComposerPillItemProps extends PluginHostProps {
 interface RuntimeComposerHandle {
   readonly prompt: string;
   setPrompt(text: string): void;
+  focus?: () => Promise<void>;
 }
 
 interface ExtendedPluginClientContext extends PluginClientContext {
@@ -76,22 +80,48 @@ function summarizeSystemPrompt(prompt: string): string {
   return singleLine.length > 72 ? `${singleLine.slice(0, 71)}…` : singleLine;
 }
 
-function matchDraftMention(
+function filterProfilesByQuery(
+  profiles: readonly PersonalAgentSummary[],
+  query: string,
+): PersonalAgentSummary[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...profiles];
+  return profiles.filter(
+    (p) => p.name.toLowerCase().includes(needle) || p.id.toLowerCase().includes(needle),
+  );
+}
+
+function extractDraftSeed(
   draft: string,
   profiles: readonly PersonalAgentSummary[],
-): { profileId: string; remainingTask: string } | null {
+  trigger: AmpersandTriggerMatch | null,
+): { profileId: string | null; seedTask: string; fromDraft: boolean } {
+  if (trigger) {
+    const before = draft.slice(0, trigger.start).trim();
+    const filtered = filterProfilesByQuery(profiles, trigger.query);
+    return {
+      profileId: filtered[0]?.id ?? profiles[0]?.id ?? null,
+      seedTask: before,
+      fromDraft: Boolean(before || draft.trim()),
+    };
+  }
   const trimmed = draft.trim();
-  if (!trimmed.startsWith("@")) return null;
-  const parsed = parseSlashAgentCommand(trimmed);
-  if (!parsed.ok) return null;
-  const lower = parsed.target.toLowerCase();
-  const hit =
-    profiles.find((p) => p.id.toLowerCase() === lower) ??
-    profiles.find((p) => p.name.toLowerCase() === lower) ??
-    profiles.find(
-      (p) => p.id.toLowerCase().startsWith(lower) || p.name.toLowerCase().startsWith(lower),
-    );
-  return hit ? { profileId: hit.id, remainingTask: parsed.task } : null;
+  if (trimmed.startsWith("&") || trimmed.startsWith("@")) {
+    const parsed = parseSlashAgentCommand(trimmed);
+    if (parsed.ok) {
+      const lower = parsed.target.toLowerCase();
+      const hit =
+        profiles.find((p) => p.id.toLowerCase() === lower || p.name.toLowerCase() === lower) ??
+        profiles.find(
+          (p) => p.id.toLowerCase().startsWith(lower) || p.name.toLowerCase().startsWith(lower),
+        );
+      if (hit) return { profileId: hit.id, seedTask: parsed.task, fromDraft: true };
+    }
+  }
+  if (trimmed && !trimmed.startsWith("/")) {
+    return { profileId: profiles[0]?.id ?? null, seedTask: trimmed, fromDraft: true };
+  }
+  return { profileId: profiles[0]?.id ?? null, seedTask: "", fromDraft: false };
 }
 
 function PersonalAgentOptionList({
@@ -115,7 +145,7 @@ function PersonalAgentOptionList({
             <Pressable
               key={p.id}
               accessibilityRole="button"
-              accessibilityLabel={`@${p.name}`}
+              accessibilityLabel={`&${p.name}`}
               onPress={() => onSelect(p.id)}
               style={{
                 paddingHorizontal: 10,
@@ -129,7 +159,7 @@ function PersonalAgentOptionList({
             >
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                 <Text style={{ fontSize: 13, fontWeight: "600", color: colors.foreground }} numberOfLines={1}>
-                  @{p.name}
+                  &{p.name}
                 </Text>
                 <Text style={{ fontSize: 11, color: colors.foregroundMuted }} numberOfLines={1}>
                   {runtimeMeta}
@@ -180,6 +210,85 @@ function PersonalAgentEmptyCard({
   );
 }
 
+function PersonalAgentActionRow({
+  t,
+  colors,
+  canInsert,
+  canSubmit,
+  busyMode,
+  onInsertMention,
+  onSubmitMode,
+}: {
+  t: TranslateFn;
+  colors: PluginTheme["colors"];
+  canInsert: boolean;
+  canSubmit: boolean;
+  busyMode: PersonalAgentInvokeMode | null;
+  onInsertMention: () => void;
+  onSubmitMode: (mode: PersonalAgentInvokeMode) => void;
+}) {
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+      {canInsert ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={onInsertMention}
+          style={{
+            paddingHorizontal: 9,
+            paddingVertical: 7,
+            borderRadius: 7,
+            borderWidth: 1,
+            borderColor: colors.border,
+            backgroundColor: colors.surface0,
+          }}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "600", color: colors.foreground }}>
+            {t("composerAgent.insertMentionBtn")}
+          </Text>
+        </Pressable>
+      ) : (
+        <View />
+      )}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Pressable
+          accessibilityRole="button"
+          disabled={!canSubmit}
+          onPress={() => onSubmitMode("standalone")}
+          style={{
+            paddingHorizontal: 10,
+            paddingVertical: 7,
+            borderRadius: 7,
+            borderWidth: 1,
+            borderColor: colors.border,
+            backgroundColor: colors.surface1,
+            opacity: canSubmit ? 1 : 0.45,
+          }}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "600", color: colors.foreground }}>
+            {t("composerAgent.standaloneBtn")}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={!canSubmit}
+          onPress={() => onSubmitMode("delegate")}
+          style={{
+            paddingHorizontal: 12,
+            paddingVertical: 7,
+            borderRadius: 7,
+            backgroundColor: colors.accent,
+            opacity: canSubmit ? 1 : 0.45,
+          }}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "600", color: colors.accentForeground }}>
+            {busyMode ? t("composerAgent.delegatingBtn") : t("composerAgent.delegateBtn")}
+          </Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 function PersonalAgentPopover({
   workspaceId,
   agentId,
@@ -201,26 +310,20 @@ function PersonalAgentPopover({
   const [includeContext, setIncludeContext] = useState(true);
   const [busyMode, setBusyMode] = useState<PersonalAgentInvokeMode | null>(null);
 
+  const livePrompt = composer?.prompt ?? "";
+  const activeTrigger = findActiveAmpersandTrigger(livePrompt);
+
   useEffect(() => {
     let alive = true;
-    const draft = composer?.prompt?.trim() ?? "";
     void listAgents({})
       .then((res) => {
         if (!alive) return;
         const next = res.profiles ?? [];
         setProfiles(next);
-        const mention = matchDraftMention(draft, next);
-        if (mention) {
-          setSelectedId(mention.profileId);
-          setTask(mention.remainingTask);
-          setConsumedDraft(true);
-        } else {
-          if (next[0]) setSelectedId(next[0].id);
-          if (draft && !draft.startsWith("/")) {
-            setTask(draft);
-            setConsumedDraft(true);
-          }
-        }
+        const seed = extractDraftSeed(livePrompt, next, findActiveAmpersandTrigger(livePrompt));
+        if (seed.profileId) setSelectedId(seed.profileId);
+        if (seed.seedTask) setTask(seed.seedTask);
+        setConsumedDraft(seed.fromDraft);
       })
       .catch(() => {
         if (alive) setProfiles([]);
@@ -228,10 +331,28 @@ function PersonalAgentPopover({
     return () => {
       alive = false;
     };
-  }, [agentId, composer, listAgents]);
+  }, [agentId, listAgents]);
 
-  const selected = profiles?.find((p) => p.id === selectedId) ?? profiles?.[0] ?? null;
+  const visibleProfiles =
+    profiles && activeTrigger ? filterProfilesByQuery(profiles, activeTrigger.query) : (profiles ?? []);
+  const selected =
+    visibleProfiles.find((p) => p.id === selectedId) ??
+    visibleProfiles[0] ??
+    profiles?.find((p) => p.id === selectedId) ??
+    null;
   const canSubmit = Boolean(selected && task.trim() && !busyMode);
+
+  const insertIntoComposer = () => {
+    if (!selected || !composer) return;
+    const nextPrompt = applyAmpersandMentionReplacement(composer.prompt, selected.name, activeTrigger);
+    composer.setPrompt(nextPrompt);
+    close();
+    if (typeof composer.focus === "function") {
+      void composer.focus().catch(() => {
+        // Ignore focus failure when tab is transitioning.
+      });
+    }
+  };
 
   const submit = async (mode: PersonalAgentInvokeMode) => {
     if (!selected || !task.trim() || busyMode) return;
@@ -250,7 +371,7 @@ function PersonalAgentPopover({
         setBusyMode(null);
         return;
       }
-      if (consumedDraft && composer) {
+      if ((consumedDraft || activeTrigger) && composer) {
         composer.setPrompt("");
       }
       toast.show(
@@ -267,7 +388,7 @@ function PersonalAgentPopover({
   };
 
   return (
-    <View style={{ width: 340, maxWidth: "100%", padding: 14, gap: 10 }}>
+    <View style={{ width: 352, maxWidth: "100%", padding: 14, gap: 10 }}>
       <View style={{ gap: 2 }}>
         <Text style={{ fontSize: 14, fontWeight: "700", color: colors.foreground }}>
           {t("composerAgent.popoverTitle")}
@@ -290,12 +411,18 @@ function PersonalAgentPopover({
         />
       ) : (
         <>
-          <PersonalAgentOptionList
-            profiles={profiles}
-            selectedId={selected?.id ?? ""}
-            onSelect={setSelectedId}
-            colors={colors}
-          />
+          {visibleProfiles.length === 0 && activeTrigger ? (
+            <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>
+              {t("composerAgent.noMatchHint", { query: activeTrigger.query })}
+            </Text>
+          ) : (
+            <PersonalAgentOptionList
+              profiles={visibleProfiles}
+              selectedId={selected?.id ?? ""}
+              onSelect={setSelectedId}
+              colors={colors}
+            />
+          )}
           <TextInput
             value={task}
             onChangeText={(next) => {
@@ -306,8 +433,8 @@ function PersonalAgentPopover({
             placeholder={t("composerAgent.taskPlaceholder", { name: selected?.name ?? "Agent" })}
             placeholderTextColor={colors.foregroundMuted}
             style={{
-              minHeight: 68,
-              maxHeight: 132,
+              minHeight: 64,
+              maxHeight: 128,
               paddingHorizontal: 10,
               paddingVertical: 8,
               borderRadius: 8,
@@ -335,42 +462,15 @@ function PersonalAgentPopover({
               {t("composerAgent.contextToggle")}
             </Text>
           </Pressable>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
-            <Pressable
-              accessibilityRole="button"
-              disabled={!canSubmit}
-              onPress={() => void submit("standalone")}
-              style={{
-                paddingHorizontal: 10,
-                paddingVertical: 7,
-                borderRadius: 7,
-                borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: colors.surface1,
-                opacity: canSubmit ? 1 : 0.45,
-              }}
-            >
-              <Text style={{ fontSize: 12, fontWeight: "600", color: colors.foreground }}>
-                {t("composerAgent.standaloneBtn")}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              disabled={!canSubmit}
-              onPress={() => void submit("delegate")}
-              style={{
-                paddingHorizontal: 12,
-                paddingVertical: 7,
-                borderRadius: 7,
-                backgroundColor: colors.accent,
-                opacity: canSubmit ? 1 : 0.45,
-              }}
-            >
-              <Text style={{ fontSize: 12, fontWeight: "600", color: colors.accentForeground }}>
-                {busyMode ? t("composerAgent.delegatingBtn") : t("composerAgent.delegateBtn")}
-              </Text>
-            </Pressable>
-          </View>
+          <PersonalAgentActionRow
+            t={t}
+            colors={colors}
+            canInsert={Boolean(selected && composer)}
+            canSubmit={canSubmit}
+            busyMode={busyMode}
+            onInsertMention={insertIntoComposer}
+            onSubmitMode={(mode) => void submit(mode)}
+          />
         </>
       )}
     </View>
@@ -380,11 +480,27 @@ function PersonalAgentPopover({
 function PersonalAgentComposerPill(props: RuntimeComposerPillItemProps) {
   const { t } = useFleetTranslation();
   const colors = props.theme?.colors ?? FALLBACK_COLORS;
-  const open = () => props.openPopover(PersonalAgentPopover);
+  const composer = useOptionalAgentComposer(props.agentId);
+  const trigger = composer ? findActiveAmpersandTrigger(composer.prompt) : null;
+  const lastAutoOpenedStartRef = useRef<number | null>(null);
+  const openPopoverFn = props.openPopover;
+
+  useEffect(() => {
+    if (!trigger) {
+      lastAutoOpenedStartRef.current = null;
+      return;
+    }
+    if (lastAutoOpenedStartRef.current !== trigger.start) {
+      lastAutoOpenedStartRef.current = trigger.start;
+      openPopoverFn(PersonalAgentPopover);
+    }
+  }, [trigger, openPopoverFn]);
+
+  const open = () => openPopoverFn(PersonalAgentPopover);
   if (NativeComposerPill) {
     return (
       <NativeComposerPill
-        icon="AtSign"
+        icon="Bot"
         label={t("composerAgent.pillLabel")}
         title={t("composerAgent.pillTitle")}
         onPress={open}
@@ -426,7 +542,7 @@ async function runPersonalAgentSlashCommand(
     if (listed.profiles.length === 0) {
       throw new Error(t("composerAgent.slashNoAgentsError"));
     }
-    const agents = listed.profiles.map((p) => `@${p.id} (${p.name})`).join(", ");
+    const agents = listed.profiles.map((p) => `&${p.name} (${p.id})`).join(", ");
     throw new Error(t("composerAgent.slashUsageError", { agents }));
   }
 
@@ -444,7 +560,7 @@ async function runPersonalAgentSlashCommand(
       throw new Error(t("composerAgent.slashNoAgentsError"));
     }
     if (res.code === "PROFILE_NOT_FOUND") {
-      const agents = (res.availableProfiles ?? []).map((p) => `@${p.id} (${p.name})`).join(", ");
+      const agents = (res.availableProfiles ?? []).map((p) => `&${p.name} (${p.id})`).join(", ");
       throw new Error(t("composerAgent.profileNotFoundError", { target: parsed.target, agents }));
     }
     throw new Error(res.message);

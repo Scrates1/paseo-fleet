@@ -24,7 +24,9 @@ const { HubManager } = await import("../server/hub-manager.ts");
 const { EnrollmentLeaseCoordinator, ObservationStore } = await import("../server/coordinator.ts");
 const { PolicySchema } = await import("../shared/settings.ts");
 const {
+  applyAmpersandMentionReplacement,
   extractPersonalAgentSummary,
+  findActiveAmpersandTrigger,
   parseSlashAgentCommand,
 } = await import("../shared/contracts-invoke.ts");
 const {
@@ -471,8 +473,29 @@ test("Disabled paseo-engineering stays unmounted while exposing its workflow dia
 });
 
 test("PersonalAgentInvoker and /agent parser summon synced personal agents with context and relay replies back to parent", async () => {
-  // 1. Slash / @mention command parsing
-  assert.deepEqual(parseSlashAgentCommand("@rust_auditor 检查并发死锁"), {
+  // 0. Dedicated & trigger detection (zero collision with &&, URLs, or mid-word &)
+  assert.deepEqual(findActiveAmpersandTrigger("&"), { start: 0, end: 1, query: "" });
+  assert.deepEqual(findActiveAmpersandTrigger("&文"), { start: 0, end: 2, query: "文" });
+  assert.deepEqual(findActiveAmpersandTrigger("帮我看看这段 &Rust"), {
+    start: 7,
+    end: 12,
+    query: "Rust",
+  });
+  assert.equal(findActiveAmpersandTrigger("npm test &&"), null);
+  assert.equal(findActiveAmpersandTrigger("npm test && git status"), null);
+  assert.equal(findActiveAmpersandTrigger("https://example.com?a=1&b=2"), null);
+  assert.equal(findActiveAmpersandTrigger("a & b"), null);
+  assert.equal(
+    applyAmpersandMentionReplacement("帮我看看 &文", "文章润色官", { start: 5, end: 7, query: "文" }),
+    "帮我看看 &文章润色官 ",
+  );
+  assert.equal(
+    applyAmpersandMentionReplacement("&ru", "Rust 安全审计员", { start: 0, end: 3, query: "ru" }),
+    "&「Rust 安全审计员」 ",
+  );
+
+  // 1. Slash / &mention command parsing
+  assert.deepEqual(parseSlashAgentCommand("&rust_auditor 检查并发死锁"), {
     ok: true,
     target: "rust_auditor",
     task: "检查并发死锁",
@@ -486,7 +509,7 @@ test("PersonalAgentInvoker and /agent parser summon synced personal agents with 
     mode: "standalone",
     includeRecentContext: false,
   });
-  assert.deepEqual(parseSlashAgentCommand("@「文章润色官」 精简首段"), {
+  assert.deepEqual(parseSlashAgentCommand("&「文章润色官」 精简首段"), {
     ok: true,
     target: "文章润色官",
     task: "精简首段",
@@ -532,7 +555,7 @@ test("PersonalAgentInvoker and /agent parser summon synced personal agents with 
     { id: "rust_perf", name: "Rust 性能官" },
     { id: "prose_editor", name: "文章润色官" },
   ];
-  assert.equal(resolveTargetPersonalAgent(pool, "@rust_auditor")?.id, "rust_auditor");
+  assert.equal(resolveTargetPersonalAgent(pool, "&rust_auditor")?.id, "rust_auditor");
   assert.equal(resolveTargetPersonalAgent(pool, "文章润色官")?.id, "prose_editor");
   assert.equal(resolveTargetPersonalAgent(pool, "prose")?.id, "prose_editor");
   assert.equal(resolveTargetPersonalAgent(pool, "rust"), null);
@@ -660,7 +683,7 @@ test("PersonalAgentInvoker and /agent parser summon synced personal agents with 
   });
   await new Promise((r) => setTimeout(r, 15));
   assert.equal(parentSentMessages.length, 1);
-  assert.match(parentSentMessages[0].text, /\[@Rust 安全审计员\]/);
+  assert.match(parentSentMessages[0].text, /\[&Rust 安全审计员\]/);
   assert.match(parentSentMessages[0].text, /重入死锁风险/);
   assert.deepEqual(parentSentMessages[0].options, {
     sourceAgentId: "agt_child_rust_01",

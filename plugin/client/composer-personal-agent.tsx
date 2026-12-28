@@ -11,6 +11,13 @@ import type { PluginText, PluginTheme } from "@getpaseo/plugin";
 import * as pluginUi from "@getpaseo/plugin/client/ui";
 import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import {
+  COMPOSER_FALLBACK_COLORS,
+  createComposerAgentTranslator,
+  enComposerAgent,
+  zhCNComposerAgent,
+  type ComposerAgentTranslateFn,
+} from "../shared/composer-agent-resources.ts";
+import {
   applyAmpersandMentionReplacement,
   findActiveAmpersandTrigger,
   parseSlashAgentCommand,
@@ -20,8 +27,18 @@ import {
   type PersonalAgentInvokeMode,
   type PersonalAgentSummary,
 } from "../shared/contracts-invoke.ts";
-import { createStaticTranslator, messages, useFleetTranslation, type TranslateFn } from "./i18n.ts";
-import { FALLBACK_COLORS } from "./ui-primitives.tsx";
+
+const composerAgentMessages = pluginClient.defineTranslations({
+  resources: {
+    en: { composerAgent: enComposerAgent },
+    "zh-CN": { composerAgent: zhCNComposerAgent },
+  },
+});
+
+function useComposerAgentTranslation(): { t: ComposerAgentTranslateFn } {
+  const { t } = pluginClient.useTranslation(composerAgentMessages);
+  return { t: t as unknown as ComposerAgentTranslateFn };
+}
 
 interface RuntimeComposerPillProps {
   icon: string;
@@ -181,31 +198,33 @@ function PersonalAgentEmptyCard({
   colors,
   onOpenStudio,
 }: {
-  t: TranslateFn;
+  t: ComposerAgentTranslateFn;
   colors: PluginTheme["colors"];
-  onOpenStudio: () => void;
+  onOpenStudio?: () => void;
 }) {
   return (
     <View style={{ gap: 10, paddingVertical: 4 }}>
       <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
         {t("composerAgent.emptyHint")}
       </Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t("composerAgent.openStudioBtn")}
-        onPress={onOpenStudio}
-        style={{
-          alignSelf: "flex-start",
-          paddingHorizontal: 12,
-          paddingVertical: 7,
-          borderRadius: 7,
-          backgroundColor: colors.accent,
-        }}
-      >
-        <Text style={{ fontSize: 12, fontWeight: "600", color: colors.accentForeground }}>
-          {t("composerAgent.openStudioBtn")}
-        </Text>
-      </Pressable>
+      {onOpenStudio ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("composerAgent.openStudioBtn")}
+          onPress={onOpenStudio}
+          style={{
+            alignSelf: "flex-start",
+            paddingHorizontal: 12,
+            paddingVertical: 7,
+            borderRadius: 7,
+            backgroundColor: colors.accent,
+          }}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "600", color: colors.accentForeground }}>
+            {t("composerAgent.openStudioBtn")}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -219,7 +238,7 @@ function PersonalAgentActionRow({
   onInsertMention,
   onSubmitMode,
 }: {
-  t: TranslateFn;
+  t: ComposerAgentTranslateFn;
   colors: PluginTheme["colors"];
   canInsert: boolean;
   canSubmit: boolean;
@@ -295,9 +314,10 @@ function PersonalAgentPopover({
   theme,
   close,
   openScreen,
-}: RuntimeComposerPillPopoverProps) {
-  const colors = theme?.colors ?? FALLBACK_COLORS;
-  const { t } = useFleetTranslation();
+  canOpenStudio = true,
+}: RuntimeComposerPillPopoverProps & { canOpenStudio?: boolean }) {
+  const colors = theme?.colors ?? COMPOSER_FALLBACK_COLORS;
+  const { t } = useComposerAgentTranslation();
   const toast = useToast();
   const listAgents = pluginClient.useRpc(personalAgentsListRpc);
   const invokeAgent = pluginClient.useRpc(personalAgentInvokeRpc);
@@ -404,10 +424,14 @@ function PersonalAgentPopover({
         <PersonalAgentEmptyCard
           t={t}
           colors={colors}
-          onOpenStudio={() => {
-            close();
-            openScreen({ screenId: "manager", params: { tab: "roles" } });
-          }}
+          onOpenStudio={
+            canOpenStudio
+              ? () => {
+                  close();
+                  openScreen({ screenId: "manager", params: { tab: "roles" } });
+                }
+              : undefined
+          }
         />
       ) : (
         <>
@@ -477,65 +501,70 @@ function PersonalAgentPopover({
   );
 }
 
-function PersonalAgentComposerPill(props: RuntimeComposerPillItemProps) {
-  const { t } = useFleetTranslation();
-  const colors = props.theme?.colors ?? FALLBACK_COLORS;
-  const composer = useOptionalAgentComposer(props.agentId);
-  const trigger = composer ? findActiveAmpersandTrigger(composer.prompt) : null;
-  const lastAutoOpenedStartRef = useRef<number | null>(null);
-  const openPopoverFn = props.openPopover;
-
-  useEffect(() => {
-    if (!trigger) {
-      lastAutoOpenedStartRef.current = null;
-      return;
-    }
-    if (lastAutoOpenedStartRef.current !== trigger.start) {
-      lastAutoOpenedStartRef.current = trigger.start;
-      openPopoverFn(PersonalAgentPopover);
-    }
-  }, [trigger, openPopoverFn]);
-
-  const open = () => openPopoverFn(PersonalAgentPopover);
-  if (NativeComposerPill) {
-    return (
-      <NativeComposerPill
-        icon="Bot"
-        label={t("composerAgent.pillLabel")}
-        title={t("composerAgent.pillTitle")}
-        onPress={open}
-      />
-    );
-  }
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={t("composerAgent.pillTitle")}
-      onPress={open}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 4,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: colors.border,
-        backgroundColor: colors.surface1,
-      }}
-    >
-      <Text style={{ fontSize: 11, fontWeight: "600", color: colors.foreground }}>
-        {t("composerAgent.pillLabel")}
-      </Text>
-    </Pressable>
+function createPersonalAgentComposerPill(canOpenStudio: boolean) {
+  const BoundPopover = (popoverProps: RuntimeComposerPillPopoverProps) => (
+    <PersonalAgentPopover {...popoverProps} canOpenStudio={canOpenStudio} />
   );
+  return function PersonalAgentComposerPill(props: RuntimeComposerPillItemProps) {
+    const { t } = useComposerAgentTranslation();
+    const colors = props.theme?.colors ?? COMPOSER_FALLBACK_COLORS;
+    const composer = useOptionalAgentComposer(props.agentId);
+    const trigger = composer ? findActiveAmpersandTrigger(composer.prompt) : null;
+    const lastAutoOpenedStartRef = useRef<number | null>(null);
+    const openPopoverFn = props.openPopover;
+
+    useEffect(() => {
+      if (!trigger) {
+        lastAutoOpenedStartRef.current = null;
+        return;
+      }
+      if (lastAutoOpenedStartRef.current !== trigger.start) {
+        lastAutoOpenedStartRef.current = trigger.start;
+        openPopoverFn(BoundPopover);
+      }
+    }, [trigger, openPopoverFn]);
+
+    const open = () => openPopoverFn(BoundPopover);
+    if (NativeComposerPill) {
+      return (
+        <NativeComposerPill
+          icon="Bot"
+          label={t("composerAgent.pillLabel")}
+          title={t("composerAgent.pillTitle")}
+          onPress={open}
+        />
+      );
+    }
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("composerAgent.pillTitle")}
+        onPress={open}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 4,
+          paddingHorizontal: 8,
+          paddingVertical: 4,
+          borderRadius: 999,
+          borderWidth: 1,
+          borderColor: colors.border,
+          backgroundColor: colors.surface1,
+        }}
+      >
+        <Text style={{ fontSize: 11, fontWeight: "600", color: colors.foreground }}>
+          {t("composerAgent.pillLabel")}
+        </Text>
+      </Pressable>
+    );
+  };
 }
 
 async function runPersonalAgentSlashCommand(
   ctx: PluginAgentCommandContext & { args: string },
   locale?: string,
 ): Promise<void> {
-  const t = createStaticTranslator(locale);
+  const t = createComposerAgentTranslator(locale);
   const parsed = parseSlashAgentCommand(ctx.args);
   if (!parsed.ok) {
     const listed = await ctx.rpc(personalAgentsListRpc, {});
@@ -567,15 +596,20 @@ async function runPersonalAgentSlashCommand(
   }
 }
 
-export function registerPersonalAgentComposer(client: PluginClientContext): Array<() => void> {
+export function registerPersonalAgentComposer(
+  client: PluginClientContext,
+  options?: { canOpenStudio?: boolean },
+): Array<() => void> {
+  const canOpenStudio = options?.canOpenStudio ?? true;
+  const PillComponent = createPersonalAgentComposerPill(canOpenStudio);
   const cleanups: Array<() => void> = [];
   if (typeof client.addSlashCommand === "function") {
     cleanups.push(
       client.addSlashCommand({
         name: "agent",
         context: "agent",
-        description: messages.message("composerAgent.slashDescription"),
-        argumentHint: messages.message("composerAgent.slashArgHint"),
+        description: composerAgentMessages.message("composerAgent.slashDescription"),
+        argumentHint: composerAgentMessages.message("composerAgent.slashArgHint"),
         onSubmit: (ctx) => runPersonalAgentSlashCommand(ctx, client.i18n?.locale),
       }),
     );
@@ -585,8 +619,8 @@ export function registerPersonalAgentComposer(client: PluginClientContext): Arra
     cleanups.push(
       extended.addComposerPillItem({
         id: "personal-agent",
-        title: messages.message("composerAgent.pillTitle"),
-        Component: PersonalAgentComposerPill,
+        title: composerAgentMessages.message("composerAgent.pillTitle"),
+        Component: PillComponent,
       }),
     );
   }

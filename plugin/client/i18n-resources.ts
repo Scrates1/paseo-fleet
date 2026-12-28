@@ -1,5 +1,7 @@
 // Pure i18n resource module — ZERO imports from React or @getpaseo/plugin/client.
 
+import { enComposerAgent, zhCNComposerAgent } from "../shared/composer-agent-resources.ts";
+
 export const en = {
   surface: {
     productName: "Paseo Fleet",
@@ -1541,31 +1543,7 @@ export const en = {
     editSkillMdBtn: "Edit SKILL.md",
   },
 
-  composerAgent: {
-    pillLabel: "& Agent",
-    pillTitle: "Type & or click to summon a Personal Agent",
-    popoverTitle: "Summon Personal Agent (&)",
-    popoverSubtitle: "Type & in chat or pick below to insert &Name or run in background.",
-    loading: "Loading personal agents…",
-    emptyHint: "No active personal agents on this device. Create or enable one with a system prompt in Paseo Fleet.",
-    noMatchHint: "No personal agent matches \"&{{query}}\".",
-    openStudioBtn: "Manage Personal Agents",
-    insertMentionBtn: "Insert &Name",
-    taskLabel: "Task",
-    taskPlaceholder: "Describe what &{{name}} should do…",
-    contextToggle: "Include recent chat context",
-    contextToggleA11y: "Toggle including recent chat context",
-    delegateBtn: "Summon & Reply Here",
-    delegatingBtn: "Summoning…",
-    standaloneBtn: "Open New Chat",
-    delegatedToast: "Summoned &{{name}} in background — reply will return here automatically.",
-    standaloneToast: "Opened new chat with &{{name}}.",
-    slashDescription: "Summon a synced Personal Agent (&) in background and report back",
-    slashArgHint: "<&agent> <task>",
-    slashUsageError: "Usage: /agent <&name-or-id> <task>. Active personal agents: {{agents}}",
-    slashNoAgentsError: "No active personal agents found. Create or enable one in Paseo Fleet first.",
-    profileNotFoundError: "Personal agent \"{{target}}\" was not found. Available: {{agents}}",
-  },
+  composerAgent: enComposerAgent,
 } as const;
 
 export const zhCN = {
@@ -2962,31 +2940,7 @@ export const zhCN = {
     editSkillMdBtn: "编辑 SKILL.md",
   },
 
-  composerAgent: {
-    pillLabel: "& 个人 Agent",
-    pillTitle: "输入 & 或点击召唤个人 Agent",
-    popoverTitle: "召唤个人 Agent（&）",
-    popoverSubtitle: "在输入框敲 & 可自动唤出列表，支持一键填入 &角色名 或直接后台派单回传。",
-    loading: "正在加载个人 Agent…",
-    emptyHint: "当前设备暂无启用中的个人 Agent，可在 Paseo Fleet 中新建或开启。",
-    noMatchHint: "没有匹配「&{{query}}」的个人 Agent。",
-    openStudioBtn: "管理个人 Agent",
-    insertMentionBtn: "填入 &角色名",
-    taskLabel: "任务内容",
-    taskPlaceholder: "输入交给 &{{name}} 处理的任务…",
-    contextToggle: "附带当前对话上下文",
-    contextToggleA11y: "切换是否附带当前对话上下文",
-    delegateBtn: "召唤协作并回传",
-    delegatingBtn: "正在召唤…",
-    standaloneBtn: "新开独立会话",
-    delegatedToast: "已召唤 &{{name}} 后台处理，完成后自动回传当前对话。",
-    standaloneToast: "已用 &{{name}} 新开独立会话。",
-    slashDescription: "召唤已同步的个人 Agent（&）后台执行并回传结论",
-    slashArgHint: "<&角色名或ID> <任务内容>",
-    slashUsageError: "用法：/agent <&角色名或ID> <任务内容>。当前可用个人 Agent：{{agents}}",
-    slashNoAgentsError: "当前没有启用中的个人 Agent，请先在 Paseo Fleet 中新建或开启。",
-    profileNotFoundError: "未找到个人 Agent「{{target}}」，当前可用：{{agents}}",
-  },
+  composerAgent: zhCNComposerAgent,
 } as const;
 
 export type UpstreamLocale = "en" | "zh-CN";

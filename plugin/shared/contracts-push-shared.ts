@@ -1,28 +1,17 @@
 import { z } from "zod";
+import {
+  contractIdSchema,
+  MAX_SYSTEM_PROMPT_CHARS,
+  normalizeSystemPrompt,
+} from "./contracts-invoke.ts";
 import { ObservationRecordSchema } from "./contracts-observation.ts";
 import { OverrideSourceSchema, ProfileOverrideValueSchema } from "./contracts-overrides.ts";
 
-export const contractIdSchema = z.string().regex(/^[\w.-]{1,128}$/);
+export { contractIdSchema, MAX_SYSTEM_PROMPT_CHARS, normalizeSystemPrompt };
 
 export const profileOverridesSchema = z
   .record(contractIdSchema, ProfileOverrideValueSchema.nullable())
   .optional();
-
-export const MAX_SYSTEM_PROMPT_CHARS = 16384;
-const LONE_SURROGATE_CHECK_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
-
-export function normalizeSystemPrompt(value: unknown): string | undefined {
-  if (value === null || value === undefined) return undefined;
-  if (typeof value !== "string") throw Error("Profile systemPrompt must be a string");
-  if (value.includes("\0")) throw Error("Profile systemPrompt contains NUL byte");
-  if (LONE_SURROGATE_CHECK_RE.test(value)) throw Error("Profile systemPrompt contains invalid UTF-16 surrogate");
-  const normalized = value.replace(/\r\n?/g, "\n").trim();
-  if (!normalized) return undefined;
-  if (normalized.length > MAX_SYSTEM_PROMPT_CHARS) {
-    throw Error(`Profile systemPrompt exceeds ${MAX_SYSTEM_PROMPT_CHARS} characters`);
-  }
-  return normalized;
-}
 
 export const SharedProfileSchema = z
   .object({

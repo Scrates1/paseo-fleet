@@ -1518,6 +1518,7 @@ class RoleRoutesTests(unittest.TestCase):
         )
         zh_prompt = with_personal_zh["daemon"]["appendSystemPrompt"]
         self.assertIn("&文章润色官 (id: prose_editor)", zh_prompt)
+        self.assertIn("settings={modeId, thinkingOptionId, systemPrompt, features: options}", zh_prompt)
         self.assertNotIn("&Gemini Carbon", zh_prompt)
 
         with_personal_en = sync.merge_config(
@@ -1537,6 +1538,7 @@ class RoleRoutesTests(unittest.TestCase):
         )
         en_prompt = with_personal_en["daemon"]["appendSystemPrompt"]
         self.assertIn("&Rust Auditor (id: rust_auditor)", en_prompt)
+        self.assertIn("settings={modeId, thinkingOptionId, systemPrompt, features: options}", en_prompt)
         self.assertIsNone(sync.CJK_RE.search(en_prompt))
 
         after_disable = sync.merge_config(
@@ -1548,6 +1550,126 @@ class RoleRoutesTests(unittest.TestCase):
         )
         self.assertNotIn("prose_editor", after_disable["daemon"]["appendSystemPrompt"])
         self.assertNotIn("可用个人 Agent", after_disable["daemon"]["appendSystemPrompt"])
+
+    def test_reconcile_personal_agent_plugin_lifecycle(self):
+        plugin_v1 = {
+            "paseo-plugin.json": '{"id":"paseo-personal-agents","requirements":{"paseo":">=0.15.2"}}\n',
+            "index.client.tsx": "export default function contribute() { return () => {}; }\n",
+            "index.server.ts": "export default function contribute() { return () => {}; }\n",
+            "shared/contracts-invoke.ts": "export const V = 1;\n",
+        }
+        bundle_v1 = {"personal_agent_plugin": plugin_v1}
+        bundle_v2 = {
+            "personal_agent_plugin": {
+                **plugin_v1,
+                "shared/contracts-invoke.ts": "export const V = 2;\n",
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "paseo-home"
+            home.mkdir(parents=True)
+            cfg_path = home / "config.json"
+            cli_calls = []
+            plugin_state = []
+
+            def fake_call_cli(_cli, _home, *args):
+                cli_calls.append(args)
+                if args == ("plugin", "ls"):
+                    return list(plugin_state)
+                if len(args) >= 3 and args[:2] == ("plugin", "install"):
+                    plugin_state[:] = [
+                        {
+                            "id": "paseo-personal-agents",
+                            "path": args[2],
+                            "enabled": True,
+                            "status": "running",
+                        }
+                    ]
+                    return plugin_state[0]
+                if args == ("plugin", "reload", "paseo-personal-agents"):
+                    if plugin_state:
+                        plugin_state[0]["status"] = "running"
+                    return {"status": "running"}
+                if args == ("plugin", "remove", "paseo-personal-agents"):
+                    plugin_state.clear()
+                    return {"removed": True}
+                raise AssertionError(f"Unexpected CLI call: {args}")
+
+            orig_call = sync.call_cli
+            sync.call_cli = fake_call_cli
+            try:
+                # 1. Plugins globally disabled -> never alters config or calls plugin CLI
+                cfg_path.write_text(json.dumps({"pluginsEnabled": False}), encoding="utf-8")
+                self.assertEqual(
+                    sync.reconcile_personal_agent_plugin("paseo", home, bundle_v1),
+                    "skipped_plugins_disabled",
+                )
+                self.assertEqual(cli_calls, [])
+
+                # 2. Fleet Hub machine with active paseo-fleet -> avoids duplicate composer pill & removes stale companion
+                cfg_path.write_text(
+                    json.dumps(
+                        {
+                            "pluginsEnabled": True,
+                            "plugins": {
+                                "paseo-fleet": {"source": "directory", "path": "/hub/plugin", "enabled": True},
+                                "paseo-personal-agents": {"source": "directory", "path": "/old", "enabled": True},
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    sync.reconcile_personal_agent_plugin("paseo", home, bundle_v1),
+                    "removed_on_hub",
+                )
+                self.assertEqual(cli_calls, [("plugin", "remove", "paseo-personal-agents")])
+                cli_calls.clear()
+
+                cfg_path.write_text(
+                    json.dumps(
+                        {
+                            "pluginsEnabled": True,
+                            "plugins": {
+                                "paseo-fleet": {"source": "directory", "path": "/hub/plugin", "enabled": True}
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    sync.reconcile_personal_agent_plugin("paseo", home, bundle_v1),
+                    "skipped_hub",
+                )
+                self.assertEqual(cli_calls, [])
+
+                # 3. Managed host with pluginsEnabled=True -> installs once, stays unchanged on same digest, reloads & prunes old release on update
+                cfg_path.write_text(json.dumps({"pluginsEnabled": True, "plugins": {}}), encoding="utf-8")
+                self.assertEqual(
+                    sync.reconcile_personal_agent_plugin("paseo", home, bundle_v1),
+                    "installed",
+                )
+                stable_dir = home / "shared-config/personal-agents-plugin"
+                self.assertTrue((stable_dir / "paseo-plugin.json").is_file())
+                cli_calls.clear()
+
+                self.assertEqual(
+                    sync.reconcile_personal_agent_plugin("paseo", home, bundle_v1),
+                    "unchanged",
+                )
+                self.assertEqual(cli_calls, [("plugin", "ls")])
+                cli_calls.clear()
+
+                self.assertEqual(
+                    sync.reconcile_personal_agent_plugin("paseo", home, bundle_v2),
+                    "reloaded",
+                )
+                self.assertIn(("plugin", "reload", "paseo-personal-agents"), cli_calls)
+                self.assertIn("V = 2", (stable_dir / "shared/contracts-invoke.ts").read_text(encoding="utf-8"))
+                releases_root = home / "shared-config/personal-agents-plugin-releases"
+                self.assertEqual(len(list(releases_root.iterdir())), 1)
+            finally:
+                sync.call_cli = orig_call
 
 
 if __name__ == "__main__":

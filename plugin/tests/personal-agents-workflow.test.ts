@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import "./setup.ts";
 
 const {
@@ -1159,6 +1160,46 @@ test("Vertical DAG workflow edges, Bézier layout engine, and disabled-skill rol
     assert.equal(pubDisableAgain.ok, true);
     if (!pubDisableAgain.ok) throw Error(pubDisableAgain.message);
     assert.equal(pubDisableAgain.snapshot.roleRoutes, undefined);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("Zero-dependency companion paseo-personal-agents plugin compiles cleanly without node_modules and registers zero management screens", async () => {
+  const { PERSONAL_AGENT_PLUGIN_FILES } = await import("../server/embedded-personal-agent-plugin.ts");
+  const work = mkdtempSync(join(tmpdir(), "fleet-companion-plugin-"));
+  try {
+    for (const [rel, content] of Object.entries(PERSONAL_AGENT_PLUGIN_FILES)) {
+      const full = join(work, rel);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, content, "utf8");
+    }
+    assert.equal(existsSync(join(work, "node_modules")), false);
+    assert.equal(existsSync(join(work, "package.json")), false);
+
+    const manifest = JSON.parse(PERSONAL_AGENT_PLUGIN_FILES["paseo-plugin.json"] ?? "{}");
+    assert.equal(manifest.id, "paseo-personal-agents");
+
+    const runtimeApp =
+      process.env.PASEO_RUNTIME_APP ?? join(homedir(), ".local/share/paseo-runtime/app");
+    const compilerPath = join(
+      runtimeApp,
+      "node_modules/@getpaseo/server/dist/server/server/plugins/compiler-build.js",
+    );
+    if (existsSync(compilerPath)) {
+      const compiler = (await import(pathToFileURL(compilerPath).href)) as {
+        compileDirectoryPlugin: (
+          dir: string,
+          version: string,
+        ) => Promise<{ clientBundle: string | null; serverBundle: string | null }>;
+      };
+      const compiled = await compiler.compileDirectoryPlugin(work, "0.20.2");
+      assert.ok(compiled.clientBundle && compiled.clientBundle.length > 100);
+      assert.ok(compiled.serverBundle && compiled.serverBundle.length > 100);
+      assert.equal(compiled.clientBundle.includes("addScreen"), false);
+      assert.equal(compiled.clientBundle.includes("addSidebarFooterItem"), false);
+      assert.equal(compiled.clientBundle.includes("addSettingsScreen"), false);
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

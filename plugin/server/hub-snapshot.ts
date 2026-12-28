@@ -14,6 +14,7 @@ import {
   type UpstreamLayerInfo,
   type UpstreamWarningCode,
 } from "../shared/contracts.ts";
+import { PERSONAL_AGENT_PLUGIN_FILES } from "./embedded-personal-agent-plugin.ts";
 import { EMBEDDED_SYNC_PY } from "./embedded-sync-py.ts";
 import { KitValidationError, composeRevision } from "./hub-types.ts";
 import type { HubSnapshotBundle, HubSnapshot, HubProfile, RawLayerData, UpstreamMirrorResult } from "./hub-types.ts";
@@ -151,6 +152,7 @@ export function composeLayeredSnapshot(
     ...(effectivePrompt !== undefined ? { append_system_prompt: effectivePrompt } : {}),
     ...(effectiveSkillTargets !== undefined ? { skill_targets: effectiveSkillTargets } : {}),
     prompt_locale: promptLocale,
+    personal_agent_plugin: PERSONAL_AGENT_PLUGIN_FILES,
   };
   const payloadSha256 = createHash("sha256").update(JSON.stringify({ syncPy, bundle })).digest("hex");
 

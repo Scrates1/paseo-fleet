@@ -2,22 +2,11 @@ import React, { type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
+import { COMPOSER_FALLBACK_COLORS } from "../shared/composer-agent-resources.ts";
 import type { KitItemOrigin } from "../shared/contracts.ts";
 import type { TranslateFn } from "./i18n-resources.ts";
 
-export const FALLBACK_COLORS: PluginTheme["colors"] = {
-  surface0: "#141416",
-  surface1: "#1c1c20",
-  surface2: "#26262b",
-  border: "#323238",
-  foreground: "#f2f2f5",
-  foregroundMuted: "#9e9ea8",
-  accent: "#e07a3c",
-  accentForeground: "#ffffff",
-  statusSuccess: "#3ba55d",
-  statusWarning: "#d99b26",
-  statusDanger: "#e05252",
-};
+export const FALLBACK_COLORS: PluginTheme["colors"] = COMPOSER_FALLBACK_COLORS;
 
 export type BadgeTone = "success" | "warning" | "danger" | "accent" | "neutral";
 export type QuietTagTone = BadgeTone | "outlined";

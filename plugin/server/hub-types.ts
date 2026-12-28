@@ -99,6 +99,7 @@ export interface HubSnapshotBundle {
   append_system_prompt?: string;
   skill_targets?: string[];
   prompt_locale?: ExtendsLocale;
+  personal_agent_plugin?: Readonly<Record<string, string>>;
 }
 
 export interface HubSnapshot {

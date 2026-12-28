@@ -24,6 +24,10 @@ IGNORED_SKILL_DIRS = frozenset({"__pycache__"})
 IGNORED_SKILL_FILES = frozenset({".DS_Store"})
 IGNORED_SKILL_SUFFIXES = (".pyc", ".pyo")
 MANAGED_COPY_MARKER = ".paseo-fleet-managed"
+PERSONAL_AGENT_PLUGIN_ID = "paseo-personal-agents"
+HUB_PLUGIN_ID = "paseo-fleet"
+ALLOWED_PLUGIN_ROOT_FILES = frozenset({"paseo-plugin.json", "index.client.tsx", "index.server.ts"})
+ALLOWED_PLUGIN_SUBDIRS = frozenset({"client", "server", "shared"})
 SKILL_PLACEHOLDER_RE = re.compile(r"\{\{SKILL_PATH:([A-Za-z0-9][A-Za-z0-9._-]{0,63})\}\}")
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
@@ -415,13 +419,15 @@ def _format_personal_agents_line(personal_agents, effective_locale):
         roster = "; ".join(f"&{label} (id: {pid})" for pid, label in entries)
         return (
             "Available personal agents (ONLY when the user explicitly summons one with &Name or &id, "
-            "call list_profiles to read its config and create_agent with notifyOnFinish=true to delegate "
-            f"and report back; never trigger without an explicit & mention): {roster}"
+            "call list_profiles to read its profile and call create_agent with provider='<provider>/<model>', "
+            "notifyOnFinish=true, and settings={modeId, thinkingOptionId, systemPrompt, features: options} "
+            f"to delegate in background and report back; never trigger without an explicit & mention): {roster}"
         )
     roster = "、".join(f"&{label} (id: {pid})" for pid, label in entries)
     return (
-        "可用个人 Agent（仅当用户消息显式以 &名称 或 &ID 点名召唤时，调用 list_profiles 读取对应配置并通过 "
-        f"create_agent(notifyOnFinish=true) 派生后台子 Agent 执行后回传；未以 & 点名时绝不自动触发）：{roster}"
+        "可用个人 Agent（仅当用户消息显式以 &名称 或 &ID 点名召唤时，调用 list_profiles 读取对应配置，并以 "
+        "provider='<provider>/<model>'、notifyOnFinish=true、settings={modeId, thinkingOptionId, systemPrompt, features: options} "
+        f"调用 create_agent 派生后台子 Agent 执行后回传；未以 & 点名时绝不自动触发）：{roster}"
     )
 
 
@@ -1130,6 +1136,135 @@ def resume_transaction(cli, home, host, rollback=False, *, verified_runtime=None
             "digest": (installed.get("digest") if installed else None) if rolling_back else pending["record"]["digest"]}
 
 
+def _validate_personal_agent_plugin_files(raw_files):
+    if not isinstance(raw_files, dict) or not raw_files:
+        return None
+    cleaned = {}
+    for relative, content in raw_files.items():
+        if not isinstance(relative, str) or not isinstance(content, str) or "\0" in content:
+            raise ValueError("Invalid personal_agent_plugin entry")
+        rel = PurePosixPath(relative)
+        is_root = len(rel.parts) == 1 and rel.parts[0] in ALLOWED_PLUGIN_ROOT_FILES
+        is_sub = (
+            len(rel.parts) == 2
+            and rel.parts[0] in ALLOWED_PLUGIN_SUBDIRS
+            and rel.parts[1].endswith((".ts", ".tsx"))
+            and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", rel.parts[1]))
+        )
+        if (rel.is_absolute() or ".." in rel.parts or "\\" in relative or ":" in relative
+                or not (is_root or is_sub)):
+            raise ValueError(f"Disallowed personal_agent_plugin path: {relative}")
+        cleaned[relative] = content
+    if "paseo-plugin.json" not in cleaned:
+        raise ValueError("personal_agent_plugin missing paseo-plugin.json")
+    return cleaned, hashlib.sha256(json_bytes(cleaned)).hexdigest()
+
+
+def _stage_personal_agent_plugin_release(home, plugin_files, plugin_digest):
+    state_dir = home / "shared-config"
+    releases_root = state_dir / "personal-agents-plugin-releases"
+    if state_dir.is_symlink() or (releases_root.exists() and releases_root.is_symlink()):
+        raise ValueError("Refusing symlink shared-config directory for personal agent plugin")
+    version_dir = releases_root / plugin_digest
+    for relative, content in plugin_files.items():
+        target = version_dir / PurePosixPath(relative)
+        for parent in (target, *target.parents):
+            if parent == home:
+                break
+            if parent.is_symlink():
+                raise ValueError("Refusing symlink inside personal agent plugin release")
+        encoded = content.encode("utf-8")
+        if target.exists():
+            if target.read_bytes() != encoded:
+                raise RuntimeError("Immutable personal agent plugin release was modified")
+        else:
+            atomic_write(target, encoded, mode=0o600)
+
+    stable_dir = state_dir / "personal-agents-plugin"
+    in_sync = skill_target_in_sync(stable_dir, version_dir, plugin_digest)
+    if not in_sync:
+        if os.name != "nt":
+            tmp_link = state_dir / f".paseo-personal-plugin-link-{os.getpid()}"
+            tmp_link.unlink(missing_ok=True)
+            try:
+                tmp_link.symlink_to(version_dir, target_is_directory=True)
+                if stable_dir.is_dir() and not stable_dir.is_symlink():
+                    shutil.rmtree(stable_dir)
+                os.replace(tmp_link, stable_dir)
+                in_sync = True
+            except OSError:
+                tmp_link.unlink(missing_ok=True)
+        if not in_sync:
+            tmp_dir = Path(tempfile.mkdtemp(prefix=".paseo-personal-plugin-copy-", dir=state_dir))
+            try:
+                shutil.copytree(version_dir, tmp_dir, dirs_exist_ok=True)
+                (tmp_dir / MANAGED_COPY_MARKER).write_text(f"{plugin_digest}\n", encoding="utf-8")
+                if stable_dir.is_symlink() or stable_dir.is_file():
+                    stable_dir.unlink()
+                elif stable_dir.is_dir():
+                    shutil.rmtree(stable_dir)
+                os.replace(tmp_dir, stable_dir)
+            except Exception:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                raise
+        switched = True
+    else:
+        switched = False
+
+    if releases_root.is_dir():
+        for child in releases_root.iterdir():
+            if child.name == plugin_digest:
+                continue
+            if child.is_symlink() or child.is_file():
+                child.unlink()
+            elif child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+    return stable_dir, switched
+
+
+def reconcile_personal_agent_plugin(cli, home, bundle):
+    validated = _validate_personal_agent_plugin_files(
+        bundle.get("personal_agent_plugin") if isinstance(bundle, dict) else None
+    )
+    if validated is None:
+        return None
+    current_cfg = load_config(home)
+    if current_cfg.get("pluginsEnabled") is not True:
+        return "skipped_plugins_disabled"
+    raw_plugins = current_cfg.get("plugins") if isinstance(current_cfg.get("plugins"), dict) else {}
+    hub_cfg = raw_plugins.get(HUB_PLUGIN_ID)
+    if isinstance(hub_cfg, dict) and hub_cfg.get("enabled") is not False:
+        if PERSONAL_AGENT_PLUGIN_ID in raw_plugins:
+            call_cli(cli, home, "plugin", "remove", PERSONAL_AGENT_PLUGIN_ID)
+            return "removed_on_hub"
+        return "skipped_hub"
+
+    plugin_files, plugin_digest = validated
+    stable_dir, switched = _stage_personal_agent_plugin_release(home, plugin_files, plugin_digest)
+    listed = call_cli(cli, home, "plugin", "ls")
+    items = listed if isinstance(listed, list) else []
+    entry = next(
+        (it for it in items if isinstance(it, dict) and it.get("id") == PERSONAL_AGENT_PLUGIN_ID),
+        None,
+    )
+    expected_paths = {os.path.abspath(str(stable_dir)), str(stable_dir.resolve())}
+    if entry is None:
+        call_cli(cli, home, "plugin", "install", str(stable_dir), "--id", PERSONAL_AGENT_PLUGIN_ID)
+        return "installed"
+    if entry.get("path") not in expected_paths:
+        call_cli(cli, home, "plugin", "remove", PERSONAL_AGENT_PLUGIN_ID)
+        call_cli(cli, home, "plugin", "install", str(stable_dir), "--id", PERSONAL_AGENT_PLUGIN_ID)
+        return "reinstalled"
+    if entry.get("enabled") is False:
+        call_cli(cli, home, "plugin", "enable", PERSONAL_AGENT_PLUGIN_ID)
+        call_cli(cli, home, "plugin", "reload", PERSONAL_AGENT_PLUGIN_ID)
+        return "enabled"
+    if switched or entry.get("status") != "running":
+        call_cli(cli, home, "plugin", "reload", PERSONAL_AGENT_PLUGIN_ID)
+        return "reloaded"
+    return "unchanged"
+
+
 def recover(host, rollback=False):
     home = host_home(host)
     cli = get_cli(host)
@@ -1176,14 +1311,23 @@ def install(bundle, host, apply=False):
                   "config_fields": [e["path"] for e in plan["entries"]],
                   "files": [str(p) for p in plan["files"]]}
         if not plan["files"] and not plan["entries"] and not plan["needs_target_sync"] and previous == plan["record"]:
+            plugin_action = reconcile_personal_agent_plugin(cli, home, bundle)
+            extra = {"personal_agent_plugin": plugin_action} if plugin_action else {}
             if recovery is not None:
                 return {
                     **report,
                     **recovery,
+                    **extra,
                     "status": "recovered",
                     **({"recovery": "rolled_back"} if recovery.get("status") == "rolled_back" else {}),
                 }
-            return {**report, "status": "unchanged"}
+            unchanged_plugin = plugin_action in (
+                None,
+                "unchanged",
+                "skipped_hub",
+                "skipped_plugins_disabled",
+            )
+            return {**report, **extra, "status": "unchanged" if unchanged_plugin else "applied"}
         for path, content in plan["files"].items():
             atomic_write(path, content, mode=plan["file_modes"].get(path))
         pending = {"version": 2, "direction": "apply", "server_id": runtime["serverId"],
@@ -1194,6 +1338,9 @@ def install(bundle, host, apply=False):
                                    for p, s in bundle["files"].items()}}
         atomic_write(state / "pending.json", json_bytes(pending))
         resume_transaction(cli, home, host, verified_runtime=runtime)
+        plugin_action = reconcile_personal_agent_plugin(cli, home, bundle)
+        if plugin_action:
+            report["personal_agent_plugin"] = plugin_action
         return report
 
 

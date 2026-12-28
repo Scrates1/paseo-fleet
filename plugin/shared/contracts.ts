@@ -10,8 +10,6 @@ import {
   UpstreamLayerInfoSchema,
   HubSourceSchema,
   HubInspectOutputSchema,
-  HubPushInputSchema,
-  HubPushOutputSchema,
 } from "./contracts-push-shared.ts";
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
@@ -722,11 +720,6 @@ export const hubInspectRpc = defineRpc({
     refreshProviders: z.array(z.string().trim().min(1).max(128)).min(1).max(16).optional(),
   }),
   output: HubInspectOutputSchema,
-});
-export const hubPushRpc = defineRpc({
-  name: "paseoshared.hub.push",
-  input: HubPushInputSchema,
-  output: HubPushOutputSchema,
 });
 export const hubKitGetRpc = defineRpc({
   name: "paseoshared.hub.kit.get",

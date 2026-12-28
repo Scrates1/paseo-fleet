@@ -440,12 +440,7 @@ def merge_prompt(
         if prompt.index(START) > prompt.index(END):
             raise ValueError("Reversed paseo-shared prompt markers")
         prompt = prompt[:prompt.index(START)] + prompt[prompt.index(END) + len(END):]
-    # Clean up legacy standalone single-line entry if present on older hosts.
-    prompt = "\n".join(line for line in prompt.splitlines() if not (
-        line.startswith("Paseo 自动开发入口：")
-        and "/SKILL.md" in line
-        and line.endswith("被委派的子 Agent 仅执行收到的任务，不再次启动完整协调流程。")
-    )).strip()
+    prompt = prompt.strip()
     skills_list = []
     seen_paths = set()
     if skill_path is not None:
@@ -1328,7 +1323,6 @@ def load_bundle(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--local", action="store_true", help="Optional legacy alias; local mode is always used")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--apply", action="store_true", help="Write files and reload; default is preview only")
     action.add_argument("--dry-run", action="store_true", help="Explicit preview (the default)")

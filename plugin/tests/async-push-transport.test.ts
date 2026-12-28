@@ -469,12 +469,12 @@ function createClientPushHarness(rpcImpl: Rpc, options?: { pushDeadlineMs?: numb
   };
 }
 
-test("contracts-push exports async push RPCs without circular imports while contracts.ts stays at 14 RPCs", () => {
+test("contracts-push exports async push RPCs without circular imports while contracts.ts stays at 13 RPCs", () => {
   const contractRpcList = Object.values(contracts).filter(
     (v): v is { name: string; input: unknown; output: unknown } =>
       Boolean(v && typeof v === "object" && "name" in v && "input" in v && "output" in v),
   );
-  assert.equal(contractRpcList.length, 14);
+  assert.equal(contractRpcList.length, 13);
   assert.equal(hubPushStartRpc.name, "paseoshared.hub.push.start");
   assert.equal(hubPushStatusRpc.name, "paseoshared.hub.push.status");
 
@@ -552,42 +552,17 @@ test("contracts-push exports async push RPCs without circular imports while cont
   );
 });
 
-test("P2 client executePush falls back only pre-jobId on unknown/stub RPC and never double-pushes after jobId exists", async () => {
-  // 2a. Unknown RPC method error -> exactly 1 legacy hubPushRpc fallback
-  let legacyCallsA = 0;
-  const harnessA = createClientPushHarness((async (contract, input) => {
-    if (contract.name === hubPushStartRpc.name) {
-      throw Error("Unknown RPC method: paseoshared.hub.push.start");
-    }
-    if (contract.name === contracts.hubPushRpc.name) {
-      legacyCallsA += 1;
-      return makeSuccessPushOutput((input as { targetServerId: string }).targetServerId);
-    }
-    return {};
-  }) as Rpc);
-  const resA = await harnessA.pushHost("srv_1", false, true);
-  assert.equal(resA.ok, true);
-  assert.equal(legacyCallsA, 1);
-  assert.equal(harnessA.getCache().srv_1?.status, "applied");
-
-  // 2b. Stub returning {} -> fails safeParse -> exactly 1 legacy hubPushRpc fallback
-  let legacyCallsB = 0;
-  const harnessB = createClientPushHarness((async (contract, input) => {
+test("P2 client executePush rejects missing jobId or start failure cleanly and retries transient status poll errors with same jobId", async () => {
+  const harnessMissingId = createClientPushHarness((async (contract) => {
     if (contract.name === hubPushStartRpc.name) {
       return {};
     }
-    if (contract.name === contracts.hubPushRpc.name) {
-      legacyCallsB += 1;
-      return makeSuccessPushOutput((input as { targetServerId: string }).targetServerId);
-    }
     return {};
   }) as Rpc);
-  const resB = await harnessB.pushHost("srv_1", false, true);
-  assert.equal(resB.ok, true);
-  assert.equal(legacyCallsB, 1);
+  const resMissingId = await harnessMissingId.pushHost("srv_1", false, true);
+  assert.equal(resMissingId.ok, false);
 
-  // 2c. Valid jobId obtained -> transient poll errors retry status with same jobId & idempotencyKey and NEVER fall back to hubPushRpc
-  let legacyCallsC = 0;
+  // Valid jobId obtained -> transient poll errors retry status with same jobId & idempotencyKey
   let capturedIdemKey: string | undefined;
   let statusAttempts = 0;
   const seenJobIds: Array<string | undefined> = [];
@@ -631,15 +606,10 @@ test("P2 client executePush falls back only pre-jobId on unknown/stub RPC and ne
         updatedAt: "2026-12-14T00:00:10Z",
       };
     }
-    if (contract.name === contracts.hubPushRpc.name) {
-      legacyCallsC += 1;
-      return makeSuccessPushOutput("srv_1");
-    }
     return {};
   }) as Rpc);
   const resC = await harnessC.pushHost("srv_1", false, true);
   assert.equal(resC.ok, true);
-  assert.equal(legacyCallsC, 0);
   assert.equal(statusAttempts, 4);
   assert.ok(capturedIdemKey && capturedIdemKey.startsWith("push_"));
   assert.deepEqual(seenJobIds, [
@@ -656,21 +626,14 @@ test("P2 client executePush falls back only pre-jobId on unknown/stub RPC and ne
   ]);
   assert.ok(seenWaitMs.every((w) => typeof w === "number" && w > 0 && w <= 8000));
 
-  // 2d. Non-unsupported start error ("Host lease busy") does NOT fall back to hubPushRpc
-  let legacyCallsD = 0;
   const harnessD = createClientPushHarness((async (contract) => {
     if (contract.name === hubPushStartRpc.name) {
       throw Error("Host lease busy");
-    }
-    if (contract.name === contracts.hubPushRpc.name) {
-      legacyCallsD += 1;
-      return makeSuccessPushOutput("srv_1");
     }
     return {};
   }) as Rpc);
   const resD = await harnessD.pushHost("srv_1", false, true);
   assert.equal(resD.ok, false);
-  assert.equal(legacyCallsD, 0);
 });
 
 test("P3 removeHost cancels in-flight async push job, holds slot until settled, prevents store writes, and disposes host client", async () => {
@@ -991,39 +954,16 @@ test("P6 post-push inspect reuses pre-push cachedCatalog with intact models with
   }
 });
 
-test("Lens A #1/#2/#9: exact unsupported-RPC matching, partial jobId no-double-push, and malformed status error cap", async () => {
-  // Exact Paseo runtime error DOES fall back
-  let legacyPaseo = 0;
-  const hPaseo = createClientPushHarness((async (contract, input) => {
-    if (contract.name === hubPushStartRpc.name) {
-      throw Error("Plugin paseo-fleet does not contribute RPC paseoshared.hub.push.start");
-    }
-    if (contract.name === contracts.hubPushRpc.name) {
-      legacyPaseo += 1;
-      return makeSuccessPushOutput((input as { targetServerId: string }).targetServerId);
-    }
-    return {};
-  }) as Rpc);
-  assert.equal((await hPaseo.pushHost("srv_1", false, true)).ok, true);
-  assert.equal(legacyPaseo, 1);
-
-  // Generic "Target host not found" MUST NOT fall back to hubPushRpc
-  let legacyNotFound = 0;
+test("Lens A #2/#9: partial jobId polls cleanly without double-push and malformed status hits 6-error cap", async () => {
   const hNotFound = createClientPushHarness((async (contract) => {
     if (contract.name === hubPushStartRpc.name) {
       throw Error("Target host not found");
     }
-    if (contract.name === contracts.hubPushRpc.name) {
-      legacyNotFound += 1;
-      return makeSuccessPushOutput("srv_1");
-    }
     return {};
   }) as Rpc);
   assert.equal((await hNotFound.pushHost("srv_1", false, true)).ok, false);
-  assert.equal(legacyNotFound, 0);
 
-  // Partial start output { jobId: "j1" } without startedAt MUST NOT double-push; polls j1 instead
-  let legacyPartial = 0;
+  // Partial start output { jobId: "j1" } without startedAt polls j1 directly
   const polledIds: Array<string | undefined> = [];
   const hPartial = createClientPushHarness((async (contract, input) => {
     if (contract.name === hubPushStartRpc.name) {
@@ -1039,14 +979,9 @@ test("Lens A #1/#2/#9: exact unsupported-RPC matching, partial jobId no-double-p
         result: makeSuccessPushOutput("srv_1"),
       };
     }
-    if (contract.name === contracts.hubPushRpc.name) {
-      legacyPartial += 1;
-      return makeSuccessPushOutput("srv_1");
-    }
     return {};
   }) as Rpc);
   assert.equal((await hPartial.pushHost("srv_1", false, true)).ok, true);
-  assert.equal(legacyPartial, 0);
   assert.deepEqual(polledIds, ["pushjob_partial_1"]);
 
   // Lens A #9: Repeated malformed status responses ({ found: true, targetServerId }) hit the 6-error cap
@@ -1070,20 +1005,14 @@ test("Lens A #1/#2/#9: exact unsupported-RPC matching, partial jobId no-double-p
   assert.equal(malformedPolls, 6);
 });
 
-test("Lens A #3/#7/#8: Hub switch aborts fallback/error reporting, removing last host stops poll, and deadline clamps/rejects late result", async () => {
-  // Lens A #3: Switch Hub while hubPushStartRpc is pending -> NO fallback call and NO error/toast leak
+test("Lens A #3/#7/#8: Hub switch aborts error reporting, removing last host stops poll, and deadline clamps/rejects late result", async () => {
   let releaseStart: (() => void) | null = null;
-  let legacyAfterSwitch = 0;
   const rpcHubA = (async (contract) => {
     if (contract.name === hubPushStartRpc.name) {
       await new Promise<void>((resolve) => {
         releaseStart = resolve;
       });
-      throw Error("Plugin paseo-fleet does not contribute RPC paseoshared.hub.push.start");
-    }
-    if (contract.name === contracts.hubPushRpc.name) {
-      legacyAfterSwitch += 1;
-      return makeSuccessPushOutput("srv_1");
+      throw Error("Host disconnected");
     }
     return {};
   }) as Rpc;
@@ -1093,7 +1022,6 @@ test("Lens A #3/#7/#8: Hub switch aborts fallback/error reporting, removing last
   (releaseStart as (() => void) | null)?.();
   const rSwitch = await pSwitch;
   assert.equal(rSwitch.ok, false);
-  assert.equal(legacyAfterSwitch, 0);
   assert.equal(hSwitch.getToasts().length, 0);
   assert.equal(Object.keys(hSwitch.getNotes()).length, 0);
 
@@ -1248,54 +1176,8 @@ test("Lens A #4/#5/#6: registration-only removeHost fallback, pre-microtask canc
   }
 });
 
-test("Final surgical fixes (A#1/#2): narrow unsupported-RPC regex and exact Zod v4 parseAsync start classification", async () => {
-  // A#1: "Unknown RPC transport error" MUST NOT trigger legacy hubPushRpc fallback
-  let legacyTransport = 0;
-  const hTransport = createClientPushHarness((async (contract) => {
-    if (contract.name === hubPushStartRpc.name) {
-      throw Error("Unknown RPC transport error");
-    }
-    if (contract.name === contracts.hubPushRpc.name) {
-      legacyTransport += 1;
-      return makeSuccessPushOutput("srv_1");
-    }
-    return {};
-  }) as Rpc);
-  assert.equal((await hTransport.pushHost("srv_1", false, true)).ok, false);
-  assert.equal(legacyTransport, 0);
-
-  // A#2: Real HubPushStartOutputSchema.parseAsync(...) classification (matching SDK rpc.js)
-  const runZodCase = async (rawStart: unknown) => {
-    let legacyCalls = 0;
-    const h = createClientPushHarness((async (contract, input) => {
-      if (contract.name === hubPushStartRpc.name) {
-        return HubPushStartOutputSchema.parseAsync(rawStart);
-      }
-      if (contract.name === contracts.hubPushRpc.name) {
-        legacyCalls += 1;
-        return makeSuccessPushOutput((input as { targetServerId: string }).targetServerId);
-      }
-      return {};
-    }) as Rpc);
-    const res = await h.pushHost("srv_1", false, true);
-    return { ok: res.ok, legacyCalls };
-  };
-  assert.deepEqual(await runZodCase(null), { ok: true, legacyCalls: 1 });
-  assert.deepEqual(await runZodCase({}), { ok: true, legacyCalls: 1 });
-  assert.deepEqual(
-    await runZodCase({
-      jobId: "job/1",
-      targetServerId: "srv_1",
-      status: "running",
-      startedAt: "2026-12-14T00:00:00Z",
-    }),
-    { ok: false, legacyCalls: 0 },
-  );
-  assert.deepEqual(await runZodCase({ jobId: "pushjob_1" }), { ok: false, legacyCalls: 0 });
-});
-
-test("Final surgical fixes (A#5/#7): deadline race interrupts hung poll/fallback and 201-job eviction protects queried job", async () => {
-  // A#5a: Hung status RPC is interrupted at deadline and releases busy token
+test("Final surgical fixes (A#5/#7): deadline race interrupts hung start/poll and 201-job eviction protects queried job", async () => {
+  // Hung status RPC is interrupted at deadline and releases busy token
   const tHang = Date.now();
   const hHung = createClientPushHarness(
     (async (contract) => {
@@ -1325,24 +1207,27 @@ test("Final surgical fixes (A#5/#7): deadline race interrupts hung poll/fallback
   assert.ok(Date.now() - tHang < 500, "hung status RPC must be interrupted at deadline");
   assert.deepEqual(hHung.getBusyTokens(), {});
 
-  // A#5b: Unsupported start error arriving past deadline MUST NOT launch legacy hubPushRpc
-  let legacyExpired = 0;
-  const hExpired = createClientPushHarness(
+  // Hung hubPushStartRpc is also interrupted at deadline and releases busy token
+  const tStartHang = Date.now();
+  const hHungStart = createClientPushHarness(
     (async (contract) => {
       if (contract.name === hubPushStartRpc.name) {
-        await new Promise((r) => setTimeout(r, 40));
-        throw Error("Plugin paseo-fleet does not contribute RPC paseoshared.hub.push.start");
-      }
-      if (contract.name === contracts.hubPushRpc.name) {
-        legacyExpired += 1;
-        return makeSuccessPushOutput("srv_1");
+        return new Promise(() => {});
       }
       return {};
     }) as Rpc,
-    { pushDeadlineMs: 15 },
+    { pushDeadlineMs: 70 },
   );
-  assert.equal((await hExpired.pushHost("srv_1", false, true)).ok, false);
-  assert.equal(legacyExpired, 0);
+  const keepAliveStart = setTimeout(() => {}, 500);
+  let startHangRes;
+  try {
+    startHangRes = await hHungStart.pushHost("srv_1", false, true);
+  } finally {
+    clearTimeout(keepAliveStart);
+  }
+  assert.equal(startHangRes.ok, false);
+  assert.ok(Date.now() - tStartHang < 400, "hung start RPC must be bounded by deadline");
+  assert.deepEqual(hHungStart.getBusyTokens(), {});
 
   // A#7: 201 jobs on distinct hosts -> completing 1st job must NOT be evicted before its status read or idempotent retry
   const mgr = new PushJobManager();
@@ -1392,85 +1277,6 @@ test("Final surgical fixes (A#5/#7): deadline race interrupts hung poll/fallback
     for (const r of resolvers) r?.();
     mgr.dispose();
   }
-});
-
-test("Round 2 Lens A fixes (#3/#4): Unsupported client RPC falls back, and hung start / slow legacy fallback obey deadline", async () => {
-  // #4: Repo's own "Unsupported client RPC: paseoshared.hub.push.start" triggers legacy fallback
-  let legacyUnsupportedClient = 0;
-  const hUnsupportedClient = createClientPushHarness((async (contract, input) => {
-    if (contract.name === hubPushStartRpc.name) {
-      throw Error("Unsupported client RPC: paseoshared.hub.push.start");
-    }
-    if (contract.name === contracts.hubPushRpc.name) {
-      legacyUnsupportedClient += 1;
-      return makeSuccessPushOutput((input as { targetServerId: string }).targetServerId);
-    }
-    return {};
-  }) as Rpc);
-  assert.equal((await hUnsupportedClient.pushHost("srv_1", false, true)).ok, true);
-  assert.equal(legacyUnsupportedClient, 1);
-
-  // #3a: Hung hubPushStartRpc is interrupted at deadline and releases busy token without fallback
-  let legacyOnHungStart = 0;
-  const tStartHang = Date.now();
-  const hHungStart = createClientPushHarness(
-    (async (contract) => {
-      if (contract.name === hubPushStartRpc.name) {
-        return new Promise(() => {});
-      }
-      if (contract.name === contracts.hubPushRpc.name) {
-        legacyOnHungStart += 1;
-        return makeSuccessPushOutput("srv_1");
-      }
-      return {};
-    }) as Rpc,
-    { pushDeadlineMs: 70 },
-  );
-  const keepAliveStart = setTimeout(() => {}, 500);
-  let startHangRes;
-  try {
-    startHangRes = await hHungStart.pushHost("srv_1", false, true);
-  } finally {
-    clearTimeout(keepAliveStart);
-  }
-  assert.equal(startHangRes.ok, false);
-  assert.equal(legacyOnHungStart, 0);
-  assert.ok(Date.now() - tStartHang < 400, "hung start RPC must be bounded by deadline");
-  assert.deepEqual(hHungStart.getBusyTokens(), {});
-
-  // #3b: Shared 200ms start+fallback deadline (start 120ms + fallback 120ms = 240ms > 200ms -> times out at ~200ms)
-  let sharedFallbackCalls = 0;
-  const tSharedDeadline = Date.now();
-  const hSharedDeadline = createClientPushHarness(
-    (async (contract) => {
-      if (contract.name === hubPushStartRpc.name) {
-        await new Promise((r) => setTimeout(r, 120));
-        throw Error("Unsupported client RPC: paseoshared.hub.push.start");
-      }
-      if (contract.name === contracts.hubPushRpc.name) {
-        sharedFallbackCalls += 1;
-        await new Promise((r) => setTimeout(r, 120));
-        return makeSuccessPushOutput("srv_1");
-      }
-      return {};
-    }) as Rpc,
-    { pushDeadlineMs: 200 },
-  );
-  const keepAliveFallback = setTimeout(() => {}, 500);
-  let sharedDeadlineRes;
-  try {
-    sharedDeadlineRes = await hSharedDeadline.pushHost("srv_1", false, true);
-  } finally {
-    clearTimeout(keepAliveFallback);
-  }
-  const sharedElapsed = Date.now() - tSharedDeadline;
-  assert.equal(sharedDeadlineRes.ok, false);
-  assert.equal(sharedFallbackCalls, 1);
-  assert.ok(
-    sharedElapsed < 235,
-    `fallback must share remaining ~80ms budget of 200ms deadline, elapsed ${sharedElapsed}ms`,
-  );
-  assert.deepEqual(hSharedDeadline.getBusyTokens(), {});
 });
 
 test("Round 2 Lens A fixes (#1/#2): concurrent waiter survives 201-job capacity pruning, and TTL expiry (>10m) always expires", async () => {

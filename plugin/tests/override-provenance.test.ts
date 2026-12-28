@@ -407,44 +407,6 @@ test("G3, G6, Edge Case 3 & Edge Case 7 real E2E: unavailable new default record
   }
 });
 
-test("G8 real E2E: custom older sync.py without resolve_host_overrides falls back to merge_overrides cleanly", { skip: process.platform === "win32" }, async () => {
-  const sid = "srv_old_sync";
-  const target = makeRealTargetHarness(sid, {
-    providers: [{ id: "codex", available: true }],
-    models: {
-      codex: [
-        { id: "gpt-5.4", thinkingOptions: ["high"] },
-        { id: "gpt-5.2", thinkingOptions: ["high"] },
-      ],
-    },
-  });
-  try {
-    // Strip resolve_host_overrides from embedded sync.py to simulate an older custom private repo sync.py
-    const olderSyncPy = EMBEDDED_SYNC_PY.replace("def resolve_host_overrides(", "def _legacy_disabled_resolve(");
-    const snap = makeSnapshot(
-      "c".repeat(40),
-      [{ id: "r1", name: "Role 1", provider: "codex", model: "gpt-5.4", thinkingOptionId: "high" }],
-      olderSyncPy,
-    );
-    const { hub, paseo, overrideStore, leases } = makeHubContext(target, sid, () => snap);
-    const pushed = await hub.pushHost(paseo, {
-      targetServerId: sid,
-      clientInstanceId: "c1",
-      profileOverrides: { r1: { provider: "codex", model: "gpt-5.2", thinkingOptionId: "high" } },
-    });
-    assert.equal(pushed.observation.status, "applied");
-    assert.equal(target.readConfig().daemon.agentProfiles[0]?.model, "gpt-5.2");
-    // Older sync.py does not emit override_meta -> HostOverrideStore stays un-mirrored, inspection tags adapted row as "legacy" (Pre-A B5)!
-    assert.equal(overrideStore.get(sid), null);
-    assert.equal(pushed.inspection?.roleStatuses[0]?.overrideSource, "legacy");
-
-    hub.dispose();
-    leases.clear();
-  } finally {
-    target.cleanup();
-  }
-});
-
 test("G9: HostOverrideStore atomic persistence, corrupt backup, symlink/credential rejection, onTargetOverrides guards, and Edge Case 1 mirrored pin blocker resolution", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "paseo-ovstore-"));
   try {
@@ -968,7 +930,6 @@ test("override inspection and intent builders guard prototype keys without pollu
   for (const run of runs) {
     const built = buildPushOverridePayloads(run.snap, run.insp, run.explicit, true, mirroredProto);
     assert.deepEqual(built.overrideIntents.auto_exclusions, []);
-    assertSafeMap(built.legacyProfileOverrides, "built.legacyProfileOverrides");
     assertSafeMap(built.appliedOverrides, "built.appliedOverrides");
     assertSafeMap(built.overrideIntents.explicit, "built.overrideIntents.explicit");
     assertSafeMap(built.overrideIntents.auto, "built.overrideIntents.auto");

@@ -669,10 +669,8 @@ test("Clean live mode stays inactive until a real mutation and auto-collapses ev
   assert.equal(ctrl.priority.stale, false);
   // Unlocked view state must never create a draft.
   ctrl.priority.selectRole("reviewer");
-  ctrl.priority.togglePool();
   ctrl = harness.redraw();
   assert.equal(ctrl.priority.selectedRole, "reviewer");
-  assert.equal(ctrl.priority.poolExpanded, true);
   assert.equal(ctrl.priority.draft, null);
   assert.equal(ctrl.active, false);
   ctrl.priority.selectRole("worker");

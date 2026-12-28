@@ -36,7 +36,6 @@ const execFileAsync = promisify(execFile);
 
 const SAFE_PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const DEFAULT_PLUGIN_ID = "paseo-fleet";
-const LEGACY_PLUGIN_ID = "paseo-shared-manager";
 
 export const DEFAULT_POSITIVE_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 export const DEFAULT_NEGATIVE_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes
@@ -220,11 +219,7 @@ function readRegularJsonObject(filePath: string): Record<string, unknown> | null
 function isFleetRepoRemote(remote: unknown): boolean {
   if (typeof remote !== "string" || !remote.trim()) return false;
   const canon = canonicalRepoId(remote.trim()).toLowerCase();
-  return (
-    canon.endsWith("/paseo-fleet") ||
-    canon.endsWith("/paseo-shared-manager") ||
-    canon === "github.com/scrates1/paseo-fleet"
-  );
+  return canon.endsWith("/paseo-fleet") || canon === "github.com/scrates1/paseo-fleet";
 }
 
 type ConfigReader = { config?: { get(): Promise<unknown> } } | null | undefined;
@@ -235,7 +230,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function matchesFleetSource(record: Record<string, unknown>): boolean {
   const id = isRecord(record.registry) ? record.registry.id : undefined;
-  return id === DEFAULT_PLUGIN_ID || id === LEGACY_PLUGIN_ID || isFleetRepoRemote(record.remote);
+  return id === DEFAULT_PLUGIN_ID || isFleetRepoRemote(record.remote);
 }
 
 function classifySourceRecord(record: unknown): PluginInstallKind {
@@ -347,18 +342,16 @@ export async function detectPluginInstallation(
   const resolveMatchForEntries = (
     subset: ReadonlyArray<{ id: string; path?: string; enabled: boolean }>,
   ): DetectedPluginInstallation | null => {
-    // Priority 1: Exact canonical or legacy plugin ID in subset
-    for (const targetId of [DEFAULT_PLUGIN_ID, LEGACY_PLUGIN_ID]) {
-      const entry = subset.find((e) => e.id === targetId);
-      if (entry) {
-        const rec = Object.prototype.hasOwnProperty.call(sources, targetId)
-          ? sources[targetId]
-          : undefined;
-        return {
-          pluginId: sanitizePluginId(targetId),
-          installKind: rec ? classifySourceRecord(rec) : "local_dir",
-        };
-      }
+    // Priority 1: Exact canonical plugin ID in subset
+    const direct = subset.find((e) => e.id === DEFAULT_PLUGIN_ID);
+    if (direct) {
+      const rec = Object.prototype.hasOwnProperty.call(sources, DEFAULT_PLUGIN_ID)
+        ? sources[DEFAULT_PLUGIN_ID]
+        : undefined;
+      return {
+        pluginId: sanitizePluginId(DEFAULT_PLUGIN_ID),
+        installKind: rec ? classifySourceRecord(rec) : "local_dir",
+      };
     }
 
     // Priority 2: Custom `--id` in subset matched by sources.json remote URL or registry ID
@@ -380,7 +373,7 @@ export async function detectPluginInstallation(
       if (!entry.path) continue;
       const manifestPath = join(resolve(expandHomePath(entry.path)), "paseo-plugin.json");
       const manifest = readRegularJsonObject(manifestPath);
-      if (manifest?.id === DEFAULT_PLUGIN_ID || manifest?.id === LEGACY_PLUGIN_ID) {
+      if (manifest?.id === DEFAULT_PLUGIN_ID) {
         const rec = Object.prototype.hasOwnProperty.call(sources, entry.id)
           ? sources[entry.id]
           : undefined;
@@ -402,13 +395,11 @@ export async function detectPluginInstallation(
 
   // Fallback when config.plugins wasn't available (e.g. partial mock) — inspect sources.json directly
   if (entries.length === 0) {
-    for (const targetId of [DEFAULT_PLUGIN_ID, LEGACY_PLUGIN_ID]) {
-      if (Object.prototype.hasOwnProperty.call(sources, targetId)) {
-        return {
-          pluginId: sanitizePluginId(targetId),
-          installKind: classifySourceRecord(sources[targetId]),
-        };
-      }
+    if (Object.prototype.hasOwnProperty.call(sources, DEFAULT_PLUGIN_ID)) {
+      return {
+        pluginId: sanitizePluginId(DEFAULT_PLUGIN_ID),
+        installKind: classifySourceRecord(sources[DEFAULT_PLUGIN_ID]),
+      };
     }
     for (const [id, rec] of Object.entries(sources)) {
       if (!isRecord(rec)) continue;

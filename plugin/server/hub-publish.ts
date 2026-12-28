@@ -512,7 +512,6 @@ function writePublishOverlay(
       : edits.roleRoutes;
   const nextProfilesSanitized = nextPrivateProfilesArray.map((p) => {
     const copy = { ...p };
-    delete copy.notes;
     if (copy.enabled === true) delete copy.enabled;
     return copy;
   });

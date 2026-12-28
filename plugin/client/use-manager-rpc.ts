@@ -67,7 +67,6 @@ export function useManagerRpc(): Rpc {
   const hubHostsRemove = pluginClient.useRpc(c.hubHostsRemoveRpc);
   const hubInspect = pluginClient.useRpc(c.hubInspectRpc);
   const hubQuota = pluginClient.useRpc(hubQuotaRpc);
-  const hubPush = pluginClient.useRpc(c.hubPushRpc);
   const hubPushStart = pluginClient.useRpc(hubPushStartRpc);
   const hubPushStatus = pluginClient.useRpc(hubPushStatusRpc);
   const hubKitGet = pluginClient.useRpc(c.hubKitGetRpc);
@@ -86,7 +85,6 @@ export function useManagerRpc(): Rpc {
       [c.hubHostsRemoveRpc.name]: hubHostsRemove,
       [c.hubInspectRpc.name]: hubInspect,
       [hubQuotaRpc.name]: hubQuota,
-      [c.hubPushRpc.name]: hubPush,
       [hubPushStartRpc.name]: hubPushStart,
       [hubPushStatusRpc.name]: hubPushStatus,
       [c.hubKitGetRpc.name]: hubKitGet,
@@ -106,7 +104,6 @@ export function useManagerRpc(): Rpc {
     hubHostsRemove,
     hubInspect,
     hubQuota,
-    hubPush,
     hubPushStart,
     hubPushStatus,
     hubKitGet,

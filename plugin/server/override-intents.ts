@@ -15,7 +15,6 @@ interface OverrideIntentsPayload {
 }
 
 interface PushOverridePayloads {
-  legacyProfileOverrides: Record<string, KitProfileOverride | null>;
   overrideIntents: OverrideIntentsPayload;
   appliedOverrides: Record<string, KitProfileOverride | null>;
 }
@@ -80,7 +79,6 @@ export function buildPushOverridePayloads(
 ): PushOverridePayloads {
   const default_ok: Record<string, boolean> = {};
   const current_ok: Record<string, boolean> = {};
-  const legacyProfileOverrides: Record<string, KitProfileOverride | null> = {};
   const base: Record<string, KitProfileOverride> = {};
   const auto: Record<string, KitProfileOverride> = {};
 
@@ -97,9 +95,6 @@ export function buildPushOverridePayloads(
     const liveOk = role.currentAvailable ?? (role.state === "synced" || role.state === "adapted");
     const mirroredOk = !role.installed && isMirroredPinResolvingBlocker(role.id, inspection, mirroredHostRecord);
     setSafeEntry(current_ok, role.id, liveOk || mirroredOk);
-    if (role.state === "synced" || role.state === "drifted" || (role.state === "missing" && role.defaultAvailable)) {
-      setSafeEntry(legacyProfileOverrides, role.id, null);
-    }
   }
 
   validateHostOverrides(snapshot, inspection, auto, {});
@@ -112,13 +107,6 @@ export function buildPushOverridePayloads(
     mirroredHostRecord,
   });
 
-  for (const [roleId, entry] of Object.entries(auto)) {
-    setSafeEntry(legacyProfileOverrides, roleId, { ...entry });
-  }
-  for (const [roleId, entry] of Object.entries(explicit)) {
-    setSafeEntry(legacyProfileOverrides, roleId, entry === null ? null : { ...entry });
-  }
-
   const auto_exclusions: OverrideIntentsPayload["auto_exclusions"] = [];
 
   const appliedOverrides: Record<string, KitProfileOverride | null> = {};
@@ -129,7 +117,6 @@ export function buildPushOverridePayloads(
     setSafeEntry(appliedOverrides, roleId, entry);
   }
   return {
-    legacyProfileOverrides,
     overrideIntents: {
       protocol: 2,
       auto_exclusions,

@@ -5354,23 +5354,40 @@ test('QA Suspect #3 (Full English Mode CJK Leak & Error Localization): PublishPr
     expectedHookOrder = null;
     const fleetToasts: string[] = [];
     let pushShouldThrow = false;
-    rpcHandler = (name) => {
-      if (name === 'paseoshared.hub.push') {
+    rpcHandler = (name, data) => {
+      if (name === 'paseoshared.hub.push.start') {
         if (pushShouldThrow) {
           throw new Error('远端目标设备 Python 不可用，请先安装 Python 3。');
         }
         return {
-          status: 'applied',
-          observation: {
-            serverId: 'srv_hub_en',
-            installedDigest: 'd1',
+          jobId: 'job_en_1',
+          targetServerId: data.targetServerId,
+          status: 'running',
+          startedAt: '2026-12-05T10:05:00Z',
+        };
+      }
+      if (name === 'paseoshared.hub.push.status') {
+        return {
+          found: true,
+          jobId: data.jobId,
+          targetServerId: data.targetServerId,
+          status: 'succeeded',
+          updatedAt: '2026-12-05T10:05:01Z',
+          result: {
             sourceRevision: rev,
-            targetRevision: rev,
-            lastSyncAt: '2026-12-05T10:05:00Z',
-            lastStatus: 'applied',
-            syncMode: 'hub_push',
+            appliedOverrides: {},
+            inspection: null,
+            hubSource: null,
+            observation: {
+              serverId: 'srv_hub_en',
+              installedDigest: 'd1',
+              sourceRevision: rev,
+              targetRevision: rev,
+              lastSyncAt: '2026-12-05T10:05:00Z',
+              status: 'applied',
+              syncMode: 'hub_push',
+            },
           },
-          blockers: [],
         };
       }
       return {};
@@ -6551,30 +6568,48 @@ test('Wave 2 P1-2, P1-3 & P1-4: Bounded parallel E2EE push (concurrency=4), sing
           hubSource: { repository: TEST_REPO, branch: 'main', sourceRevision: 'd'.repeat(40), fetchedAt: '2026-12-06T02:00:00Z', error: null },
         };
       }
-      if (name === 'paseoshared.hub.push') {
+      if (name === 'paseoshared.hub.push.start') {
+        return {
+          jobId: `job_${data.targetServerId}`,
+          targetServerId: data.targetServerId,
+          status: 'running',
+          startedAt: '2026-12-06T02:00:00Z',
+        };
+      }
+      if (name === 'paseoshared.hub.push.status') {
         batchInFlight++;
         batchPeak = Math.max(batchPeak, batchInFlight);
         await new Promise((r) => setTimeout(r, data.targetServerId === 'b1' ? 30 : 12));
         batchInFlight--;
         const failed = data.targetServerId === 'b2' || data.targetServerId === 'b5';
         return {
-          observation: {
-            serverId: data.targetServerId,
-            status: failed ? 'failed' : 'applied',
-            lastError: failed ? 'dial tcp timeout' : null,
+          found: true,
+          jobId: data.jobId,
+          targetServerId: data.targetServerId,
+          status: 'succeeded',
+          updatedAt: '2026-12-06T02:00:01Z',
+          result: {
             sourceRevision: 'd'.repeat(40),
-            targetRevision: 'd'.repeat(40),
-            lastSyncAt: '2026-12-06T02:00:00Z',
-          },
-          inspection: {
-            inspectedAt: '2026-12-06T02:00:00Z',
-            skillMounted: true,
-            mcpEnabled: true,
-            roleStatuses: [],
-            detectedOverrides: {},
-            autoMatchedOverrides: {},
-            blockers: [],
-            catalog: {},
+            appliedOverrides: {},
+            hubSource: null,
+            observation: {
+              serverId: data.targetServerId,
+              status: failed ? 'failed' : 'applied',
+              lastError: failed ? 'dial tcp timeout' : null,
+              sourceRevision: 'd'.repeat(40),
+              targetRevision: 'd'.repeat(40),
+              lastSyncAt: '2026-12-06T02:00:00Z',
+            },
+            inspection: {
+              inspectedAt: '2026-12-06T02:00:00Z',
+              skillMounted: true,
+              mcpEnabled: true,
+              roleStatuses: [],
+              detectedOverrides: {},
+              autoMatchedOverrides: {},
+              blockers: [],
+              catalog: {},
+            },
           },
         };
       }
@@ -7208,7 +7243,7 @@ test('Background Sync Non-Blocking Navigation: single-device push and batch sync
       save: async () => true,
       reload: async () => {},
     };
-    rpcHandler = (name: string) => {
+    rpcHandler = (name: string, data: Record<string, unknown>) => {
       if (name === 'paseoshared.hub.hosts.list') {
         return {
           supported: true,
@@ -7278,10 +7313,31 @@ test('Background Sync Non-Blocking Navigation: single-device push and batch sync
           skills: [{ name: 'paseo-engineering', skillMd: '# Eng\n', companionFiles: [] }],
         };
       }
-      if (name === 'paseoshared.hub.push') {
+      if (name === 'paseoshared.hub.push.start') {
+        return {
+          jobId: 'job_bg_1',
+          targetServerId: data.targetServerId,
+          status: 'running',
+          startedAt: '2026-12-06T12:00:00Z',
+        };
+      }
+      if (name === 'paseoshared.hub.push.status') {
         return new Promise((resolve) => {
           resolvePush1 = resolve;
-        });
+        }).then((res) => ({
+          found: true,
+          jobId: data.jobId,
+          targetServerId: data.targetServerId,
+          status: 'succeeded',
+          updatedAt: '2026-12-06T12:00:01Z',
+          result: {
+            sourceRevision: revNew,
+            appliedOverrides: {},
+            inspection: null,
+            hubSource: null,
+            ...(res && typeof res === 'object' ? res : {}),
+          },
+        }));
       }
       return {};
     };
@@ -8267,30 +8323,49 @@ test('Holistic audit regressions [P0-1], [P1-1], [P1-2], [P1-4] & [P2-2]: rpc/po
     let releaseFirstPush: (() => void) | null = null;
     const pushInputs: any[] = [];
     const pushTestRpc: any = async (contract: any, input: any) => {
-      if (contract.name === 'paseoshared.hub.push') {
+      if (contract.name === 'paseoshared.hub.push.start') {
         pushInputs.push(input);
-        if (pushInputs.length === 1) {
+        const idx = pushInputs.length;
+        return {
+          jobId: `job_wait_${idx}`,
+          targetServerId: input.targetServerId,
+          status: 'running',
+          startedAt: '2026-12-07T10:20:00Z',
+        };
+      }
+      if (contract.name === 'paseoshared.hub.push.status') {
+        if (input.jobId === 'job_wait_1') {
           await new Promise<void>((r) => {
             releaseFirstPush = r;
           });
         }
         return {
-          observation: {
-            serverId: input.targetServerId,
-            status: 'applied',
+          found: true,
+          jobId: input.jobId,
+          targetServerId: input.targetServerId,
+          status: 'succeeded',
+          updatedAt: '2026-12-07T10:20:01Z',
+          result: {
             sourceRevision: revA,
-            lastSyncAt: '2026-12-07T10:20:00Z',
-            lastObservedAt: '2026-12-07T10:20:00Z',
-          },
-          inspection: {
-            inspectedAt: '2026-12-07T10:20:00Z',
-            skillMounted: true,
-            mcpEnabled: true,
-            roleStatuses: [],
-            detectedOverrides: {},
-            autoMatchedOverrides: {},
-            blockers: [],
-            catalog: {},
+            appliedOverrides: {},
+            hubSource: null,
+            observation: {
+              serverId: input.targetServerId,
+              status: 'applied',
+              sourceRevision: revA,
+              lastSyncAt: '2026-12-07T10:20:00Z',
+              lastObservedAt: '2026-12-07T10:20:00Z',
+            },
+            inspection: {
+              inspectedAt: '2026-12-07T10:20:00Z',
+              skillMounted: true,
+              mcpEnabled: true,
+              roleStatuses: [],
+              detectedOverrides: {},
+              autoMatchedOverrides: {},
+              blockers: [],
+              catalog: {},
+            },
           },
         };
       }
@@ -8476,12 +8551,31 @@ test('Holistic audit regressions [P0-1], [P1-1], [P1-2], [P1-4] & [P2-2]: rpc/po
           kit: { ...kitA, baseRevision: '3'.repeat(40), profiles: [...kitA.profiles].reverse() },
         };
       }
-      if (name === 'paseoshared.hub.push') {
+      if (name === 'paseoshared.hub.push.start') {
+        return {
+          jobId: 'job_reorder_1',
+          targetServerId: data.targetServerId,
+          status: 'running',
+          startedAt: '2026-12-07T10:31:00Z',
+        };
+      }
+      if (name === 'paseoshared.hub.push.status') {
         await new Promise<void>((r) => {
           releaseReorderHostPush = r;
         });
         return {
-          observation: { serverId: 'srv_1', status: 'applied', sourceRevision: '3'.repeat(40), lastSyncAt: '2026-12-07T10:31:01Z', lastObservedAt: '2026-12-07T10:31:01Z' },
+          found: true,
+          jobId: data.jobId,
+          targetServerId: data.targetServerId,
+          status: 'succeeded',
+          updatedAt: '2026-12-07T10:31:01Z',
+          result: {
+            sourceRevision: '3'.repeat(40),
+            appliedOverrides: {},
+            inspection: null,
+            hubSource: null,
+            observation: { serverId: 'srv_1', status: 'applied', sourceRevision: '3'.repeat(40), lastSyncAt: '2026-12-07T10:31:01Z', lastObservedAt: '2026-12-07T10:31:01Z' },
+          },
         };
       }
       return {};

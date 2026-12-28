@@ -772,7 +772,7 @@ test('ObservationStore backs up corrupt JSON on startup and cleanly records hub_
   }
 });
 
-test('plugin/index.server.ts wires all 19 pure-Hub RPC handlers, lifecycle hooks, and clean disposal', async () => {
+test('plugin/index.server.ts wires all 18 pure-Hub RPC handlers, lifecycle hooks, and clean disposal', async () => {
   const isolatedHome = mkdtempSync(join(tmpdir(), 'qa-index-server-home-'));
   const prevHome = process.env.HOME;
   const prevUserProfile = process.env.USERPROFILE;
@@ -797,7 +797,7 @@ test('plugin/index.server.ts wires all 19 pure-Hub RPC handlers, lifecycle hooks
       },
     };
     const cleanup = contribute(mockServer);
-    assert.equal(handlers.size, 19);
+    assert.equal(handlers.size, 18);
     assert.ok(handlers.has('paseoshared.hub.quota'));
     assert.ok(handlers.has('paseoshared.personal.list'));
     assert.ok(handlers.has('paseoshared.personal.invoke'));
@@ -1380,10 +1380,8 @@ test('HubManager pushHost clears stale overrides for synced & missing (defaultAv
     false,
     'override_intents.explicit must NOT synthesize null for missing role',
   );
-  // Legacy fallback payload still clears synced/missing roles for older custom sync.py without resolve_host_overrides.
-  assert.equal(decodedPush.profile_overrides.paseo_auto_dev_coordinator, null);
-  assert.equal(decodedPush.profile_overrides.paseo_auto_dev_worker, null);
-  // Equal-strength target-side assertion: resolve_host_overrides clears stale auto/matching-legacy rows while keeping explicit pin!
+  assert.equal(Object.hasOwn(decodedPush, 'profile_overrides'), false);
+  // Target-side assertion: resolve_host_overrides clears stale auto/matching-legacy rows while keeping explicit pin!
   const pyOut = execFileSync(
     'python3',
     [

@@ -48,7 +48,6 @@ export type PriorityAction =
 export interface RolePriorityController {
   draft: PriorityDraft | null;
   selectedRole: RouteRole;
-  poolExpanded: boolean;
   inlineEditor: InlineEditorState | null;
   inlineOpen: boolean;
   inlineDirty: boolean;
@@ -60,7 +59,6 @@ export interface RolePriorityController {
   effectiveProfiles: readonly KitProfile[];
   activeRoutes: RoleRoutes | null;
   selectRole: (role: RouteRole) => void;
-  togglePool: () => void;
   startAdd: (role?: RouteRole) => void;
   startEdit: (index: number, role?: RouteRole) => void;
   setInlineForm: (form: CandidateFormValue) => void;
@@ -230,7 +228,6 @@ export function useRolePriority(options: UseRolePriorityOptions): RolePriorityCo
   const tr = t ?? defaultZhTranslator;
   const [draft, setDraft] = useState<PriorityDraft | null>(null);
   const [selectedRole, setSelectedRole] = useState<RouteRole>("worker");
-  const [poolExpanded, setPoolExpanded] = useState(false);
   const [inlineEditor, setInlineEditor] = useState<InlineEditorState | null>(null);
   const baseProfiles = kitBaseProfiles(kit);
   const derived = derivePriorityState({ kit, draft, inlineEditor, writable, busy, remoteChanged, baseProfiles });
@@ -307,7 +304,6 @@ export function useRolePriority(options: UseRolePriorityOptions): RolePriorityCo
   return {
     draft,
     selectedRole,
-    poolExpanded,
     inlineEditor,
     inlineOpen: derived.inlineOpen,
     inlineDirty: derived.inlineDirty,
@@ -319,7 +315,6 @@ export function useRolePriority(options: UseRolePriorityOptions): RolePriorityCo
     effectiveProfiles: derived.effectiveProfiles,
     activeRoutes: derived.activeRoutes,
     selectRole,
-    togglePool: () => setPoolExpanded((prev) => !prev),
     startAdd,
     startEdit,
     setInlineForm: (form: CandidateFormValue) =>

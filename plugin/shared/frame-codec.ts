@@ -338,20 +338,6 @@ def read_push_payload(req_id):
  finally:
   timer.cancel();tty_on(st)
 
-def merge_overrides(cur,inc,vids):
- m={k:dict(v) for k,v in (cur or {}).items() if isinstance(v,dict) and k in vids}
- for rid,patch in (inc or {}).items():
-  if rid not in vids: continue
-  if patch is None: m.pop(rid,None)
-  elif isinstance(patch,dict):
-   row=dict(m.get(rid) or {})
-   if 'provider' in patch and 'model' in patch:
-    if row.get('provider') and row.get('provider')!=patch.get('provider'): row.pop('featureValues',None)
-    for k in ('provider','model','thinkingOptionId','modeId'): row.pop(k,None)
-   for k,v in patch.items(): row[k]=None if v is None else v
-   m[rid]=row
- return m
-
 def run_push():
  payload=read_push_payload(o['requestId'])
  spy,bundle=payload.get('sync_py'),payload.get('bundle')
@@ -371,14 +357,9 @@ def run_push():
    host=dict(stored);host['expected_server_id']=exp
    if o.get('paseoHome') and not host.get('paseo_home'): host['paseo_home']=o['paseoHome']
    if o.get('paseoCli') and not host.get('paseo_cli'): host['paseo_cli']=o['paseoCli']
-   ov=None;summary=None
-   fn=getattr(sm,'resolve_host_overrides',None)
-   if fn and isinstance(payload.get('override_intents'),dict):
-    ov,meta,summary=fn(host,payload,vids)
-    if meta: host['profile_override_meta']=meta
-    else: host.pop('profile_override_meta',None)
-   else:
-    ov=merge_overrides(host.get('profile_overrides'),payload.get('profile_overrides'),vids)
+   ov,meta,summary=sm.resolve_host_overrides(host,payload,vids)
+   if meta: host['profile_override_meta']=meta
+   else: host.pop('profile_override_meta',None)
    if ov: host['profile_overrides']=ov
    else: host.pop('profile_overrides',None)
    res=sm.install(bundle,host,apply=True)

@@ -199,17 +199,23 @@ export function readSnapshotFromCheckout(
 
 export function buildCompressedPushPayload(
   snapshot: HubSnapshot,
-  profileOverrides?: Record<string, unknown>,
+  explicitOverrides?: Record<string, unknown>,
   options?: { overrideIntents?: object },
 ): Uint8Array {
+  const overrideIntents = options?.overrideIntents ?? {
+    protocol: 2,
+    auto_exclusions: [],
+    explicit: explicitOverrides ?? {},
+    default_ok: {},
+    current_ok: {},
+    auto: {},
+    base: {},
+  };
   const payload: Record<string, unknown> = {
     sync_py: snapshot.syncPy,
     bundle: snapshot.bundle,
-    profile_overrides: profileOverrides ?? {},
+    override_intents: overrideIntents,
   };
-  if (options?.overrideIntents) {
-    payload.override_intents = options.overrideIntents;
-  }
   const raw = JSON.stringify(payload);
   return new Uint8Array(gzipSync(Buffer.from(raw, "utf8"), { level: 9 }));
 }
@@ -250,18 +256,14 @@ function composeProfiles(privateLayer: RawLayerData, upstreamResult: UpstreamMir
     if (privateProfileMap.has(up.id)) {
       const overrideProfile = privateProfileMap.get(up.id)!;
       if (overrideProfile.enabled === false) {
-        const cleaned = structuredClone(overrideProfile);
-        delete cleaned.notes;
-        disabledProfiles.push({ ...cleaned, origin: "override" });
+        disabledProfiles.push({ ...structuredClone(overrideProfile), origin: "override" });
       } else {
         defaultOrderedProfiles.push(overrideProfile);
         profileOrigins[up.id] = "override";
       }
     } else if (disabledProfileIds.has(up.id)) {
-      const cleanedUp = structuredClone(up);
-      delete cleanedUp.notes;
       disabledUpstreamProfiles.push({
-        ...cleanedUp,
+        ...structuredClone(up),
         id: up.id,
         name: up.name,
         provider: up.provider,
@@ -275,9 +277,7 @@ function composeProfiles(privateLayer: RawLayerData, upstreamResult: UpstreamMir
   for (const pr of privateLayer.profiles) {
     if (!upstreamProfileMap.has(pr.id)) {
       if (pr.enabled === false) {
-        const cleaned = structuredClone(pr);
-        delete cleaned.notes;
-        disabledProfiles.push({ ...cleaned, origin: "private" });
+        disabledProfiles.push({ ...structuredClone(pr), origin: "private" });
       } else {
         defaultOrderedProfiles.push(pr);
         profileOrigins[pr.id] = "private";
@@ -318,11 +318,10 @@ function composeProfiles(privateLayer: RawLayerData, upstreamResult: UpstreamMir
     effectiveRawProfiles = defaultOrderedProfiles;
   }
 
-  // Strip transient origin/notes/enabled keys so bundle.profiles stays 100% pure for sync.py
+  // Strip transient origin/enabled keys so bundle.profiles stays 100% pure for sync.py
   const cleanProfiles = effectiveRawProfiles.map((p) => {
     const cloned = structuredClone(p);
     delete cloned.origin;
-    delete cloned.notes;
     delete cloned.enabled;
     return cloned;
   });

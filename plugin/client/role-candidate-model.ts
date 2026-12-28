@@ -105,7 +105,7 @@ export function omitOwnKey<T>(obj: Record<string, T>, key: string): Record<strin
   return out;
 }
 
-export function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
+function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 

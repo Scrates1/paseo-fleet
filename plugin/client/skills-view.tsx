@@ -93,6 +93,7 @@ function SkillsMainList(props: {
   hasUpstream: boolean;
   writable: boolean;
   toggleBusy: boolean;
+  workflowBusy: boolean;
   managedOnlineCount: number;
   inspectedOnlineCount: number;
   syncedMountedCount: number;
@@ -116,6 +117,7 @@ function SkillsMainList(props: {
     hasUpstream,
     writable,
     toggleBusy,
+    workflowBusy,
     managedOnlineCount,
     inspectedOnlineCount,
     syncedMountedCount,
@@ -255,7 +257,7 @@ function SkillsMainList(props: {
                   fleetCatalog={fleetCatalog}
                   hostModels={hostModels}
                   writable={writable}
-                  busy={toggleBusy}
+                  busy={workflowBusy}
                   syncableTargetsCount={syncableTargetsCount}
                   {...buildWorkflowStudioBindings({
                     skillName: skill.name,
@@ -338,6 +340,7 @@ function HiddenUpstreamSkillsList(props: {
   kit: HubKitGetOutput | null;
   writable: boolean;
   toggleBusy: boolean;
+  workflowBusy: boolean;
   syncableTargetsCount: number;
   hostModels: readonly HostViewModel[];
   fleetCatalog?: FleetCatalogAggregate;
@@ -356,6 +359,7 @@ function HiddenUpstreamSkillsList(props: {
     kit,
     writable,
     toggleBusy,
+    workflowBusy,
     syncableTargetsCount,
     hostModels,
     fleetCatalog,
@@ -493,7 +497,7 @@ function HiddenUpstreamSkillsList(props: {
                           fleetCatalog={fleetCatalog}
                           hostModels={hostModels}
                           writable={writable}
-                          busy={toggleBusy}
+                          busy={workflowBusy}
                           syncableTargetsCount={syncableTargetsCount}
                           {...buildWorkflowStudioBindings({
                             skillName: item.name,
@@ -619,12 +623,14 @@ export function SkillsView({
   const resolvedReadOnlyMsg = kit
     ? resolveReadOnlyMessage(kit.readOnlyCode, kit.readOnlyReason, t)
     : null;
-  const toggleBusy = Boolean(
+  const workflowBusy = Boolean(
     loading ||
-      reorder?.active ||
+      reorder?.orderModeActive ||
+      reorder?.publish.isActive ||
       hiddenRestore?.publish.isRunning ||
       hiddenRestore?.publish.isActive,
   );
+  const toggleBusy = Boolean(workflowBusy || reorder?.active);
 
   return (
     <View style={{ gap: 14 }}>
@@ -784,6 +790,7 @@ export function SkillsView({
             hasUpstream={hasUpstream}
             writable={writable}
             toggleBusy={toggleBusy}
+            workflowBusy={workflowBusy}
             managedOnlineCount={managedOnlineCount}
             inspectedOnlineCount={inspectedOnlineCount}
             syncedMountedCount={syncedMountedCount}
@@ -841,6 +848,7 @@ export function SkillsView({
             kit={kit}
             writable={writable}
             toggleBusy={toggleBusy}
+            workflowBusy={workflowBusy}
             syncableTargetsCount={syncableTargetsCount}
             hostModels={hostModels}
             fleetCatalog={fleetCatalog}

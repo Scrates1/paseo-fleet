@@ -1,7 +1,6 @@
-import React from "react";
-import { ActivityIndicator, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
-import type { HubKitGetOutput } from "../shared/contracts.ts";
+import { ActivityIndicator, Text, View } from "react-native";
+import type { HubKitGetOutput, KitItemOrigin } from "../shared/contracts.ts";
 import type { HostViewModel } from "./fleet-model.ts";
 import { useFleetTranslation, type UpstreamLocale } from "./i18n.ts";
 import type { TranslateFn } from "./i18n-resources.ts";
@@ -10,12 +9,11 @@ import type { RemoteKitUpdateNotice } from "./kit-store.ts";
 import {
   ModelPresetsSection,
   PersonalAgentsSection,
-  collectUnifiedProfiles,
 } from "./personal-agents-section.tsx";
 import { PublishProgressPanel } from "./publish-progress-panel.tsx";
 import {
-  ClassicRoleList,
   HiddenUpstreamRolesSection,
+  ProfileOrderList,
   RolesAccessBanners,
 } from "./role-pool-section.tsx";
 import { ActionButton, InlineBanner, StatusIndicator } from "./ui-primitives.tsx";
@@ -54,44 +52,15 @@ export interface RolesViewProps {
   onReloadKit: () => Promise<boolean>;
 }
 
-function RoleListActions({
-  t, colors, reorder, kit, profiles, loading, writable, hubSupported, isCheckingWritable, hiddenRestore, onOpenCreateRole,
-}: Pick<RolesViewProps,
-  "colors" | "reorder" | "kit" | "profiles" | "loading" | "writable" | "hubSupported" | "isCheckingWritable" |
-  "hiddenRestore" | "onOpenCreateRole"
-> & { t: TranslateFn }) {
-  const showCreateBtn = writable || (hubSupported && isCheckingWritable);
-  const canReorder = Boolean(writable && !loading && kit && profiles.length > 1);
-  const busyRestore = Boolean(hiddenRestore?.confirmRoleId || hiddenRestore?.publish.isActive);
-  return (
-    <>
-      {canReorder && (
-        <ActionButton
-          label={t("roles.reorderRoles")}
-          testActionLabel={t("roles.reorderA11y")}
-          variant="secondary"
-          disabled={busyRestore}
-          onPress={reorder.enter}
-          colors={colors}
-        />
-      )}
-      {showCreateBtn && (
-        <ActionButton
-          label={t("roles.addRoleBtn")}
-          testActionLabel={t("roles.addRoleA11y")}
-          variant="primary"
-          disabled={!writable || loading || busyRestore}
-          onPress={onOpenCreateRole}
-          colors={colors}
-        />
-      )}
-    </>
-  );
-}
-
-function RolePublishProgress({
-  t, reorder, colors, compact, onReloadKit, writable,
-}: Pick<RolesViewProps, "reorder" | "colors" | "compact" | "onReloadKit" | "writable"> & { t: TranslateFn }) {
+function RolePublishProgress(props: {
+  t: TranslateFn;
+  reorder: RoleReorderController;
+  colors: PluginTheme["colors"];
+  compact: boolean;
+  writable: boolean;
+  onReloadKit: () => Promise<boolean>;
+}) {
+  const { t, reorder, colors, compact, writable, onReloadKit } = props;
   const retryBlocked = reorder.priority?.draft && (reorder.priority.stale || !writable);
   return (
     <View style={{ width: "100%", maxWidth: 780 }}>
@@ -120,36 +89,101 @@ function RolePublishProgress({
   );
 }
 
-function ClassicRolesHeader({
-  t, colors, compact, kit, profiles, loading, writable, isCheckingWritable, hubSupported,
-  reorder, hiddenRestore, syncableTargetsCount, orderMode, onOpenCreateRole,
-}: Pick<RolesViewProps,
-  "colors" | "compact" | "kit" | "profiles" | "loading" | "writable" | "isCheckingWritable" |
-  "hubSupported" | "reorder" | "hiddenRestore" | "syncableTargetsCount" | "onOpenCreateRole"
-> & { t: TranslateFn; orderMode: boolean }) {
+function RolesHeader(props: {
+  t: TranslateFn;
+  colors: PluginTheme["colors"];
+  compact: boolean;
+  kit: HubKitGetOutput | null;
+  profiles: readonly KitProfile[];
+  loading: boolean;
+  revalidating: boolean;
+  writable: boolean;
+  isCheckingWritable: boolean;
+  hubSupported: boolean;
+  reorder: RoleReorderController;
+  hiddenRestore?: HiddenUpstreamController;
+  syncableTargetsCount: number;
+  orderMode: boolean;
+  onOpenCreateRole: () => void;
+}) {
+  const {
+    t,
+    colors,
+    compact,
+    kit,
+    profiles,
+    loading,
+    revalidating,
+    writable,
+    isCheckingWritable,
+    hubSupported,
+    reorder,
+    hiddenRestore,
+    syncableTargetsCount,
+    orderMode,
+    onOpenCreateRole,
+  } = props;
+  const showCreateBtn = writable || (hubSupported && isCheckingWritable);
+  const canReorder = Boolean(writable && !loading && kit && profiles.length > 1);
+  const busy = Boolean(
+    hiddenRestore?.confirmRoleId ||
+      hiddenRestore?.publish.isActive ||
+      reorder.priority?.hasDraftChanges ||
+      reorder.priority?.inlineOpen,
+  );
   return (
-    <View style={{ flexDirection: compact ? "column" : "row", justifyContent: "space-between", alignItems: compact ? "stretch" : orderMode ? "flex-start" : "center", gap: 10 }}>
+    <View
+      style={{
+        flexDirection: compact ? "column" : "row",
+        justifyContent: "space-between",
+        alignItems: compact ? "stretch" : orderMode ? "flex-start" : "center",
+        gap: 10,
+      }}
+    >
       <View style={{ flex: compact ? undefined : 1, gap: 4 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: "600", color: colors.foreground }}>{t("roles.title")}</Text>
+          <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: "600", color: colors.foreground }}>
+            {t("roles.title")}
+          </Text>
+          {revalidating && !loading && (
+            <StatusIndicator text={t("common.syncingLatest")} tone="accent" quietText colors={colors} />
+          )}
           {writable && isCheckingWritable && (
             <StatusIndicator text={t("common.checkingWriteAccess")} tone="neutral" quietText colors={colors} />
           )}
         </View>
         {orderMode && (
-          <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>{t("roles.reorderHint")}</Text>
+          <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
+            {t("roles.reorderHint")}
+          </Text>
         )}
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         {orderMode ? (
           !reorder.publish?.isActive && (
             <>
-              <ActionButton label={t("common.cancel")} testActionLabel={t("roles.cancelReorderA11y")} variant="secondary" onPress={() => reorder.cancel()} colors={colors} />
+              <ActionButton
+                label={t("common.cancel")}
+                testActionLabel={t("roles.cancelReorderA11y")}
+                variant="secondary"
+                onPress={() => reorder.cancel()}
+                colors={colors}
+              />
               {syncableTargetsCount > 0 && (
-                <ActionButton label={t("roleEdit.saveOnly")} variant="secondary" disabled={!reorder.dirty} onPress={() => void reorder.save(false)} colors={colors} />
+                <ActionButton
+                  label={t("roleEdit.saveOnly")}
+                  variant="secondary"
+                  disabled={!reorder.dirty}
+                  onPress={() => void reorder.save(false)}
+                  colors={colors}
+                />
               )}
               <ActionButton
-                label={syncableTargetsCount > 0 ? t("roles.saveOrderAndSyncCount", { count: syncableTargetsCount }) : t("roles.saveOrder")}
+                label={
+                  syncableTargetsCount > 0
+                    ? t("roles.saveOrderAndSyncCount", { count: syncableTargetsCount })
+                    : t("roles.saveOrder")
+                }
                 testActionLabel={t("roles.saveOrderA11y")}
                 variant="primary"
                 disabled={!reorder.dirty}
@@ -159,21 +193,121 @@ function ClassicRolesHeader({
             </>
           )
         ) : (
-          <RoleListActions
-            t={t} colors={colors} reorder={reorder} kit={kit} profiles={profiles}
-            loading={loading} writable={writable} hubSupported={hubSupported}
-            isCheckingWritable={isCheckingWritable} hiddenRestore={hiddenRestore}
-            onOpenCreateRole={onOpenCreateRole}
-          />
+          <>
+            {canReorder && (
+              <ActionButton
+                label={t("roles.reorderRoles")}
+                testActionLabel={t("roles.reorderA11y")}
+                variant="secondary"
+                disabled={busy}
+                onPress={reorder.enter}
+                colors={colors}
+              />
+            )}
+            {showCreateBtn && (
+              <ActionButton
+                label={t("roles.addRoleBtn")}
+                testActionLabel={t("roles.addRoleA11y")}
+                variant="secondary"
+                disabled={!writable || loading || busy}
+                onPress={onOpenCreateRole}
+                colors={colors}
+              />
+            )}
+          </>
         )}
       </View>
     </View>
   );
 }
 
+function HiddenRolePublishProgress(props: {
+  t: TranslateFn;
+  hiddenRestore?: HiddenUpstreamController;
+  colors: PluginTheme["colors"];
+  compact: boolean;
+  onReloadKit: () => Promise<boolean>;
+}) {
+  const { t, hiddenRestore, colors, compact, onReloadKit } = props;
+  if (!hiddenRestore?.publish.isActive || hiddenRestore.activeKind !== "role") return null;
+  return (
+    <PublishProgressPanel
+      state={hiddenRestore.publish.state}
+      colors={colors}
+      compact={compact}
+      onRetryAllFailed={() => void hiddenRestore.publish.retryFailed()}
+      onRetryHostWithAnchor={(sid) => void hiddenRestore.publish.retryFailed(sid, true)}
+      onRetryGit={() => void hiddenRestore.publish.retryGit()}
+      onReloadRemote={() => {
+        void onReloadKit().then((ok) => {
+          if (ok) hiddenRestore.reset();
+        });
+      }}
+      onBackToEdit={
+        !hiddenRestore.publish.state.withGit || hiddenRestore.publish.state.gitStatus === "error"
+          ? () => hiddenRestore.dismiss()
+          : undefined
+      }
+      onDoneClose={() => hiddenRestore.dismiss()}
+      doneButtonLabel={t("common.done")}
+    />
+  );
+}
+
+function RolesInitialPlaceholder(props: {
+  t: TranslateFn;
+  loading: boolean;
+  loadError: string | null;
+  colors: PluginTheme["colors"];
+  onRetryLoad: () => void;
+}) {
+  const { t, loading, loadError, colors, onRetryLoad } = props;
+  if (loading) {
+    return (
+      <View
+        style={{
+          paddingVertical: 36,
+          borderRadius: 10,
+          backgroundColor: colors.surface1,
+          borderWidth: 1,
+          borderColor: colors.border,
+          alignItems: "center",
+          gap: 10,
+        }}
+      >
+        <ActivityIndicator size="small" color={colors.accent} />
+        <Text style={{ fontSize: 13, fontWeight: "600", color: colors.foreground }}>
+          {t("roles.loadingFirstSyncTitle")}
+        </Text>
+        <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>
+          {t("roles.loadingFirstSyncHint")}
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <InlineBanner
+      tone="danger"
+      title={t("roles.loadFailedTitle")}
+      message={loadError ?? ""}
+      colors={colors}
+      actions={
+        <ActionButton
+          label={t("common.retry")}
+          variant="primary"
+          size="sm"
+          onPress={onRetryLoad}
+          colors={colors}
+        />
+      }
+    />
+  );
+}
+
 /**
- * Stateless Agent Roles view (zero stateful hooks).
- * Always presents Personal Agents ("我的角色") and Base Model Presets cleanly without skill-internal workflow clutter.
+ * Stateless pure two-tier Agent Roles view (zero stateful hooks):
+ * 1. Personal Agents ("我的角色": systemPrompt + &Name + 1-click toggle)
+ * 2. Model Presets (shared base model configurations + 1-click toggle)
  */
 export function RolesView({
   kit,
@@ -215,13 +349,10 @@ export function RolesView({
       hiddenRestore?.publish.isRunning ||
       hiddenRestore?.publish.isActive,
   );
-  const { personal } = collectUnifiedProfiles(kit, profiles);
-  const showTwoTierSections = Boolean(
-    hiddenRestore?.toggleProfile ||
-      personal.length > 0 ||
-      (kit?.disabledProfiles?.length ?? 0) > 0 ||
-      (kit?.unmanagedProfiles?.length ?? 0) > 0,
-  );
+  const toggleProfileFn = hiddenRestore?.toggleProfile
+    ? (prof: KitProfile, origin: KitItemOrigin | undefined, next: boolean) =>
+        void hiddenRestore.toggleProfile(prof, origin, next)
+    : undefined;
 
   return (
     <View style={{ gap: 14 }}>
@@ -244,34 +375,55 @@ export function RolesView({
         onApplyRemoteUpdate={onApplyRemoteUpdate}
         onDismissRemoteUpdate={onDismissRemoteUpdate}
       />
+
       {publishActive ? (
-        <RolePublishProgress t={t} reorder={reorder} colors={colors} compact={compact} writable={writable} onReloadKit={onReloadKit} />
-      ) : loading && !kit ? (
-        <View style={{ paddingVertical: 36, borderRadius: 10, backgroundColor: colors.surface1, borderWidth: 1, borderColor: colors.border, alignItems: "center", gap: 10 }}>
-          <ActivityIndicator size="small" color={colors.accent} />
-          <Text style={{ fontSize: 13, fontWeight: "600", color: colors.foreground }}>{t("roles.loadingFirstSyncTitle")}</Text>
-          <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>{t("roles.loadingFirstSyncHint")}</Text>
-        </View>
-      ) : loadError && !kit ? (
-        <InlineBanner
-          tone="danger"
-          title={t("roles.loadFailedTitle")}
-          message={loadError}
+        <RolePublishProgress
+          t={t}
+          reorder={reorder}
           colors={colors}
-          actions={<ActionButton label={t("common.retry")} variant="primary" size="sm" onPress={onRetryLoad} colors={colors} />}
+          compact={compact}
+          writable={writable}
+          onReloadKit={onReloadKit}
+        />
+      ) : !kit && (loading || loadError) ? (
+        <RolesInitialPlaceholder
+          t={t}
+          loading={loading}
+          loadError={loadError}
+          colors={colors}
+          onRetryLoad={onRetryLoad}
         />
       ) : (
         <>
-          <ClassicRolesHeader
-            t={t} colors={colors} compact={compact} kit={kit} profiles={profiles} loading={loading}
-            writable={writable} isCheckingWritable={isCheckingWritable} hubSupported={hubSupported}
-            reorder={reorder} hiddenRestore={hiddenRestore} syncableTargetsCount={syncableTargetsCount}
-            orderMode={orderMode} onOpenCreateRole={onOpenCreateRole}
+          <RolesHeader
+            t={t}
+            colors={colors}
+            compact={compact}
+            kit={kit}
+            profiles={profiles}
+            loading={loading}
+            revalidating={revalidating}
+            writable={writable}
+            isCheckingWritable={isCheckingWritable}
+            hubSupported={hubSupported}
+            reorder={reorder}
+            hiddenRestore={hiddenRestore}
+            syncableTargetsCount={syncableTargetsCount}
+            orderMode={orderMode}
+            onOpenCreateRole={onOpenCreateRole}
           />
-          {revalidating && !loading && (
-            <StatusIndicator text={t("common.syncingLatest")} tone="accent" quietText colors={colors} />
-          )}
-          {!orderMode && showTwoTierSections ? (
+
+          {orderMode ? (
+            <ProfileOrderList
+              t={t}
+              colors={colors}
+              compact={compact}
+              orderedProfiles={reorder.orderedProfiles}
+              kit={kit}
+              fleetCatalog={fleetCatalog}
+              reorder={reorder}
+            />
+          ) : (
             <>
               <PersonalAgentsSection
                 kit={kit}
@@ -285,17 +437,14 @@ export function RolesView({
                 onOpenCreatePersonalAgent={onOpenCreatePersonalAgent ?? onOpenCreateRole}
                 onOpenEditRole={onOpenEditRole}
                 onDuplicateRole={onDuplicateRole}
-                onToggleProfile={
-                  hiddenRestore?.toggleProfile
-                    ? (prof, origin, next) => void hiddenRestore.toggleProfile(prof, origin, next)
-                    : undefined
-                }
+                onToggleProfile={toggleProfileFn}
                 onImportProfile={
                   hiddenRestore?.importProfile
                     ? (prof) => void hiddenRestore.importProfile(prof)
                     : undefined
                 }
               />
+
               <ModelPresetsSection
                 kit={kit}
                 activeProfiles={profiles}
@@ -307,56 +456,31 @@ export function RolesView({
                 t={t}
                 onOpenEditRole={onOpenEditRole}
                 onDuplicateRole={onDuplicateRole}
-                onToggleProfile={
-                  hiddenRestore?.toggleProfile
-                    ? (prof, origin, next) => void hiddenRestore.toggleProfile(prof, origin, next)
-                    : undefined
-                }
+                onToggleProfile={toggleProfileFn}
+              />
+
+              <HiddenUpstreamRolesSection
+                t={t}
+                colors={colors}
+                compact={compact}
+                writable={writable}
+                syncableTargetsCount={syncableTargetsCount}
+                hiddenRestore={hiddenRestore}
+                hiddenProfiles={hiddenProfiles}
+                locked={toggleBusy}
               />
             </>
-          ) : (
-            <ClassicRoleList
-              t={t} colors={colors} compact={compact} orderMode={orderMode}
-              orderedProfiles={reorder.orderedProfiles} profiles={profiles} kit={kit}
-              hostModels={hostModels} fleetCatalog={fleetCatalog} writable={writable}
-              reorder={reorder} onOpenEditRole={onOpenEditRole} onDuplicateRole={onDuplicateRole}
-            />
-          )}
-          {!orderMode && (
-            <HiddenUpstreamRolesSection
-              t={t}
-              colors={colors}
-              compact={compact}
-              writable={writable}
-              syncableTargetsCount={syncableTargetsCount}
-              hiddenRestore={hiddenRestore}
-              hiddenProfiles={hiddenProfiles}
-            />
           )}
         </>
       )}
-      {hiddenRestore?.publish.isActive && hiddenRestore.activeKind === "role" && (
-        <PublishProgressPanel
-          state={hiddenRestore.publish.state}
-          colors={colors}
-          compact={compact}
-          onRetryAllFailed={() => void hiddenRestore.publish.retryFailed()}
-          onRetryHostWithAnchor={(sid) => void hiddenRestore.publish.retryFailed(sid, true)}
-          onRetryGit={() => void hiddenRestore.publish.retryGit()}
-          onReloadRemote={() => {
-            void onReloadKit().then((ok) => {
-              if (ok) hiddenRestore.reset();
-            });
-          }}
-          onBackToEdit={
-            !hiddenRestore.publish.state.withGit || hiddenRestore.publish.state.gitStatus === "error"
-              ? () => hiddenRestore.dismiss()
-              : undefined
-          }
-          onDoneClose={() => hiddenRestore.dismiss()}
-          doneButtonLabel={t("common.done")}
-        />
-      )}
+
+      <HiddenRolePublishProgress
+        t={t}
+        hiddenRestore={hiddenRestore}
+        colors={colors}
+        compact={compact}
+        onReloadKit={onReloadKit}
+      />
     </View>
   );
 }

@@ -79,9 +79,10 @@ test('bounded summaries and recursive sensitive keys', () => {
   assert.throws(() => sanitizeObservationRecord({ serverId: 's', status: {} }));
 });
 
-test('sanitizeObservationRecord enforces strict field types, ignores undefined, and strips legacy fields/modes/blockers cleanly', () => {
+test('sanitizeObservationRecord enforces strict field types, ignores undefined, and strips unknown keys', () => {
   assert.throws(() => sanitizeObservationRecord({ serverId: 'srv_1', online: 'yes' }), /Invalid online/);
   assert.throws(() => sanitizeObservationRecord({ serverId: 'srv_1', syncMode: 'ssh' }), /Invalid syncMode/);
+  assert.throws(() => sanitizeObservationRecord({ serverId: 'srv_1', syncMode: 'git_pull' }), /Invalid syncMode/);
   assert.throws(() => sanitizeObservationRecord({ serverId: 'srv_1', lastError: 42 }), /Invalid lastError/);
   assert.throws(() => sanitizeObservationRecord({ serverId: 'srv_1', blockers: ['invalid-code'] }), /Invalid blockers/);
 
@@ -89,39 +90,29 @@ test('sanitizeObservationRecord enforces strict field types, ignores undefined, 
     serverId: 'srv_1',
     online: undefined,
     lastError: undefined,
-    syncMode: 'git_pull', // Legacy syncMode must strip cleanly on live upgrade without throwing!
-    // Legacy fields from older persisted manager-observations.json must be stripped safely
-    pending: false,
-    phase: 'completed',
-    scheduleEnabled: true,
-    runnerDigest: 'sha256:old',
-    runnerOutdated: true,
-    intervalMinutes: 15,
-    linger: true,
-    blockers: ['GIT_MISSING', 'REMOTE_OPERATION_FAILED', 'MODEL_OVERRIDE_REQUIRED', 'MODEL_OVERRIDE_REQUIRED'],
-    probeBlockers: ['CHEZMOI_MISSING', 'REPO_UNAUTHORIZED', 'PENDING_CONFLICT'],
+    syncMode: 'hub_push',
+    unknownExtraField: true,
+    blockers: ['MODEL_OVERRIDE_REQUIRED', 'MODEL_OVERRIDE_REQUIRED'],
+    probeBlockers: ['PENDING_CONFLICT'],
     label: 'clean-host',
   });
   assert.deepEqual(sanitized, {
     serverId: 'srv_1',
+    syncMode: 'hub_push',
     blockers: ['MODEL_OVERRIDE_REQUIRED'],
     probeBlockers: ['PENDING_CONFLICT'],
     label: 'clean-host',
   });
   assert.equal(Object.hasOwn(sanitized, 'online'), false);
-  assert.equal(Object.hasOwn(sanitized, 'syncMode'), false);
-  assert.equal(Object.hasOwn(sanitized, 'pending'), false);
-  assert.equal(Object.hasOwn(sanitized, 'phase'), false);
-  assert.equal(Object.hasOwn(sanitized, 'scheduleEnabled'), false);
-  assert.equal(Object.hasOwn(sanitized, 'runnerOutdated'), false);
+  assert.equal(Object.hasOwn(sanitized, 'unknownExtraField'), false);
   assert.equal(Object.hasOwn(sanitized, 'lastError'), false);
 });
 
-test('all fourteen pure-Hub named RPCs have strongly typed input and output schemas', () => {
+test('all thirteen pure-Hub named RPCs have strongly typed input and output schemas', () => {
   const rpcList = Object.values(rpcs).filter(
     (v: any) => v && typeof v === 'object' && 'name' in v && 'input' in v && 'output' in v,
   );
-  assert.equal(rpcList.length, 14);
+  assert.equal(rpcList.length, 13);
   assert.ok(OperationSchema.safeParse('hub_push').success);
   assert.ok(ObservationRecordSchema.safeParse({ serverId: 'srv_1', status: 'applied' }).success);
 
@@ -161,22 +152,6 @@ test('all fourteen pure-Hub named RPCs have strongly typed input and output sche
   assert.equal(
     rpcs.hubHostsRemoveRpc.input.safeParse({ registrationId: 'reg_1', serverId: 'bad id' }).success,
     false,
-  );
-  assert.equal(
-    rpcs.hubPushRpc.input.safeParse({
-      targetServerId: 'srv_1',
-      clientInstanceId: 'c1',
-      profileOverrides: { role_a: { model: '' } },
-    }).success,
-    false,
-  );
-  assert.equal(
-    rpcs.hubPushRpc.input.safeParse({
-      targetServerId: 'srv_1',
-      clientInstanceId: 'c1',
-      profileOverrides: { role_a: null },
-    }).success,
-    true,
   );
   assert.equal(rpcs.hubPluginVersionRpc.input.safeParse({}).success, true);
   assert.equal(

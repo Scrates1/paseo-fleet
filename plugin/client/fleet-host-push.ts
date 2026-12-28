@@ -27,7 +27,6 @@ import {
 } from "./observer-state.ts";
 import { localizeServerMessage, type TranslateFn } from "./i18n-resources.ts";
 import { caughtMessage } from "./kit-error.ts";
-import { hubPushRpc } from "../shared/contracts.ts";
 import type { HubPushInput, HubPushOutput } from "../shared/contracts-push-shared.ts";
 import { hubPushStartRpc, hubPushStatusRpc } from "../shared/contracts-push.ts";
 import { HOST_PUSH_CONCURRENCY, type HostPushResult } from "./kit-publish-runner.ts";
@@ -280,8 +279,6 @@ function clearSentOverrides(
 const ASYNC_PUSH_STATUS_WAIT_MS = 6_000;
 const ASYNC_PUSH_DEADLINE_MS = 240_000;
 const ASYNC_PUSH_MAX_POLL_ERRORS = 6;
-const UNSUPPORTED_PUSH_START_RE =
-  /(?:does not contribute rpc|unknown (?:rpc )?method|rpc method .* not found|method not found|unregistered (?:rpc|method)|unsupported (?:(?:client )?rpc|method))/i;
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -308,41 +305,12 @@ function raceWithDeadline<T>(promise: Promise<T>, remainingMs: number): Promise<
   });
 }
 
-function isUnsupportedPushStartError(error: unknown): boolean {
-  return UNSUPPORTED_PUSH_START_RE.test(String(caughtMessage(error) ?? error));
-}
-
 function extractPushStartJobId(raw: unknown): string | null {
   if (!raw || typeof raw !== "object") return null;
   const candidate = (raw as { jobId?: unknown }).jobId;
   if (typeof candidate !== "string") return null;
   const trimmed = candidate.trim();
   return trimmed.length > 0 ? trimmed : null;
-}
-
-function isMissingJobIdIssue(issue: unknown): boolean {
-  if (!issue || typeof issue !== "object") return false;
-  const item = issue as { code?: unknown; path?: unknown; message?: unknown };
-  if (item.code !== "invalid_type" || !Array.isArray(item.path)) return false;
-  if (item.path.length === 0) return true;
-  if (item.path.length === 1 && item.path[0] === "jobId") {
-    const msg = typeof item.message === "string" ? item.message : "";
-    return /received\s+(?:undefined|null)\b/i.test(msg) || /\brequired\b/i.test(msg);
-  }
-  return false;
-}
-
-function isEmptyStartOutputValidationError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const errObj = error as { name?: unknown; issues?: unknown };
-  if (Array.isArray(errObj.issues)) {
-    return errObj.issues.some(isMissingJobIdIssue);
-  }
-  const msg = String(caughtMessage(error) ?? error);
-  return (
-    errObj.name === "ZodError" &&
-    /expected object,\s*received\s+(?:undefined|null)|jobId.*received\s+(?:undefined|null)/i.test(msg)
-  );
 }
 
 function isPushAborted(
@@ -432,23 +400,6 @@ async function pollPushJobUntilSettled(
   throw Error("Remote push result timeout");
 }
 
-async function runLegacyPushFallback(
-  ctx: PushContext,
-  currentRpc: Rpc,
-  pushInput: HubPushInput,
-  guard: { reqRpcId: unknown; wasInDirectory: boolean; deadlineAt: number },
-): Promise<{ aborted: true } | { aborted: false; pushed: HubPushOutput }> {
-  if (isPushAborted(ctx, pushInput.targetServerId, guard.reqRpcId, guard.wasInDirectory)) {
-    return { aborted: true };
-  }
-  const remainingMs = guard.deadlineAt - Date.now();
-  if (remainingMs <= 0) {
-    throw Error("Remote push result timeout");
-  }
-  const legacyPushed = await raceWithDeadline(currentRpc(hubPushRpc, pushInput), remainingMs);
-  return { aborted: false, pushed: legacyPushed };
-}
-
 async function invokeHubPush(
   ctx: PushContext,
   currentRpc: Rpc,
@@ -456,7 +407,6 @@ async function invokeHubPush(
   guard: { reqRpcId: unknown; wasInDirectory: boolean },
 ): Promise<{ aborted: true } | { aborted: false; pushed: HubPushOutput }> {
   const deadlineAt = Date.now() + (ctx.pushDeadlineMs ?? ASYNC_PUSH_DEADLINE_MS);
-  const fullGuard = { ...guard, deadlineAt };
   const idempotencyKey = `push_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   let startRaw: unknown;
   try {
@@ -471,9 +421,6 @@ async function invokeHubPush(
     if (isPushAborted(ctx, pushInput.targetServerId, guard.reqRpcId, guard.wasInDirectory)) {
       return { aborted: true };
     }
-    if (isUnsupportedPushStartError(error) || isEmptyStartOutputValidationError(error)) {
-      return runLegacyPushFallback(ctx, currentRpc, pushInput, fullGuard);
-    }
     throw error;
   }
   if (isPushAborted(ctx, pushInput.targetServerId, guard.reqRpcId, guard.wasInDirectory)) {
@@ -482,7 +429,7 @@ async function invokeHubPush(
   const parsedStart = hubPushStartRpc.output.safeParse(startRaw);
   const jobId = parsedStart.success ? parsedStart.data.jobId : extractPushStartJobId(startRaw);
   if (!jobId) {
-    return runLegacyPushFallback(ctx, currentRpc, pushInput, fullGuard);
+    throw Error("Invalid push start response: missing jobId");
   }
   const result = await pollPushJobUntilSettled(ctx, currentRpc, {
     serverId: pushInput.targetServerId,

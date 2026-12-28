@@ -99,7 +99,8 @@ test("only the effective skill file changes, prior bundles and unsupported legac
   assert.deepEqual(JSON.parse(custom.bundle.files[path]), routes);
   const device = { one: { provider: "gemini", model: "gemini-device", thinkingOptionId: "low" } };
   const wire = JSON.parse(gunzipSync(buildCompressedPushPayload(custom, device)).toString());
-  assert.deepEqual(wire.profile_overrides, device);
+  assert.deepEqual(wire.override_intents.explicit, device);
+  assert.equal("profile_overrides" in wire, false);
   assert.deepEqual(JSON.parse(wire.bundle.files[path]), routes);
   assert.ok(!("role_routes" in wire.bundle));
   const legacy = { files: { "paseo-engineering/SKILL.md": "legacy" } };

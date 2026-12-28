@@ -47,7 +47,6 @@ export default function contribute(server: PluginServerContext) {
   server.handle(c.hubHostsRemoveRpc, (q, ctx) => hub.removeHost(ctx.paseo, q));
   server.handle(c.hubInspectRpc, (q, ctx) => hub.inspectHost(ctx.paseo, q));
   server.handle(hubQuotaRpc, (q, ctx) => hub.deviceQuota(ctx.paseo, q));
-  server.handle(c.hubPushRpc, (q, ctx) => hub.pushHost(ctx.paseo, q));
   server.handle(hubPushStartRpc, (q, ctx) => hub.startPushHost(ctx.paseo, q));
   server.handle(hubPushStatusRpc, (q, ctx) => hub.getPushHostStatus(ctx.paseo, q));
   server.handle(c.hubKitGetRpc, (q, ctx) => hub.getKit(ctx.paseo, q));

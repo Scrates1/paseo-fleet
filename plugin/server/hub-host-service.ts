@@ -350,14 +350,14 @@ export abstract class HubHostService extends HubKitService {
 
       validateRoleAvailability(inspection, explicitOverrides, autoAdapt, mirroredRecord);
 
-      const { legacyProfileOverrides, overrideIntents, appliedOverrides } = buildPushOverridePayloads(
+      const { overrideIntents, appliedOverrides } = buildPushOverridePayloads(
         snapshot,
         inspection,
         explicitOverrides,
         autoAdapt,
         mirroredRecord,
       );
-      const compressedPayload = buildCompressedPushPayload(snapshot, legacyProfileOverrides, {
+      const compressedPayload = buildCompressedPushPayload(snapshot, undefined, {
         overrideIntents,
       });
       let observation;

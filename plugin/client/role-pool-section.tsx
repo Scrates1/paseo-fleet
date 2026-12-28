@@ -1,214 +1,102 @@
-import React from "react";
-import { Pressable, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
+import { Pressable, Text, View } from "react-native";
 import type { DisabledUpstreamProfile, HubKitGetOutput } from "../shared/contracts.ts";
 import { formatProviderLabel } from "../shared/remote-ops.ts";
-import type { HostViewModel } from "./fleet-model.ts";
-import type { RemoteKitUpdateNotice } from "./kit-store.ts";
-import type { TranslateFn } from "./i18n-resources.ts";
-import { resolveReadOnlyMessage, type UpstreamLocale } from "./i18n.ts";
 import { shortRepo, shortSha } from "./fleet-model.ts";
+import { resolveReadOnlyMessage, type UpstreamLocale } from "./i18n.ts";
+import type { TranslateFn } from "./i18n-resources.ts";
 import {
-  computeRoleFleetSummary,
   formatModeOption,
   formatThinkingShortLabel,
+  isPersonalAgentProfile,
   type FleetCatalogAggregate,
   type KitProfile,
 } from "./kit-model.ts";
-import type { HiddenUpstreamController } from "./use-hidden-upstream.ts";
-import type { RoleReorderController } from "./use-role-reorder.ts";
+import type { RemoteKitUpdateNotice } from "./kit-store.ts";
 import {
   ActionButton,
   HairlineList,
   InlineBanner,
   ListRow,
-  StatusIndicator,
   provenanceTagForOrigin,
 } from "./ui-primitives.tsx";
+import type { HiddenUpstreamController } from "./use-hidden-upstream.ts";
+import type { RoleReorderController } from "./use-role-reorder.ts";
 
-export interface ClassicRoleListProps {
+export interface ProfileOrderListProps {
   t: TranslateFn;
   colors: PluginTheme["colors"];
   compact: boolean;
-  orderMode: boolean;
   orderedProfiles: readonly KitProfile[];
-  profiles: readonly KitProfile[];
   kit: HubKitGetOutput | null;
-  hostModels: readonly HostViewModel[];
   fleetCatalog: FleetCatalogAggregate;
-  writable: boolean;
   reorder: RoleReorderController;
-  onOpenEditRole: (id: string) => void;
-  onDuplicateRole: (role: KitProfile) => void;
 }
 
-interface ClassicSubtitleOptions {
-  role: KitProfile;
-  fleetCatalog: FleetCatalogAggregate;
-  hasUpstream: boolean;
-  orderMode: boolean;
-  hostModels: readonly HostViewModel[];
-  t: TranslateFn;
-}
-
-function classicSubtitle(options: ClassicSubtitleOptions): string {
-  const { role, fleetCatalog, hasUpstream, orderMode, hostModels, t } = options;
-  const provMeta = fleetCatalog.providerDetails?.[role.provider];
-  const provLabel = formatProviderLabel(role.provider, provMeta?.label);
-  const modelEntry = (fleetCatalog.modelsByProvider[role.provider] ?? []).find(
-    (model) => model.id === role.model,
-  );
-  const modelLabel = modelEntry?.label?.trim() || role.model;
-  const parts = [`${provLabel} · ${modelLabel}`];
-  if (role.modeId) {
-    const modeEntry = provMeta?.modes?.find((mode) => mode.id === role.modeId);
-    parts.push(
-      formatModeOption(role.modeId, modeEntry?.label, modeEntry?.description, t).shortLabel,
-    );
-  }
-  if (role.thinkingOptionId) {
-    parts.push(t("roles.thinkingPrefix", { level: formatThinkingShortLabel(role.thinkingOptionId, t) }));
-  }
-  if (!orderMode && hasUpstream) {
-    const summary = computeRoleFleetSummary(role, hostModels, t);
-    if (summary.attentionHosts.length > 0) {
-      parts.push(
-        t("roles.hostsNeedFallbackModel", {
-          hosts: summary.attentionHosts.join(t("common.listJoinSeparator")),
-        }),
-      );
-    }
-  }
-  return parts.join(t("common.dotSeparator"));
-}
-
-/** Stateless classic profile list used when the repo has no `roleRoutes` or in display-order mode. */
-export function ClassicRoleList(props: ClassicRoleListProps) {
-  const { t, colors, compact, orderMode, orderedProfiles, profiles, kit, reorder } = props;
-  const displayedProfiles = orderMode ? orderedProfiles : profiles;
+/** Focused display-order editor list (only rendered when orderMode is active). */
+export function ProfileOrderList(props: ProfileOrderListProps) {
+  const { t, colors, compact, orderedProfiles, kit, fleetCatalog, reorder } = props;
   const hasUpstream = Boolean(kit?.extends || kit?.upstream);
   return (
     <HairlineList
       colors={colors}
       emptyState={
-        displayedProfiles.length === 0 ? (
+        orderedProfiles.length === 0 ? (
           <View style={{ padding: 24, alignItems: "center", gap: 6 }}>
-            <Text style={{ fontSize: 13, color: colors.foregroundMuted }}>{t("roles.emptyListText")}</Text>
+            <Text style={{ fontSize: 13, color: colors.foregroundMuted }}>
+              {t("roles.emptyListText")}
+            </Text>
           </View>
         ) : undefined
       }
     >
-      {displayedProfiles.map((role, index) => {
-        const summary = computeRoleFleetSummary(role, props.hostModels, t);
-        const provenanceTag = provenanceTagForOrigin(kit?.profileOrigins?.[role.id], hasUpstream, t);
-        const subtitle = classicSubtitle({
-          role,
-          fleetCatalog: props.fleetCatalog,
-          hasUpstream,
-          orderMode,
-          hostModels: props.hostModels,
-          t,
-        });
-        if (orderMode) {
-          return (
-            <ListRow
-              key={role.id}
-              index={index}
-              title={`${index + 1}. ${role.name || role.id}`}
-              tag={provenanceTag}
-              subtitle={subtitle}
-              rightAction={
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <ActionButton
-                    label="↑"
-                    testActionLabel={t("roles.moveUp", { id: role.id })}
-                    variant="secondary"
-                    size="sm"
-                    disabled={index === 0}
-                    onPress={() => reorder.move(index, -1)}
-                    colors={colors}
-                  />
-                  <ActionButton
-                    label="↓"
-                    testActionLabel={t("roles.moveDown", { id: role.id })}
-                    variant="secondary"
-                    size="sm"
-                    disabled={index === displayedProfiles.length - 1}
-                    onPress={() => reorder.move(index, 1)}
-                    colors={colors}
-                  />
-                </View>
-              }
-              compact={compact}
-              colors={colors}
-            />
+      {orderedProfiles.map((role, index) => {
+        const provMeta = fleetCatalog.providerDetails?.[role.provider];
+        const provLabel = formatProviderLabel(role.provider, provMeta?.label);
+        const parts = [`${provLabel} · ${role.model}`];
+        if (role.modeId) {
+          parts.push(formatModeOption(role.modeId, undefined, undefined, t).shortLabel);
+        }
+        if (role.thinkingOptionId) {
+          parts.push(
+            t("roles.thinkingPrefix", {
+              level: formatThinkingShortLabel(role.thinkingOptionId, t),
+            }),
           );
         }
-        const showPerHostDots =
-          !compact &&
-          summary.adaptedCount > 0 &&
-          summary.attentionHosts.length === 0 &&
-          summary.dots.length > 0 &&
-          summary.dots.length <= 3;
-        const rightMeta = showPerHostDots ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            {summary.dots.map((dot) => (
-              <StatusIndicator
-                key={dot.serverId}
-                text={dot.label}
-                tone={
-                  dot.state === "attention"
-                    ? "danger"
-                    : dot.state === "adapted"
-                      ? "warning"
-                      : dot.state === "pending"
-                        ? "accent"
-                        : dot.state === "default"
-                          ? "success"
-                          : "neutral"
-                }
-                quietText={dot.state !== "attention"}
-                colors={colors}
-              />
-            ))}
-          </View>
-        ) : (
-          <StatusIndicator
-            text={summary.summaryText}
-            tone={summary.tone}
-            quietText={summary.tone === "success" || summary.tone === "neutral"}
-            colors={colors}
-          />
-        );
+        const tag = isPersonalAgentProfile(role)
+          ? { text: t("personalAgents.tag"), tone: "accent" as const }
+          : provenanceTagForOrigin(kit?.profileOrigins?.[role.id], hasUpstream, t);
         return (
           <ListRow
             key={role.id}
             index={index}
-            title={role.name || role.id}
-            tag={provenanceTag}
-            subtitle={subtitle}
-            subtitleColor={summary.attentionHosts.length > 0 ? colors.statusDanger : colors.foregroundMuted}
-            rightMeta={rightMeta}
+            title={`${index + 1}. ${role.name || role.id}`}
+            tag={tag}
+            subtitle={parts.join(t("common.dotSeparator"))}
             rightAction={
-              props.writable && kit ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <ActionButton
-                  label={t("roles.duplicateRole")}
-                  testActionLabel={t("roles.duplicateRoleA11y", { id: role.id })}
-                  variant="ghost"
+                  label="↑"
+                  testActionLabel={t("roles.moveUp", { id: role.id })}
+                  variant="secondary"
                   size="sm"
-                  onPress={() => props.onDuplicateRole(role)}
+                  disabled={index === 0}
+                  onPress={() => reorder.move(index, -1)}
                   colors={colors}
                 />
-              ) : undefined
+                <ActionButton
+                  label="↓"
+                  testActionLabel={t("roles.moveDown", { id: role.id })}
+                  variant="secondary"
+                  size="sm"
+                  disabled={index === orderedProfiles.length - 1}
+                  onPress={() => reorder.move(index, 1)}
+                  colors={colors}
+                />
+              </View>
             }
-            showChevron
-            accessibilityLabel={
-              props.writable
-                ? t("roles.editRoleA11y", { name: role.name || role.id })
-                : t("roles.viewRoleA11y", { name: role.name || role.id })
-            }
-            onPress={() => props.onOpenEditRole(role.id)}
             compact={compact}
             colors={colors}
           />
@@ -229,7 +117,7 @@ export interface HiddenUpstreamRolesSectionProps {
   locked?: boolean;
 }
 
-/** Stateless collapsible hidden-upstream restore section shared by classic and workbench views. */
+/** Stateless collapsible hidden-upstream restore section. */
 export function HiddenUpstreamRolesSection({
   t,
   colors,
@@ -250,7 +138,13 @@ export function HiddenUpstreamRolesSection({
         accessibilityRole="button"
         accessibilityState={{ expanded: Boolean(hiddenRestore?.rolesExpanded) }}
         onPress={() => hiddenRestore?.toggleRolesExpanded()}
-        style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, alignSelf: "flex-start" }}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          paddingVertical: 4,
+          alignSelf: "flex-start",
+        }}
       >
         <Icon
           name={hiddenRestore?.rolesExpanded ? "ChevronDown" : "ChevronRight"}
@@ -261,91 +155,101 @@ export function HiddenUpstreamRolesSection({
           {t("provenance.hiddenRolesSection", { count: hiddenProfiles.length })}
         </Text>
       </Pressable>
-      {hiddenRestore?.rolesExpanded && !(hiddenRestore.publish.isActive && hiddenRestore.activeKind === "role") && (
-        <View style={{ gap: 10 }}>
-          {confirming && writable && (
-            <InlineBanner
-              tone="accent"
-              title={t("provenance.restoreConfirmTitle", { name: confirming.name || confirming.id })}
-              message={t("provenance.restoreConfirmBody")}
-              colors={colors}
-              actions={
-                <>
-                  <ActionButton
-                    label={t("common.cancel")}
-                    variant="secondary"
-                    size="sm"
-                    disabled={locked}
-                    onPress={() => hiddenRestore.setConfirmRoleId(null)}
-                    colors={colors}
-                  />
-                  {syncableTargetsCount > 0 && (
+      {hiddenRestore?.rolesExpanded &&
+        !(hiddenRestore.publish.isActive && hiddenRestore.activeKind === "role") && (
+          <View style={{ gap: 10 }}>
+            {confirming && writable && (
+              <InlineBanner
+                tone="accent"
+                title={t("provenance.restoreConfirmTitle", { name: confirming.name || confirming.id })}
+                message={t("provenance.restoreConfirmBody")}
+                colors={colors}
+                actions={
+                  <>
                     <ActionButton
-                      label={t("provenance.restoreInRepoOnly")}
+                      label={t("common.cancel")}
                       variant="secondary"
                       size="sm"
                       disabled={locked}
+                      onPress={() => hiddenRestore.setConfirmRoleId(null)}
+                      colors={colors}
+                    />
+                    {syncableTargetsCount > 0 && (
+                      <ActionButton
+                        label={t("provenance.restoreInRepoOnly")}
+                        variant="secondary"
+                        size="sm"
+                        disabled={locked}
+                        onPress={() =>
+                          void hiddenRestore.restoreRole(
+                            confirming.id,
+                            confirming.name || confirming.id,
+                            false,
+                          )
+                        }
+                        colors={colors}
+                      />
+                    )}
+                    <ActionButton
+                      label={
+                        syncableTargetsCount > 0
+                          ? t("provenance.restoreAndSync", { count: syncableTargetsCount })
+                          : t("provenance.restore")
+                      }
+                      variant="primary"
+                      size="sm"
+                      disabled={locked}
                       onPress={() =>
-                        void hiddenRestore.restoreRole(confirming.id, confirming.name || confirming.id, false)
+                        void hiddenRestore.restoreRole(
+                          confirming.id,
+                          confirming.name || confirming.id,
+                          syncableTargetsCount > 0,
+                        )
                       }
                       colors={colors}
                     />
-                  )}
-                  <ActionButton
-                    label={
-                      syncableTargetsCount > 0
-                        ? t("provenance.restoreAndSync", { count: syncableTargetsCount })
-                        : t("provenance.restore")
+                  </>
+                }
+              />
+            )}
+            <HairlineList colors={colors}>
+              {hiddenProfiles.map((item, idx) => {
+                const sub =
+                  item.provider && item.model
+                    ? `${formatProviderLabel(item.provider)} · ${item.model}`
+                    : item.id;
+                return (
+                  <ListRow
+                    key={item.id}
+                    index={idx}
+                    title={item.name || item.id}
+                    tag={{
+                      text: item.missingFromUpstream
+                        ? t("provenance.hiddenMissingUpstream")
+                        : t("provenance.hidden"),
+                      tone: "neutral",
+                    }}
+                    subtitle={sub}
+                    rightAction={
+                      writable && hiddenRestore ? (
+                        <ActionButton
+                          label={t("provenance.restore")}
+                          variant="secondary"
+                          size="sm"
+                          disabled={locked || hiddenRestore.publish.isRunning}
+                          onPress={() => hiddenRestore.setConfirmRoleId(item.id)}
+                          colors={colors}
+                        />
+                      ) : undefined
                     }
-                    variant="primary"
-                    size="sm"
-                    disabled={locked}
-                    onPress={() =>
-                      void hiddenRestore.restoreRole(
-                        confirming.id,
-                        confirming.name || confirming.id,
-                        syncableTargetsCount > 0,
-                      )
-                    }
+                    compact={compact}
                     colors={colors}
                   />
-                </>
-              }
-            />
-          )}
-          <HairlineList colors={colors}>
-            {hiddenProfiles.map((item, idx) => {
-              const sub = item.provider && item.model ? `${formatProviderLabel(item.provider)} · ${item.model}` : item.id;
-              return (
-                <ListRow
-                  key={item.id}
-                  index={idx}
-                  title={item.name || item.id}
-                  tag={{
-                    text: item.missingFromUpstream ? t("provenance.hiddenMissingUpstream") : t("provenance.hidden"),
-                    tone: "neutral",
-                  }}
-                  subtitle={sub}
-                  rightAction={
-                    writable && hiddenRestore ? (
-                      <ActionButton
-                        label={t("provenance.restore")}
-                        variant="secondary"
-                        size="sm"
-                        disabled={locked || hiddenRestore.publish.isRunning}
-                        onPress={() => hiddenRestore.setConfirmRoleId(item.id)}
-                        colors={colors}
-                      />
-                    ) : undefined
-                  }
-                  compact={compact}
-                  colors={colors}
-                />
-              );
-            })}
-          </HairlineList>
-        </View>
-      )}
+                );
+              })}
+            </HairlineList>
+          </View>
+        )}
     </View>
   );
 }
@@ -370,7 +274,7 @@ export interface RolesAccessBannersProps {
   onDismissRemoteUpdate: () => void;
 }
 
-/** Stateless trial/read-only/recovery banners shared by the workbench and classic list. */
+/** Stateless trial/read-only/recovery banners for RolesView. */
 export function RolesAccessBanners({
   t,
   colors,
@@ -425,7 +329,17 @@ export function RolesAccessBanners({
             onSwitchTrialLocale || onConnectPrivateRepo ? (
               <>
                 {onSwitchTrialLocale && (
-                  <View style={{ flexDirection: "row", padding: 2, borderRadius: 7, backgroundColor: colors.surface0, borderWidth: 1, borderColor: colors.border, gap: 2 }}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      padding: 2,
+                      borderRadius: 7,
+                      backgroundColor: colors.surface0,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      gap: 2,
+                    }}
+                  >
                     {trialLocaleOptions.map((opt) => {
                       const selected = effectiveTrialLocale === opt.id;
                       return (
@@ -436,16 +350,37 @@ export function RolesAccessBanners({
                           accessibilityState={{ selected, disabled: trialLocaleBusy }}
                           disabled={trialLocaleBusy}
                           onPress={() => onSwitchTrialLocale(opt.id)}
-                          style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 5, backgroundColor: selected ? colors.surface2 : "transparent", opacity: trialLocaleBusy ? 0.5 : 1 }}
+                          style={{
+                            paddingHorizontal: 8,
+                            paddingVertical: 4,
+                            borderRadius: 5,
+                            backgroundColor: selected ? colors.surface2 : "transparent",
+                            opacity: trialLocaleBusy ? 0.5 : 1,
+                          }}
                         >
-                          <Text style={{ fontSize: 11, fontWeight: selected ? "600" : "400", color: selected ? colors.foreground : colors.foregroundMuted }}>{opt.label}</Text>
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: selected ? "600" : "400",
+                              color: selected ? colors.foreground : colors.foregroundMuted,
+                            }}
+                          >
+                            {opt.label}
+                          </Text>
                         </Pressable>
                       );
                     })}
                   </View>
                 )}
                 {onConnectPrivateRepo && (
-                  <ActionButton label={t("onboarding.trialBannerConnect")} testActionLabel={t("onboarding.connectPrivateRepoA11y")} variant="primary" size="sm" onPress={onConnectPrivateRepo} colors={colors} />
+                  <ActionButton
+                    label={t("onboarding.trialBannerConnect")}
+                    testActionLabel={t("onboarding.connectPrivateRepoA11y")}
+                    variant="primary"
+                    size="sm"
+                    onPress={onConnectPrivateRepo}
+                    colors={colors}
+                  />
                 )}
               </>
             ) : undefined
@@ -453,25 +388,49 @@ export function RolesAccessBanners({
         />
       )}
       {!loading && kit && !writable && !isCheckingWritable && !isTrialMode && resolvedReadOnlyMsg && (
-        <InlineBanner tone="warning" message={t("roles.readOnlyDetailHint", { reason: resolvedReadOnlyMsg })} colors={colors} />
+        <InlineBanner
+          tone="warning"
+          message={t("roles.readOnlyDetailHint", { reason: resolvedReadOnlyMsg })}
+          colors={colors}
+        />
       )}
       {showRecovery && !loading && (
         <InlineBanner
           tone="accent"
           message={
             remoteUpdateNotice
-              ? t("roles.remoteUpdatedShort", { rev: shortSha(remoteUpdateNotice.revision) ?? remoteUpdateNotice.revision })
+              ? t("roles.remoteUpdatedShort", {
+                  rev: shortSha(remoteUpdateNotice.revision) ?? remoteUpdateNotice.revision,
+                })
               : t("routing.stale")
           }
           colors={colors}
           actions={
             <>
               {hasDraftChanges && (
-                <ActionButton label={t("common.copyBackup")} variant="secondary" size="sm" onPress={onCopyBackup} colors={colors} />
+                <ActionButton
+                  label={t("common.copyBackup")}
+                  variant="secondary"
+                  size="sm"
+                  onPress={onCopyBackup}
+                  colors={colors}
+                />
               )}
-              <ActionButton label={t("common.loadLatest")} variant="primary" size="sm" onPress={loadLatest} colors={colors} />
+              <ActionButton
+                label={t("common.loadLatest")}
+                variant="primary"
+                size="sm"
+                onPress={loadLatest}
+                colors={colors}
+              />
               {remoteUpdateNotice && !hasDraftChanges && (
-                <ActionButton label={t("common.ignore")} variant="ghost" size="sm" onPress={onDismissRemoteUpdate} colors={colors} />
+                <ActionButton
+                  label={t("common.ignore")}
+                  variant="ghost"
+                  size="sm"
+                  onPress={onDismissRemoteUpdate}
+                  colors={colors}
+                />
               )}
             </>
           }

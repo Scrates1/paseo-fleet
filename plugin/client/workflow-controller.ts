@@ -26,6 +26,7 @@ export interface WorkflowUiState {
   nodeDrafts: NodeDrafts;
   priorityOrigin?: WorkflowLocation;
   source?: WorkflowLocation;
+  reloading?: boolean;
   details?: boolean;
   offscreen?: boolean;
   blocked?: { key: string; skillName: string };
@@ -48,6 +49,7 @@ interface Options {
   priority?: RolePriorityController;
   targets: PushTargetSpec[];
   t: TranslateFn;
+  requestLatest: () => void;
   finish: () => void;
   begin: () => void;
   expandHidden: () => void;
@@ -181,6 +183,10 @@ function navigation(ui: WorkflowUiState, update: Update, options: Options) {
   };
 }
 
+function resetProgress(prev: WorkflowUiState): WorkflowUiState {
+  return { ...prev, source: undefined, details: false, offscreen: false, reloading: false };
+}
+
 function discardActions(ui: WorkflowUiState, update: Update, options: Options) {
   const { priority, finish } = options;
   function discard(skillName: string) {
@@ -211,11 +217,20 @@ function discardActions(ui: WorkflowUiState, update: Update, options: Options) {
     priority?.close();
     if (ui.source) finish();
     update((prev) => ({
-      ...prev, nodeDrafts: {}, undo: undefined, blocked: undefined, priorityOrigin: undefined,
-      source: undefined, success: undefined, saved: undefined,
+      ...resetProgress(prev), nodeDrafts: {}, undo: undefined, blocked: undefined, priorityOrigin: undefined,
+      success: undefined, saved: undefined,
     }));
   }
-  return { discard, restore, clear };
+  async function reload(fetchLatest: () => Promise<boolean>) {
+    if (ui.reloading) return;
+    update((prev) => ({ ...prev, reloading: true }));
+    try {
+      if (await fetchLatest()) clear();
+    } finally {
+      update((prev) => prev.reloading ? { ...prev, reloading: false } : prev);
+    }
+  }
+  return { discard, restore, clear, reload };
 }
 
 export type WorkflowController = ReturnType<typeof createWorkflowController>;
@@ -225,7 +240,9 @@ export function createWorkflowController(ui: WorkflowUiState, update: Update, op
   const nodes = Object.values(ui.nodeDrafts);
   const priorityDirty = priorityChanged(priority);
   const count = nodes.length + Number(priorityDirty);
-  const running = Boolean(ui.source && publish.isRunning);
+  const running = Boolean(ui.reloading || (ui.source && publish.isRunning));
+  const canEdit = options.writable && !ui.reloading && !publish.isActive;
+  const conflict = Boolean(ui.source && publish.state.gitError?.code === "CONFLICT");
   const failed = Boolean(ui.source && (publish.state.phase === "error" ||
     publish.state.hostResults.some((item) => item.status === "failed")) && !running);
 
@@ -246,7 +263,7 @@ export function createWorkflowController(ui: WorkflowUiState, update: Update, op
   async function save(location: WorkflowLocation, workflow: SkillWorkflow, skillEnabled: boolean) {
     const { skillName } = location;
     const report = summary(skillName);
-    if (!kit?.baseRevision || !options.writable || publish.isActive || !report.count || report.error) return;
+    if (!kit?.baseRevision || !canEdit || !report.count || report.error) return;
     const { drafts, hasPriority } = report;
     const devices = skillEnabled ? targets : [];
     const message = devices.length ? t("flow.synced", { count: devices.length }) : t("flow.saved");
@@ -258,35 +275,40 @@ export function createWorkflowController(ui: WorkflowUiState, update: Update, op
       targets: devices,
       successToast: `${skillName} · ${message}`,
       onlyNotifyOffscreen: true,
-      onKitWritten: hasPriority ? undefined : (next) => keepPriorityBase(kit, next, priority),
-      onAllSucceeded: () => {
-        const success = { skillName, message };
+      onKitWritten: (next) => {
         if (hasPriority) priority?.close();
-        options.finish();
+        else keepPriorityBase(kit, next, priority);
         update((prev) => ({
-          ...prev, source: undefined, success, nodeDrafts: withoutSkill(prev.nodeDrafts, skillName),
+          ...prev, nodeDrafts: withoutSkill(prev.nodeDrafts, skillName),
           priorityOrigin: hasPriority ? undefined : prev.priorityOrigin,
         }));
+      },
+      onAllSucceeded: () => {
+        const success = { skillName, message };
+        options.finish();
+        update((prev) => ({ ...resetProgress(prev), success }));
         setTimeout(() => update((prev) => prev.success === success ? { ...prev, success: undefined } : prev), 3000);
       },
     });
   }
 
   return {
-    ui, publish, count, running, failed, summary, save, priorityDirty,
+    ui, publish, count, running, failed, conflict, summary, save, priorityDirty,
+    requestLatest: options.requestLatest,
     first: nodes[0] ?? ui.priorityOrigin,
     deviceCount: targets.length,
     ...navigation(ui, update, options),
     ...discardActions(ui, update, options),
     patch: (seed: WorkflowNodeDraft, patch: Partial<NodeFields>) => {
-      if (!options.writable || publish.isActive) return;
+      if (!canEdit) return;
       update((prev) => ({
         ...prev, nodeDrafts: patchNode(prev.nodeDrafts, seed, patch), undo: undefined, success: undefined,
       }));
     },
-    edit: () => {
+    closeProgress: () => {
+      if (running) return;
       options.finish();
-      update((prev) => ({ ...prev, source: undefined }));
+      update(resetProgress);
     },
     reportVisibility: (visible: boolean) => {
       if (failed && Boolean(ui.offscreen) === visible) {

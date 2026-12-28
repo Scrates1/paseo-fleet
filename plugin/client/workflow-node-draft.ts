@@ -37,11 +37,15 @@ export function validInstanceCount(input: string) {
   return Boolean(match && (!match[2] || match[2] === "N" || Number(match[1]) <= Number(match[2])));
 }
 
+export function hasInvalidInstanceCount(draft: WorkflowNodeDraft) {
+  return draft.count !== draft.original.count && !validInstanceCount(draft.count);
+}
+
 export function nodeError(drafts: readonly WorkflowNodeDraft[], t: TranslateFn) {
   for (const draft of drafts) {
     if (!draft.name.trim() || draft.name.trim().length > 400) return t("workflow.nodeNameLabel");
     if (draft.summary.trim().length > 400) return t("workflow.nodeSummaryLabel");
-    if (!validInstanceCount(draft.count)) return t("flow.countFormat");
+    if (hasInvalidInstanceCount(draft)) return t("flow.countFormat");
   }
   return "";
 }

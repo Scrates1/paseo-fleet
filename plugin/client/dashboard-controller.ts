@@ -128,6 +128,7 @@ export function useWorkspaceKit({
   t,
   upstreamLocale,
   setPublishBusy,
+  requestNavSwitchRef,
   roleEditor,
   skillEditor,
   mcpDirty,
@@ -201,6 +202,7 @@ export function useWorkspaceKit({
 
   const hiddenRestore = useHiddenUpstreamController({
     priority: roleReorder.priority,
+    onRequestLatest: () => requestNavSwitchRef.current({ kind: "latest" }),
     remoteChanged: Boolean(kitStore.remoteUpdateNotice),
     kit: kitStore.kit,
     writable: kitStore.writable,

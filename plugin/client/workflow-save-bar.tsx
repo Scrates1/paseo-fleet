@@ -47,15 +47,19 @@ function SyncProgress({ flow, colors, t }: BarProps) {
   const failed = hostResults.find((item) => item.status === "failed");
   const total = hostResults.length;
   const done = hostResults.filter((item) => item.status === "ok").length;
+  if (flow.ui.reloading) {
+    return <Text style={{ color: colors.foreground }}>{t("common.refreshing")}</Text>;
+  }
   if (gitError) {
     return (
       <View style={row}>
         <Text style={{ flex: 1, minWidth: 160, color: colors.statusDanger, fontSize: 13 }}>
           {t("flow.error", { reason: gitError.message })}
         </Text>
-        <ActionButton label={t("common.keepEditing")} size="sm" colors={colors} onPress={flow.edit} />
-        <ActionButton label={t("common.retry")} variant="primary" size="sm" colors={colors}
-          onPress={() => void publish.retryGit()} />
+        <ActionButton label={t("common.keepEditing")} size="sm" colors={colors} onPress={flow.closeProgress} />
+        <ActionButton label={t(flow.conflict ? "common.loadLatest" : "common.retry")}
+          variant="primary" size="sm" colors={colors}
+          onPress={flow.conflict ? flow.requestLatest : () => void publish.retryGit()} />
       </View>
     );
   }
@@ -76,6 +80,7 @@ function SyncProgress({ flow, colors, t }: BarProps) {
               onPress={() => void publish.retryFailed()} />
             <ActionButton label={t(flow.ui.details ? "flow.hideDetails" : "flow.details")}
               size="sm" colors={colors} onPress={flow.toggleDetails} />
+            <ActionButton label={t("common.done")} size="sm" colors={colors} onPress={flow.closeProgress} />
           </>
         )}
       </View>
@@ -106,11 +111,11 @@ function SaveActions({ flow, location, workflow, skillEnabled, writable, colors,
       </Text>
       {!!error && <Text style={{ fontSize: 12, color: colors.statusDanger }}>{error}</Text>}
       <ActionButton label={t("flow.discard")} colors={colors} size="sm"
-        disabled={flow.publish.isRunning} onPress={() => flow.discard(skillName)} />
+        disabled={flow.running || flow.publish.isRunning} onPress={() => flow.discard(skillName)} />
       <ActionButton
         label={devices ? t("flow.saveSync", { count: devices }) : t("common.save")}
         variant="primary" size="sm" colors={colors}
-        disabled={!writable || !!error || flow.publish.isActive}
+        disabled={!writable || !!error || flow.running || flow.publish.isActive}
         onPress={() => void flow.save(location, workflow, skillEnabled)}
       />
     </View>

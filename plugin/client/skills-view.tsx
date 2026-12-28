@@ -570,7 +570,7 @@ export function SkillsView(props: SkillsViewProps) {
     loading ||
       reorder?.orderModeActive ||
       reorder?.publish.isActive ||
-      hiddenRestore?.publish.isRunning ||
+      hiddenRestore?.flow?.running ||
       hiddenRestore?.publish.isActive,
   );
   const toggleBusy = Boolean(workflowBusy || reorder?.active || hiddenRestore?.flow?.count);

@@ -1227,10 +1227,10 @@ test("Standalone chats inherit context only from a verified workspace and never 
       },
     } }) },
   };
-  async function invoke(parentAgentId?: string, includeRecentContext = true, delegate = false) {
+  async function invoke(parentAgentId?: string, includeRecentContext = true) {
     const response = await invoker.invoke(host as never, {
       workspaceId: "demo", profileId: "writer", task: "Review", parentAgentId,
-      includeRecentContext, mode: delegate ? "delegate" : "standalone",
+      includeRecentContext, mode: "standalone",
     });
     assert.equal(response.ok && response.mode, "standalone");
     const call = calls.at(-1)!;
@@ -1241,11 +1241,47 @@ test("Standalone chats inherit context only from a verified workspace and never 
   assert.equal(await invoke("current", false), "Review");
   assert.equal(await invoke(), "Review");
   assert.equal(await invoke("other"), "Review");
-  assert.equal(await invoke("other", true, true), "Review");
   assert.equal(await invoke("gone"), "Review");
   assert.equal(await invoke("missing"), "Review");
   assert.equal(await invoke("offline"), "Review");
   assert.deepEqual(reads, ["current", "offline"]);
   assert.equal(relays, 0);
+  invoker.dispose();
+});
+
+test("Explicit delegation rejects an invalid parent before reading context or creating any child", async () => {
+  const invoker = new PersonalAgentInvoker();
+  const operations: string[] = [];
+  const host = {
+    config: { get: async () => ({ agentProfiles: [
+      { id: "writer", name: "Writer", provider: "codex", model: "sample", systemPrompt: "Write." },
+    ] }) },
+    agents: {
+      ref: (id: string) => ({
+        refresh: async () => {
+          if (id === "gone") throw Error("unavailable");
+          if (id === "missing") return null;
+          if (id === "mismatch") return { agent: { id: "another", workspaceId: "demo" } };
+          return { agent: { id, workspaceId: "elsewhere" } };
+        },
+        timeline: { refetch: async () => { operations.push("read"); return { entries: [] }; } },
+      }),
+    },
+    workspaces: { ref: () => ({ agents: {
+      create: async () => { operations.push("create"); return { id: "child" }; },
+    } }) },
+  };
+  for (const parentAgentId of ["other", "gone", "missing", "mismatch"]) {
+    for (const includeRecentContext of [true, false]) {
+      const result = await invoker.invoke(host as never, {
+        workspaceId: "demo", profileId: "writer", task: "Review", parentAgentId,
+        includeRecentContext, mode: "delegate",
+      });
+      assert.deepEqual(result, {
+        ok: false, code: "LAUNCH_FAILED", message: "Parent conversation is unavailable in this workspace.",
+      });
+    }
+  }
+  assert.deepEqual(operations, []);
   invoker.dispose();
 });

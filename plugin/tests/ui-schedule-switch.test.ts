@@ -472,6 +472,7 @@ test('Workflow dispatch priorities offer only eligible IDs, support node navigat
       toast: { show: () => {}, error: () => {} },
     });
     const { flow } = useHiddenUpstreamController({
+      onRequestLatest: unexpectedWorkflowConflict,
       kit, priority: reorder.priority, writable: kit.writable, hostModels: [], rpc: uiHook.rpc,
       onPublishBusyChange: () => {}, onGitPublished: () => {},
       onPushHost: async () => ({ ok: true, message: 'ok' }),
@@ -4240,6 +4241,7 @@ test('Phase 4B (Provenance & Hidden Upstream): Suppresses tags in standalone mod
 
     function RolesHiddenHarness() {
       const hiddenRestore = useHiddenUpstreamController({
+        onRequestLatest: unexpectedWorkflowConflict,
         kit: layeredKit,
         writable: true,
         hostModels: [],
@@ -6263,6 +6265,7 @@ test('Wave 2 P0-4 & P2-3: Restoring last hidden upstream item keeps PublishProgr
     let latestHiddenCtrl: any = null;
     function RestoreLastHarness() {
       latestHiddenCtrl = useHiddenUpstreamController({
+        onRequestLatest: unexpectedWorkflowConflict,
         kit: activeKit,
         writable: true,
         hostModels: [onlineHost],
@@ -9477,6 +9480,7 @@ test('RolesView and SkillsView render Personal Agents, disabled-skill Agent Flow
       toast: { show: () => {}, error: () => {} },
     });
     hiddenCtrl = useHiddenUpstreamController({
+      onRequestLatest: unexpectedWorkflowConflict,
       kit,
       writable: true,
       hostModels: [],
@@ -9562,6 +9566,7 @@ test('RolesView and SkillsView render Personal Agents, disabled-skill Agent Flow
       toast: { show: () => {}, error: () => {} },
     });
     hiddenCtrl = useHiddenUpstreamController({
+      onRequestLatest: unexpectedWorkflowConflict,
       kit,
       writable: true,
       hostModels: [],
@@ -9867,6 +9872,10 @@ function beginRedesignTest(ctx: import('node:test').TestContext) {
   });
 }
 
+function unexpectedWorkflowConflict() {
+  assert.fail('Unexpected workflow conflict');
+}
+
 function flowKit() {
   const kit = routeFixture();
   const workflow = {
@@ -9886,7 +9895,7 @@ function flowKit() {
   return { kit, workflow };
 }
 
-function flowDashboard() {
+function flowDashboard(devices: string[] = []) {
   clearKitClientCache();
   settingsState = {
     status: 'ready', values: PolicySchema.parse({ repository: TEST_REPO }),
@@ -9899,7 +9908,10 @@ function flowDashboard() {
   const slot = states.findIndex((s, i) => i > hub + 12 && s === null && states[i + 1] === false && states[i + 2] === false);
   assert.ok(slot > 0);
   const { kit } = flowKit();
-  states[hub] = { supported: true, self: null, hosts: [], hubSource: null };
+  const hosts = devices.map((id) => ({
+    registrationId: 'reg_' + id, serverId: id, label: id, status: 'online', enabled: true, isSelf: false,
+  }));
+  states[hub] = { supported: true, self: null, hosts, hubSource: null };
   states[hub + 1] = true;
   states[slot] = kit;
   expectedHookOrder = [...hookOrderLog];
@@ -10042,7 +10054,7 @@ test('Role creation intents, explicit conversions, prompt validation and return 
   assert.ok(!catalogButton(edit(), '保存并同步角色').disabled);
 });
 
-test('Workflow save combines nodes and priority, retains drafts after both failures and retries only failed devices', async (ctx) => {
+test('Workflow save retains drafts on Git failure, clears them at Git success and retries only failed devices', async (ctx) => {
   beginRedesignTest(ctx);
   const { SkillWorkflowCard } = await import('../client/skill-workflow-card.tsx');
   const { kit, workflow } = flowKit();
@@ -10053,6 +10065,7 @@ test('Workflow save combines nodes and priority, retains drafts after both failu
   let hidden!: ReturnType<typeof useHiddenUpstreamController>;
   const options = {
     kit, writable: true, hostModels: hosts, t: createStaticTranslator('zh-CN'), rpc: uiHook.rpc,
+    onRequestLatest: unexpectedWorkflowConflict,
     onPublishBusyChange: () => {}, onGitPublished: () => {},
     onPushHost: async (id: string) => {
       pushes.push(id);
@@ -10106,10 +10119,16 @@ test('Workflow save combines nodes and priority, retains drafts after both failu
   press('重试');
   await flush();
   assert.match(textOf(draw()), /正在同步 0\/2 台设备.*alpha.*beta/);
+  assert.equal(hidden.flow.count, 0);
+  assert.equal(hidden.flow.priorityDirty, false);
+  assert.equal(hidden.flow.ui.priorityOrigin, undefined);
+  assert.deepEqual(hidden.flow.ui.nodeDrafts, {});
+  assert.doesNotMatch(textOf(draw()), /完成|处未保存/);
   gate.resolve();
   await flush();
   assert.match(textOf(draw()), /1\/2 台已同步。「beta」失败：offline/);
-  assert.equal(hidden.flow.count, 2);
+  assert.equal(hidden.flow.count, 0);
+  assert.ok(!catalogButton(draw(), '完成').disabled);
   press('详情 ▾');
   assert.match(textOf(draw()), /重试此设备/);
   press('重试失败的设备');
@@ -10119,6 +10138,180 @@ test('Workflow save combines nodes and priority, retains drafts after both failu
   assert.deepEqual(pushes, ['alpha', 'beta', 'beta']);
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[0], writes[1]);
+});
+
+test('Workflow conflict confirms replacement, preserves drafts on failed reload and saves against the refreshed revision', async (ctx) => {
+  beginRedesignTest(ctx);
+  const { draw, press, select, kit, slot } = flowDashboard();
+  const writes: Record<string, unknown>[] = [];
+  const reads: Record<string, unknown>[] = [];
+  const latest = structuredClone(kit);
+  latest.baseRevision = 'b'.repeat(40);
+  latest.effectiveRevision = latest.baseRevision + '+' + 'e'.repeat(40);
+  latest.skillWorkflows['code-review'].modes[0].stages[1].name['zh-CN'] = '远端名称';
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  rpcHandler = (name, input) => {
+    if (name === 'paseoshared.hub.kit.get') {
+      reads.push(input);
+      if (reads.length === 1) throw Error('Offline');
+      return latest;
+    }
+    if (name === 'paseoshared.hub.kit.publish') {
+      writes.push(input);
+      if (writes.length === 1) return { ok: false, code: 'CONFLICT', message: 'Changed', remoteRevision: latest.baseRevision };
+      return { ok: true, kit: latest, newRevision: latest.baseRevision, hubSource: {} };
+    }
+    throw Error(name);
+  };
+  press('共享技能');
+  press(flowToggle);
+  select('build');
+  field(draw(), '节点名称').onChangeText('本地草稿');
+  press('上移角色 review');
+  press('保存');
+  await flush();
+  assert.match(textOf(draw()), /没保存成功.*继续编辑.*加载最新/);
+  assert.doesNotMatch(textOf(draw()), /重试/);
+  press('加载最新');
+  assert.match(textOf(draw()), /加载最新会覆盖流程图的 2 处未保存修改/);
+  press('回去看看');
+  assert.equal(states[slot], kit);
+  assert.equal(reads.length, 0);
+  press('加载最新');
+  press('放弃并离开');
+  await flush();
+  assert.equal(reads.length, 1);
+  assert.equal(states[slot], kit);
+  assert.match(textOf(draw()), /本地草稿.*没保存成功/s);
+  press('加载最新');
+  assert.match(textOf(draw()), /加载最新会覆盖流程图的 2 处未保存修改/);
+  press('放弃并离开');
+  await flush();
+  assert.equal(writes.length, 1);
+  assert.deepEqual(reads, Array(2).fill({ mode: 'refresh', forceRefresh: true, checkWritable: true }));
+  assert.equal(states[slot], latest);
+  assert.equal(field(draw(), '节点名称').value, '远端名称');
+  assert.doesNotMatch(textOf(draw()), /处未保存|没保存成功|加载最新会覆盖/);
+  field(draw(), '节点名称').onChangeText('重新编辑');
+  press('上移角色 review');
+  press('保存');
+  await flush();
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].baseRevision, latest.baseRevision);
+  assert.equal(writes[1].roleRoutesBaseRevision, latest.effectiveRevision);
+  assert.match(textOf(draw()), /已保存/);
+});
+
+test('A stale or uninitialized conflict reload keeps the original workflow accessible for continued editing', async (ctx) => {
+  beginRedesignTest(ctx);
+  const { draw, press, kit, slot } = flowDashboard();
+  const gate = Promise.withResolvers<unknown>();
+  let reads = 0;
+  rpcHandler = (name) => {
+    if (name === 'paseoshared.hub.kit.publish') return { ok: false, code: 'CONFLICT', message: 'Changed' };
+    if (name === 'paseoshared.hub.kit.get') {
+      reads++;
+      if (reads === 1) return gate.promise;
+      return { ...kit, stale: true, fromCache: true, writable: false };
+    }
+    throw Error(name);
+  };
+  press('共享技能');
+  press(flowToggle);
+  field(draw(), '节点名称').onChangeText('保留草稿');
+  press('保存');
+  await new Promise((resolve) => setImmediate(resolve));
+  press('加载最新');
+  press('放弃并离开');
+  assert.match(textOf(draw()), /刷新中/);
+  assert.doesNotMatch(textOf(draw()), /放弃并离开|继续编辑|重试/);
+  gate.resolve({ ...kit, needsInit: true, baseRevision: null, effectiveRevision: null, skills: [], skillWorkflows: {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(states[slot], kit);
+  press('加载最新');
+  press('放弃并离开');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reads, 2);
+  press('继续编辑');
+  assert.equal(field(draw(), '节点名称').value, '保留草稿');
+  assert.match(textOf(draw()), /● 1 处未保存/);
+});
+
+test('Completing a failed device sync unlocks editing and toggles without discarding the published kit or re-publishing', async (ctx) => {
+  beginRedesignTest(ctx);
+  const { draw, press, kit, slot } = flowDashboard(['alpha', 'beta']);
+  const saved = structuredClone(kit);
+  saved.baseRevision = 'b'.repeat(40);
+  saved.skillWorkflows['code-review'].modes[0].stages[0].name = '仓库已写入';
+  let writes = 0;
+  const pushes: unknown[] = [];
+  rpcHandler = (name, input) => {
+    if (name === 'paseoshared.hub.kit.publish') {
+      writes++;
+      return { ok: true, kit: saved, newRevision: saved.baseRevision, hubSource: {} };
+    }
+    if (name === 'paseoshared.hub.push.start') {
+      pushes.push(input.targetServerId);
+      if (input.targetServerId === 'beta') throw Error('Offline');
+      return { jobId: 'job_alpha', targetServerId: 'alpha', status: 'running' };
+    }
+    if (name === 'paseoshared.hub.push.status') {
+      return {
+        found: true, jobId: 'job_alpha', targetServerId: 'alpha', status: 'succeeded',
+        result: {
+          sourceRevision: saved.baseRevision, appliedOverrides: {}, inspection: null, hubSource: null,
+          observation: { serverId: 'alpha', sourceRevision: saved.baseRevision, status: 'applied' },
+        },
+      };
+    }
+    return {};
+  };
+  press('共享技能');
+  press(flowToggle);
+  field(draw(), '节点名称').onChangeText('仓库已写入');
+  press('保存并同步到 2 台设备');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(textOf(draw()), /1\/2 台已同步。「beta」失败/);
+  assert.equal(states[slot], saved);
+  press('同步设备');
+  assert.doesNotMatch(textOf(draw()), /流程图还有.*没保存/);
+  assert.equal(catalogButton(draw(), '同步设备').accessibilityState.selected, true);
+  press('去处理');
+  assert.match(textOf(draw()), /重试此设备/);
+  press('完成');
+  assert.doesNotMatch(textOf(draw()), /失败|处未保存|重试此设备|去处理/);
+  assert.equal(field(draw(), '节点名称').value, '仓库已写入');
+  assert.ok(!catalogButton(draw(), '切换技能 code-review 启用状态').disabled);
+  field(draw(), '节点名称').onChangeText('再次修改');
+  assert.ok(!catalogButton(draw(), '保存并同步到 2 台设备').disabled);
+  assert.equal(writes, 1);
+  assert.deepEqual(pushes.sort(), ['alpha', 'beta']);
+});
+
+test('Legacy instance counts survive unrelated edits, but changed invalid counts still block saving', async (ctx) => {
+  beginRedesignTest(ctx);
+  const { draw, press, kit } = flowDashboard();
+  kit.skillWorkflows['code-review'].modes[0].stages[0].count = 'auto';
+  const writes: Record<string, unknown>[] = [];
+  rpcHandler = (_name, input) => {
+    writes.push(input);
+    return { ok: true, kit, newRevision: 'b'.repeat(40), hubSource: {} };
+  };
+  press('共享技能');
+  press(flowToggle);
+  field(draw(), '节点名称').onChangeText('本地名称');
+  assert.doesNotMatch(textOf(draw()), /请写数字|还差：并发实例数格式/);
+  assert.ok(!catalogButton(draw(), '保存').disabled);
+  field(draw(), '并发实例数').onChangeText('2..1');
+  assert.match(textOf(draw()), /请写数字.*还差：并发实例数格式/);
+  assert.equal(catalogButton(draw(), '保存').disabled, true);
+  field(draw(), '并发实例数').onChangeText('auto');
+  assert.doesNotMatch(textOf(draw()), /请写数字|还差：并发实例数格式/);
+  press('保存');
+  await new Promise((resolve) => setImmediate(resolve));
+  const skills = writes[0].upsertedSkills as { workflow: ReturnType<typeof flowKit>['workflow'] }[];
+  assert.equal(skills[0].workflow.modes[0].stages[0].count, 'auto');
+  assert.equal(skills[0].workflow.modes[0].stages[0].name, '本地名称');
 });
 
 test('Popover auto-close, manual dismissal, filtering, selection and empty states use the main composer', async (ctx) => {
@@ -10270,10 +10463,13 @@ test('Saving a different skill preserves the pending priority and advances its r
   const revision = 'b'.repeat(40);
   const effective = revision + '+' + 'e'.repeat(40);
   const options = {
-    writable: true, hostModels: [], rpc: uiHook.rpc,
+    writable: true, hostModels: [makeHostModel({ serverId: 'beta', label: 'beta' })], rpc: uiHook.rpc,
+    onRequestLatest: unexpectedWorkflowConflict,
     onPublishBusyChange: () => {},
     onGitPublished: (next: typeof kit) => { current = next; },
-    onPushHost: async () => ({ ok: true, message: 'ok' }),
+    onPushHost: async () => writes.length > 1
+      ? { ok: true, message: 'ok' }
+      : { ok: false, message: 'offline' },
     toast: { show: () => {}, error: () => {} },
   };
   rpcHandler = (_name, input) => {
@@ -10294,13 +10490,28 @@ test('Saving a different skill preserves the pending priority and advances its r
     return hidden.flow;
   }
   draw().atNode(roles.priority, first).change({ type: 'move', id: 'review', role: 'worker', delta: -1 });
+  draw().patch(createNodeDraft(first, workflow, 'en'), { name: 'Review' });
   draw().patch(createNodeDraft(other, workflow, 'en'), { name: 'Test' });
-  assert.equal(draw().count, 2);
+  assert.equal(draw().count, 3);
   await draw().save(other, workflow, true);
   assert.equal(writes[0].roleRoutes, undefined);
-  assert.equal(draw().count, 1);
+  assert.equal(draw().failed, true);
+  assert.equal(draw().summary(other.skillName).count, 0);
+  assert.equal(draw().summary(first.skillName).count, 2);
+  draw().reportVisibility(false);
+  draw().toggleDetails();
+  assert.equal(draw().ui.offscreen, true);
+  assert.equal(draw().ui.details, true);
+  draw().closeProgress();
+  assert.equal(draw().ui.source, undefined);
+  assert.equal(draw().ui.offscreen, false);
+  assert.equal(draw().ui.details, false);
+  assert.equal(draw().publish.isActive, false);
+  assert.equal(draw().summary(first.skillName).drafts[0].name, 'Review');
   assert.equal(roles.priority.stale, false);
   assert.equal(draw().summary(first.skillName).affected.length, 2);
+  draw().patch(createNodeDraft(first, workflow, 'en'), { name: 'Build' });
+  assert.equal(draw().count, 1);
   await draw().save(first, workflow, true);
   assert.equal(writes[1].roleRoutesBaseRevision, effective);
   assert.deepEqual(writes[1].upsertedSkills, []);

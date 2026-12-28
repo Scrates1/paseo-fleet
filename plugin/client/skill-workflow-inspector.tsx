@@ -28,7 +28,7 @@ import {
   type InlineEditorState,
 } from "./role-candidate-model.ts";
 import { ActionButton, CompactSwitch, HairlineList, QuietTag } from "./ui-primitives.tsx";
-import { validInstanceCount, type WorkflowNodeDraft, type NodeFields } from "./workflow-node-draft.ts";
+import { hasInvalidInstanceCount, type WorkflowNodeDraft, type NodeFields } from "./workflow-node-draft.ts";
 import type { RoleReorderController } from "./use-role-reorder.ts";
 
 export interface WorkflowNodeInspectorProps {
@@ -564,7 +564,7 @@ function NodePropertiesEditor(props: {
                 style={inputStyle}
               />
               <Text style={{ fontSize: 11, color: colors.foregroundMuted }}>{t("flow.countHelp")}</Text>
-              {!validInstanceCount(nodeDraft.count) && (
+              {hasInvalidInstanceCount(nodeDraft) && (
                 <Text style={{ fontSize: 11, color: colors.statusDanger }}>{t("flow.countError")}</Text>
               )}
             </View>

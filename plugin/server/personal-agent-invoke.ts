@@ -220,6 +220,13 @@ export class PersonalAgentInvoker {
     }
 
     const parentAgentId = await verifiedParent(paseo, input);
+    if (input.mode === "delegate" && input.parentAgentId && !parentAgentId) {
+      return {
+        ok: false,
+        code: "LAUNCH_FAILED",
+        message: "Parent conversation is unavailable in this workspace.",
+      };
+    }
     const shouldDelegate = input.mode === "delegate" && Boolean(parentAgentId);
     const contextDigest =
       input.includeRecentContext !== false && parentAgentId

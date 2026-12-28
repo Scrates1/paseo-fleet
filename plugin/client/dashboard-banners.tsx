@@ -56,6 +56,10 @@ export function PendingNavigationBanner(page: DashboardPageProps & { pendingNav:
               }
               const next = pendingNav;
               setPendingNav(null);
+              if (leavingFlow && loadingLatest && (flow.conflict || !page.kitData.kitStore.remoteUpdateNotice)) {
+                void flow.reload(page.overview.reloadKitFresh);
+                return;
+              }
               if (roleEditor.open) setRoleEditor({ open: false });
               setRoleDirty(false);
               if (leavingFlow) flow.clear();

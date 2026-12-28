@@ -29,6 +29,7 @@ export interface UseHiddenUpstreamOptions {
   onPushHost: HostPushExecutor;
   isProgressVisible?: (kind: PublishKind, skillName?: string) => boolean;
   priority?: RolePriorityController;
+  onRequestLatest: () => void;
   remoteChanged?: boolean;
   toast: { show: (message: string) => void; error: (message: string) => void };
   t?: TranslateFn;
@@ -358,6 +359,7 @@ export function useHiddenUpstreamController(options: UseHiddenUpstreamOptions): 
 
   const flow = createWorkflowController(workflowUi, setWorkflowUi, {
     kit, writable, publish, priority: options.priority, remoteChanged: options.remoteChanged,
+    requestLatest: options.onRequestLatest,
     targets: buildTargets(syncableHosts, true), t: tr,
     begin: () => setActiveKind("workflow"), finish: finishReset, expandHidden: () => setSkillsExpanded(true),
   });

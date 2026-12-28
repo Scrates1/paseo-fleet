@@ -9332,14 +9332,60 @@ test('RolesView and SkillsView render Personal Agents, disabled-skill Agent Flow
   assert.doesNotMatch(enText, /[\u4e00-\u9fff]/, 'Zero CJK leaks in English RolesView');
   assert.match(enText, /Personal Agents.*Root Architect.*Think from root invariants/);
   assert.match(enText, /Import Local Paseo Profiles.*Local Coder/);
-  assert.match(enText, /Skill Disabled · Preview Only.*Isolated Worker.*Read-Only.*Writable/);
+  assert.match(enText, /Disabled · Configurable.*Isolated Worker.*Writable/);
+
+  // Verify vertical Bézier connector SVG is rendered via Icon
+  const svgIcons = collect(enTree, (el) => typeof el.props?.icon?.svg === 'string');
+  assert.ok(svgIcons.length >= 1, 'Expected vertical Bézier workflow SVG connector icon');
+  assert.match(String(svgIcons[0].props.icon.svg), /\bC\s+\d+/);
 
   // Switch workflow diagram mode from Gear 1 to Gear 2 while paseo-engineering stays disabled
   const gear2Btn = collect(enTree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Gear 2 · Deep Solve')[0];
   assert.ok(gear2Btn);
   gear2Btn.props.onPress();
-  const afterModeSwitch = textOf(render(RolesHarness));
-  assert.match(afterModeSwitch, /Human Gate.*Parallel/);
+  const gear2Tree = render(RolesHarness);
+  assert.match(textOf(gear2Tree), /Selected Node.*1\. User Align.*Human Gate/);
+
+  // Click second stage node ("Isolated Build") -> inspector switches to node #2 ("Parallel") with 0 hook drift
+  const buildNode = collect(
+    gear2Tree,
+    (el) => el.type === 'Pressable' && el.props.testID === 'workflow-stage-node-implement',
+  )[0];
+  assert.ok(buildNode, 'Expected clickable stage node implement');
+  buildNode.props.onPress();
+  const afterStageSelectTree = render(RolesHarness);
+  assert.match(textOf(afterStageSelectTree), /Selected Node.*2\. Isolated Build.*Parallel/);
+
+  // Click "Edit Node Text", rename node, and save -> publishes workflow CoW with preserveDisabled: true
+  const editNodeBtn = collect(
+    afterStageSelectTree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Edit Node Text',
+  )[0];
+  assert.ok(editNodeBtn, 'Expected Edit Node Text button in Node Inspector');
+  editNodeBtn.props.onPress();
+  const editingNodeTree = render(RolesHarness);
+  const nameInput = collect(
+    editingNodeTree,
+    (el) => el.type === 'TextInput' && el.props.accessibilityLabel === 'Node Name',
+  )[0];
+  assert.ok(nameInput);
+  nameInput.props.onChangeText('Worktree Build v2');
+  const saveNodeTree = render(RolesHarness);
+  const saveNodeBtn = collect(
+    saveNodeTree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Save Node',
+  )[0];
+  assert.ok(saveNodeBtn);
+  saveNodeBtn.props.onPress();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(publishedPayloads.length, 1);
+  assert.equal(publishedPayloads[0].upsertedSkills[0].name, 'paseo-engineering');
+  assert.equal(publishedPayloads[0].upsertedSkills[0].preserveDisabled, true);
+  assert.equal(
+    publishedPayloads[0].upsertedSkills[0].workflow.modes[1].stages[1].name.en,
+    'Worktree Build v2',
+  );
+  publishedPayloads.length = 0;
 
   // Toggle Personal Agent OFF via CompactSwitch -> publishes enabled:false and cleanly resets publish.isActive
   const toggleAgentSwitch = collect(

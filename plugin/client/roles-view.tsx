@@ -19,7 +19,7 @@ import {
   RolesAccessBanners,
 } from "./role-pool-section.tsx";
 import { RolePriorities } from "./role-priorities.tsx";
-import { SkillWorkflowCard } from "./skill-workflow-card.tsx";
+import { SkillWorkflowCard, buildWorkflowStudioBindings } from "./skill-workflow-card.tsx";
 import { ActionButton, InlineBanner, StatusIndicator } from "./ui-primitives.tsx";
 import type { HiddenUpstreamController } from "./use-hidden-upstream.ts";
 import type { RoleReorderController } from "./use-role-reorder.ts";
@@ -45,6 +45,7 @@ export interface RolesViewProps {
   onOpenCreateRole: () => void;
   onOpenCreatePersonalAgent?: () => void;
   onOpenEditRole: (roleId: string) => void;
+  onOpenEditSkill?: (skillName: string) => void;
   onDuplicateRole: (role: KitProfile) => void;
   onConnectPrivateRepo?: () => void;
   trialLocale?: UpstreamLocale;
@@ -177,14 +178,36 @@ function SkillWorkflowsSection(props: {
   kit: HubKitGetOutput | null;
   writable: boolean;
   busy: boolean;
+  syncableTargetsCount: number;
+  fleetCatalog: FleetCatalogAggregate;
+  hostModels: readonly HostViewModel[];
   hiddenRestore?: HiddenUpstreamController;
   reorder: RoleReorderController;
+  onOpenEditRole: (roleId: string) => void;
+  onOpenEditSkill?: (skillName: string) => void;
+  canvasWidth?: number;
   locale: UpstreamLocale;
   compact: boolean;
   colors: PluginTheme["colors"];
   t: TranslateFn;
 }) {
-  const { kit, writable, busy, hiddenRestore, reorder, locale, compact, colors, t } = props;
+  const {
+    kit,
+    writable,
+    busy,
+    syncableTargetsCount,
+    fleetCatalog,
+    hostModels,
+    hiddenRestore,
+    reorder,
+    onOpenEditRole,
+    onOpenEditSkill,
+    canvasWidth,
+    locale,
+    compact,
+    colors,
+    t,
+  } = props;
   const workflows = kit?.skillWorkflows;
   if (!workflows) return null;
   const entries = Object.entries(workflows);
@@ -214,21 +237,31 @@ function SkillWorkflowsSection(props: {
             skillName={skillName}
             workflow={wf}
             skillEnabled={isEnabled}
-            selectedModeId={hiddenRestore?.workflowModes?.[skillName]}
-            onSelectMode={
-              hiddenRestore ? (modeId) => hiddenRestore.setWorkflowMode(skillName, modeId) : undefined
-            }
+            skillOrigin={origin}
+            kit={kit}
+            reorder={reorder}
+            fleetCatalog={fleetCatalog}
+            hostModels={hostModels}
+            writable={writable}
+            busy={busy}
+            syncableTargetsCount={syncableTargetsCount}
+            {...buildWorkflowStudioBindings({
+              skillName,
+              workflow: wf,
+              skillEnabled: isEnabled,
+              locale,
+              hiddenRestore,
+              reorder,
+              onOpenEditSkill,
+            })}
+            onOpenEditRole={onOpenEditRole}
             onToggleSkill={
               hiddenRestore?.toggleSkill
                 ? (next) => void hiddenRestore.toggleSkill(skillName, origin, next)
                 : undefined
             }
             toggleDisabled={!writable || busy || disableTurnOff}
-            onSelectDuty={
-              isEnabled && reorder.priority
-                ? (duty) => reorder.priority?.selectRole(duty)
-                : undefined
-            }
+            canvasWidth={canvasWidth}
             locale={locale}
             compact={compact}
             colors={colors}
@@ -265,6 +298,7 @@ export function RolesView({
   onOpenCreateRole,
   onOpenCreatePersonalAgent,
   onOpenEditRole,
+  onOpenEditSkill,
   onDuplicateRole,
   onConnectPrivateRepo,
   trialLocale,
@@ -380,8 +414,14 @@ export function RolesView({
             kit={kit}
             writable={writable}
             busy={toggleBusy}
+            syncableTargetsCount={syncableTargetsCount}
+            fleetCatalog={fleetCatalog}
+            hostModels={hostModels}
             hiddenRestore={hiddenRestore}
             reorder={reorder}
+            onOpenEditRole={onOpenEditRole}
+            onOpenEditSkill={onOpenEditSkill}
+            canvasWidth={canvasWidth}
             locale={uiLocale}
             compact={compact}
             colors={colors}
@@ -456,8 +496,14 @@ export function RolesView({
                 kit={kit}
                 writable={writable}
                 busy={toggleBusy}
+                syncableTargetsCount={syncableTargetsCount}
+                fleetCatalog={fleetCatalog}
+                hostModels={hostModels}
                 hiddenRestore={hiddenRestore}
                 reorder={reorder}
+                onOpenEditRole={onOpenEditRole}
+                onOpenEditSkill={onOpenEditSkill}
+                canvasWidth={canvasWidth}
                 locale={uiLocale}
                 compact={compact}
                 colors={colors}
@@ -476,7 +522,7 @@ export function RolesView({
           )}
         </>
       )}
-      {hiddenRestore?.publish.isActive && hiddenRestore.activeKind === "role" && (
+      {hiddenRestore?.publish.isActive && (
         <PublishProgressPanel
           state={hiddenRestore.publish.state}
           colors={colors}

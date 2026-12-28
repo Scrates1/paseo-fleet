@@ -7,7 +7,17 @@ import { SettingsView } from "./settings-view.tsx";
 import { SkillsView } from "./skills-view.tsx";
 
 export function DashboardRoles(page: DashboardPageProps) {
-  const { fleet, compact, colors, toast, t, setRoleEditor, nextCreateKeyRef, policy } = page.workspace;
+  const {
+    fleet,
+    compact,
+    colors,
+    toast,
+    t,
+    setRoleEditor,
+    setSkillEditor,
+    nextCreateKeyRef,
+    policy,
+  } = page.workspace;
   const { kitStore, kitProfiles, repoConfigured, hostModels, roleReorder, hiddenRestore, trialSaving } =
     page.kitData;
   const {
@@ -69,6 +79,13 @@ export function DashboardRoles(page: DashboardPageProps) {
         }
         setRoleEditor({ open: true, mode: "edit", roleId });
       }}
+      onOpenEditSkill={(skillName) => {
+        if (!kitStore.kit) {
+          toast.show(t("nav.loadingKitWait"));
+          return;
+        }
+        setSkillEditor({ open: true, originalName: skillName });
+      }}
       onDuplicateRole={openDuplicateRole}
       onConnectPrivateRepo={openConnectPrivateRepo}
       trialLocale={activeTrialLocale}
@@ -83,9 +100,26 @@ export function DashboardRoles(page: DashboardPageProps) {
 }
 
 export function DashboardSkills(page: DashboardPageProps) {
-  const { fleet, compact, colors, toast, t, setSkillEditor, nextCreateKeyRef, policy } = page.workspace;
-  const { kitStore, kitSkillsList, repoConfigured, hostModels, hiddenRestore, trialSaving } =
-    page.kitData;
+  const {
+    fleet,
+    compact,
+    colors,
+    toast,
+    t,
+    setSkillEditor,
+    setRoleEditor,
+    nextCreateKeyRef,
+    policy,
+  } = page.workspace;
+  const {
+    kitStore,
+    kitSkillsList,
+    repoConfigured,
+    hostModels,
+    roleReorder,
+    hiddenRestore,
+    trialSaving,
+  } = page.kitData;
   const { syncableTargets, openConnectPrivateRepo, activeTrialLocale, switchTrialLocale } =
     page.commands;
   const { reloadKitFresh } = page.overview;
@@ -103,10 +137,13 @@ export function DashboardSkills(page: DashboardPageProps) {
       isCheckingWritable={kitStore.isCheckingWritable}
       hubSupported={fleet.hubDirectory.supported}
       hostModels={hostModels}
+      fleetCatalog={fleet.fleetCatalog}
+      reorder={roleReorder}
       remoteUpdateNotice={kitStore.remoteUpdateNotice}
       hiddenRestore={hiddenRestore}
       syncableTargetsCount={syncableTargets.length}
       compact={compact}
+      canvasWidth={page.workspace.canvasWidth}
       colors={colors}
       onOpenCreateSkill={() => {
         if (!kitStore.kit) {
@@ -125,6 +162,13 @@ export function DashboardSkills(page: DashboardPageProps) {
           return;
         }
         setSkillEditor({ open: true, originalName: skillName });
+      }}
+      onOpenEditRole={(roleId) => {
+        if (!kitStore.kit) {
+          toast.show(t("nav.loadingKitWait"));
+          return;
+        }
+        setRoleEditor({ open: true, mode: "edit", roleId });
       }}
       onConnectPrivateRepo={openConnectPrivateRepo}
       trialLocale={activeTrialLocale}

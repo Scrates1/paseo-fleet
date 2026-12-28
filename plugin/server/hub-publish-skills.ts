@@ -46,6 +46,72 @@ function materializeInheritedSkills({
   return preservedSkillTargets;
 }
 
+function upsertSingleSkillOverlay(options: {
+  item: ValidatedPublishOptions["upsertedSkills"][number];
+  skillsRoot: string;
+  hasExtends: boolean;
+  disabledSkillsExplicit: boolean;
+  workingDisabledPrivateSkills: Set<string>;
+  workingDisabledSkills: Set<string>;
+  upstreamSkillSet: ReadonlySet<string>;
+  upstreamFiles: Readonly<Record<string, string>>;
+  prevPrivateFiles: Readonly<Record<string, string>> | undefined;
+}): void {
+  const {
+    item,
+    skillsRoot,
+    hasExtends,
+    disabledSkillsExplicit,
+    workingDisabledPrivateSkills,
+    workingDisabledSkills,
+    upstreamSkillSet,
+    upstreamFiles,
+    prevPrivateFiles,
+  } = options;
+  if (!SKILL_DIR_RE.test(item.name)) {
+    throw new KitWriteError({ ok: false, code: "VALIDATION_ERROR", message: `非法技能名称：${item.name}` });
+  }
+  const wasDisabled =
+    workingDisabledPrivateSkills.has(item.name) || workingDisabledSkills.has(item.name);
+  const keepDisabled = Boolean(item.preserveDisabled) || (wasDisabled && item.skillMd === undefined);
+  workingDisabledSkills.delete(item.name);
+  if (keepDisabled) {
+    workingDisabledPrivateSkills.add(item.name);
+  } else if (!disabledSkillsExplicit) {
+    workingDisabledPrivateSkills.delete(item.name);
+  }
+
+  const skillDir = join(skillsRoot, item.name);
+  if (!existsSync(skillDir) && hasExtends && upstreamSkillSet.has(item.name)) {
+    writeSkillFilesFromMemory(skillsRoot, item.name, upstreamFiles);
+  }
+
+  const resolvedMdSource =
+    item.skillMd ?? prevPrivateFiles?.[`${item.name}/SKILL.md`] ?? upstreamFiles[`${item.name}/SKILL.md`];
+  if (resolvedMdSource === undefined) {
+    throw new KitWriteError({
+      ok: false,
+      code: "VALIDATION_ERROR",
+      message: `技能 ${item.name} 缺少 SKILL.md，无法仅保存流程图`,
+    });
+  }
+
+  assertDirNotSymlink(skillsRoot, "skills/");
+  mkdirSync(skillsRoot, { recursive: true });
+  assertDirNotSymlink(skillDir, `skills/${item.name}`);
+  mkdirSync(skillDir, { recursive: true });
+  if (item.skillMd !== undefined || !existsSync(join(skillDir, "SKILL.md"))) {
+    const skillMdPath = join(skillDir, "SKILL.md");
+    assertDirNotSymlink(skillMdPath, `skills/${item.name}/SKILL.md`);
+    writeTextFileAtomicSync(skillMdPath, normalizeSkillMd(resolvedMdSource));
+  }
+  if (item.workflow !== undefined) {
+    const wfPath = join(skillDir, "workflow.json");
+    assertDirNotSymlink(wfPath, `skills/${item.name}/workflow.json`);
+    writeTextFileAtomicSync(wfPath, `${JSON.stringify(item.workflow, null, 2)}\n`);
+  }
+}
+
 export function applySkillOverlay(edits: ValidatedPublishOptions, layers: PublishLayers, skillsRoot: string) {
   const { nextExtends, prevExtends, nextUpstreamResult, prevPrivateLayer, prevUpstreamResult } = layers;
   const {
@@ -112,31 +178,17 @@ export function applySkillOverlay(edits: ValidatedPublishOptions, layers: Publis
   }
 
   for (const item of upsertedSkills) {
-    if (!SKILL_DIR_RE.test(item.name)) {
-      throw new KitWriteError({ ok: false, code: "VALIDATION_ERROR", message: `非法技能名称：${item.name}` });
-    }
-    if (disabledSkills === undefined) {
-      workingDisabledPrivateSkills.delete(item.name);
-    }
-    workingDisabledSkills.delete(item.name);
-    const finalMd = normalizeSkillMd(item.skillMd);
-    const skillDir = join(skillsRoot, item.name);
-    const existsLocally = existsSync(skillDir);
-
-    if (!existsLocally && nextExtends !== null && upstreamSkillSet.has(item.name)) {
-      // Every entry in upsertedSkills is an explicit user upsert (edited skill or explicit
-      // "Freeze as Private Override" pin). Copy ALL companion files (including executable
-      // scripts with 0o755) from validated in-memory upstream BEFORE writing SKILL.md!
-      writeSkillFilesFromMemory(skillsRoot, item.name, upstreamFiles);
-    }
-
-    assertDirNotSymlink(skillsRoot, "skills/");
-    mkdirSync(skillsRoot, { recursive: true });
-    assertDirNotSymlink(skillDir, `skills/${item.name}`);
-    mkdirSync(skillDir, { recursive: true });
-    const skillMdPath = join(skillDir, "SKILL.md");
-    assertDirNotSymlink(skillMdPath, `skills/${item.name}/SKILL.md`);
-    writeTextFileAtomicSync(skillMdPath, finalMd);
+    upsertSingleSkillOverlay({
+      item,
+      skillsRoot,
+      hasExtends: nextExtends !== null,
+      disabledSkillsExplicit: disabledSkills !== undefined,
+      workingDisabledPrivateSkills,
+      workingDisabledSkills,
+      upstreamSkillSet,
+      upstreamFiles,
+      prevPrivateFiles: prevPrivateLayer?.files,
+    });
   }
 
   // Materialize inherited append_system_prompt on disconnect ONLY if all referenced skills remain active.

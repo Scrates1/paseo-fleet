@@ -34,6 +34,10 @@ const {
   buildPersonalAgentPrompt,
   resolveTargetPersonalAgent,
 } = await import("../server/personal-agent-invoke.ts");
+const {
+  buildWorkflowConnectorSvg,
+  computeWorkflowDagLayout,
+} = await import("../client/skill-workflow-layout.ts");
 
 const SAMPLE_ENGINEERING_WORKFLOW = JSON.stringify(
   {
@@ -866,4 +870,267 @@ test("Codex-only host skips unsupported base model preset without MODEL_OVERRIDE
   const summary = computeRoleFleetSummary(kitProfiles[0], [vm142]);
   assert.equal(summary.tone, "neutral");
   assert.deepEqual(summary.attentionHosts, []);
+});
+
+test("Vertical DAG workflow edges, Bézier layout engine, and disabled-skill roleRoutes + preserveDisabled workflow CoW", async () => {
+  // 1. Acyclic normal-edge enforcement + feedback back-edge allowance
+  const cyclicNormal = parseSkillWorkflow(
+    JSON.stringify({
+      version: 1,
+      roles: [{ id: "worker", writable: true, name: "Worker", summary: "Builds" }],
+      modes: [
+        {
+          id: "m1",
+          name: "Loop",
+          stages: [
+            { id: "a", name: "A", role: "worker" },
+            { id: "b", name: "B", role: "worker" },
+          ],
+          edges: [
+            { from: "a", to: "b", kind: "normal" },
+            { from: "b", to: "a", kind: "normal" },
+          ],
+        },
+      ],
+    }),
+  );
+  assert.equal(cyclicNormal, null, "Normal edges forming a cycle must be rejected");
+
+  const validDagWf = parseSkillWorkflow(
+    JSON.stringify({
+      version: 1,
+      skill: "paseo-engineering",
+      defaultMode: "gear-2",
+      roles: [
+        { id: "coordinator", tag: "[Coordinator]", writable: false, name: "Coordinator", summary: "Gates" },
+        { id: "triage", tag: "[Triage]", writable: false, name: "Triage", summary: "Root cause" },
+        { id: "redteam", tag: "[Red-Team]", writable: false, name: "Red-Team", summary: "Falsify" },
+        { id: "worker", tag: "[Worker]", writable: true, name: "Worker", summary: "Implement" },
+        { id: "reviewer", tag: "[Reviewer]", writable: false, name: "Reviewer", summary: "Audit" },
+      ],
+      modes: [
+        {
+          id: "gear-2",
+          name: "Gear 2",
+          stages: [
+            { id: "triage", name: "Root Triage", role: "triage", count: "1" },
+            { id: "prereview-a", name: "Pre-Review A", role: "redteam", count: "1", parallel: true },
+            { id: "prereview-b", name: "Pre-Review B", role: "redteam", count: "1", parallel: true },
+            { id: "gate", name: "Align Gate", role: "coordinator", count: "1", humanStop: true },
+            { id: "implement", name: "Build", role: "worker", count: "1" },
+            { id: "post-a", name: "Post-Review A", role: "reviewer", count: "1", parallel: true },
+            { id: "post-b", name: "Post-Review B", role: "reviewer", count: "1", parallel: true },
+            { id: "merge", name: "Merge Gate", role: "coordinator", count: "1" },
+          ],
+          edges: [
+            { from: "triage", to: "prereview-a" },
+            { from: "triage", to: "prereview-b" },
+            { from: "prereview-a", to: "gate" },
+            { from: "prereview-b", to: "gate" },
+            { from: "gate", to: "implement" },
+            { from: "implement", to: "post-a" },
+            { from: "implement", to: "post-b" },
+            { from: "post-a", to: "merge" },
+            { from: "post-b", to: "merge" },
+            { from: "merge", to: "implement", kind: "feedback" },
+          ],
+        },
+      ],
+    }),
+  );
+  assert.ok(validDagWf, "DAG with 1->2 fan-out, 2->1 convergence, and feedback loop must parse cleanly");
+
+  // 2. Deterministic rank layout & square-viewBox cubic Bézier SVG verification
+  const layout = computeWorkflowDagLayout(validDagWf.modes[0], false);
+  assert.equal(layout.svgSize, Math.max(layout.width, layout.height));
+  assert.ok(layout.height > layout.width, "Vertical DAG should be taller than wide");
+  assert.ok(layout.loopGutter > 0, "Feedback edges must reserve a right loop gutter");
+  const nTriage = layout.nodesById.get("triage")!;
+  const nPreA = layout.nodesById.get("prereview-a")!;
+  const nPreB = layout.nodesById.get("prereview-b")!;
+  const nGate = layout.nodesById.get("gate")!;
+  assert.equal(nTriage.rank, 0);
+  assert.equal(nPreA.rank, 1);
+  assert.equal(nPreB.rank, 1);
+  assert.equal(nPreA.y, nPreB.y, "Parallel fan-out nodes must share the same vertical rank Y");
+  assert.ok(nPreA.x < nPreB.x, "Pre-Review A should sit to the left of Pre-Review B");
+  assert.equal(nGate.rank, 2);
+  assert.equal(nTriage.cx, nGate.cx, "Single-column root and convergence gate must center on the same axis");
+
+  const svg = buildWorkflowConnectorSvg({
+    layout,
+    selectedStageId: "triage",
+    colors: {
+      border: "#323238",
+      foregroundMuted: "#9e9ea8",
+      accent: "#e07a3c",
+      statusWarning: "#d99b26",
+    },
+  });
+  assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 \d+ \d+" fill="none">/);
+  assert.match(svg, /\bC\s+\d+/, "Expected cubic Bézier C commands");
+  assert.match(svg, /stroke-dasharray="5 4"/, "Expected dashed feedback arc");
+  assert.ok(Buffer.byteLength(svg, "utf8") < 32768);
+
+  // 3. Disabled paseo-engineering still exposes editable roleRoutes (0 bundle leakage) & preserveDisabled CoW workflow edits
+  const work = mkdtempSync(join(tmpdir(), "fleet-dag-studio-"));
+  try {
+    clearHubSnapshotCache();
+    const defaultRoutesJson = JSON.stringify(
+      {
+        version: 1,
+        roles: {
+          coordinator: ["paseo_eng_coordinator"],
+          triage: ["paseo_eng_coordinator"],
+          explorer: ["paseo_eng_coordinator"],
+          redteam: ["paseo_eng_coordinator"],
+          worker: ["paseo_eng_coordinator"],
+          reviewer: ["paseo_eng_coordinator"],
+        },
+      },
+      null,
+      2,
+    );
+    const upstream = initGitBareWithCommit(work, "upstream-dag", {
+      "profiles.zh-CN.json": JSON.stringify(
+        {
+          version: 1,
+          enable_paseo_tools: true,
+          profiles: [
+            {
+              id: "paseo_eng_coordinator",
+              name: "总诊·协调官",
+              provider: "antigravity",
+              model: "gemini-4-carbon",
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+      "skills/paseo-engineering/SKILL.md":
+        "---\nname: paseo-engineering\ndescription: Engineering DAG\n---\n# Engineering\n",
+      "skills/paseo-engineering/role-routes.json": defaultRoutesJson,
+      "skills/paseo-engineering/workflow.json": JSON.stringify(validDagWf, null, 2),
+      "skills/oss-showcase/SKILL.md":
+        "---\nname: oss-showcase\ndescription: Showcase\n---\n# Showcase\n",
+    });
+
+    const privateRepo = initGitBareWithCommit(work, "private-dag", {
+      "profiles.json": JSON.stringify(
+        {
+          version: 1,
+          enable_paseo_tools: true,
+          extends: {
+            repository: upstream.barePath,
+            branch: "main",
+            locale: "zh-CN",
+          },
+          disabled_upstream_skills: ["paseo-engineering"],
+          disabled_upstream_profiles: ["paseo_eng_coordinator"],
+          profiles: [
+            {
+              id: "gemini_carbon",
+              name: "Gemini 4 Carbon",
+              provider: "antigravity",
+              model: "gemini-4-carbon",
+            },
+            {
+              id: "my_redteam",
+              name: "我的红队专家",
+              provider: "codex",
+              model: "gpt-5.4",
+              systemPrompt: "专职找架构漏洞。",
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+    });
+
+    const mirrorRoot = join(work, "mirror");
+    const snap0 = await fetchHubSnapshot({
+      repository: privateRepo.barePath,
+      branch: "main",
+      mirrorRoot,
+      allowLocalForTesting: true,
+    });
+    assert.equal(snap0.skills.includes("paseo-engineering"), false);
+    assert.equal(
+      Object.keys(snap0.bundle.files).some((k) => k.startsWith("paseo-engineering/")),
+      false,
+    );
+    assert.ok(snap0.roleRoutes, "roleRoutes must remain configurable even while paseo-engineering is disabled");
+    assert.deepEqual(snap0.roleRoutes.roles.redteam, ["gemini_carbon"]);
+
+    // Bind &我的红队专家 to redteam while paseo-engineering stays disabled
+    const nextRoutes = {
+      version: 1 as const,
+      roles: {
+        ...snap0.roleRoutes.roles,
+        redteam: ["my_redteam", "gemini_carbon"],
+      },
+    };
+    const pubRoutes = await publishHubKit({
+      repository: privateRepo.barePath,
+      branch: "main",
+      baseRevision: privateRepo.head,
+      enablePaseoTools: true,
+      roleRoutes: nextRoutes,
+      roleRoutesBaseRevision: snap0.sourceRevision,
+      upsertedSkills: [],
+      deletedSkills: [],
+      mirrorRoot,
+      allowLocalForTesting: true,
+    });
+    assert.equal(pubRoutes.ok, true);
+    if (!pubRoutes.ok) throw Error(pubRoutes.message);
+    assert.deepEqual(pubRoutes.snapshot.roleRoutes?.roles.redteam, ["my_redteam", "gemini_carbon"]);
+    assert.equal(pubRoutes.snapshot.skills.includes("paseo-engineering"), false);
+    assert.equal(
+      Object.keys(pubRoutes.snapshot.bundle.files).some((k) => k.startsWith("paseo-engineering/")),
+      false,
+    );
+
+    // Edit node text in workflow.json via CoW with preserveDisabled: true -> stays disabled!
+    const customizedWf = {
+      ...validDagWf,
+      modes: validDagWf.modes.map((m) => ({
+        ...m,
+        stages: m.stages.map((s) =>
+          s.id === "triage" ? { ...s, name: "深度根因定位" } : s,
+        ),
+      })),
+    };
+    const pubNode = await publishHubKit({
+      repository: privateRepo.barePath,
+      branch: "main",
+      baseRevision: pubRoutes.newRevision,
+      enablePaseoTools: true,
+      upsertedSkills: [
+        {
+          name: "paseo-engineering",
+          workflow: customizedWf,
+          preserveDisabled: true,
+        },
+      ],
+      deletedSkills: [],
+      mirrorRoot,
+      allowLocalForTesting: true,
+    });
+    assert.equal(pubNode.ok, true);
+    if (!pubNode.ok) throw Error(pubNode.message);
+    assert.equal(pubNode.snapshot.skills.includes("paseo-engineering"), false);
+    assert.equal(
+      Object.keys(pubNode.snapshot.bundle.files).some((k) => k.startsWith("paseo-engineering/")),
+      false,
+    );
+    assert.equal(
+      pubNode.snapshot.skillWorkflows?.["paseo-engineering"]?.modes[0].stages[0].name,
+      "深度根因定位",
+    );
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 });

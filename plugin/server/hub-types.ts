@@ -174,7 +174,12 @@ export interface PublishHubKitOptions {
   profileOrder?: string[] | null;
   roleRoutes?: RoleRoutes | null;
   roleRoutesBaseRevision?: string;
-  upsertedSkills: Array<{ name: string; skillMd: string }>;
+  upsertedSkills: Array<{
+    name: string;
+    skillMd?: string;
+    workflow?: SkillWorkflow;
+    preserveDisabled?: boolean;
+  }>;
   deletedSkills: string[];
   resetSkills?: string[];
   disabledSkills?: string[];

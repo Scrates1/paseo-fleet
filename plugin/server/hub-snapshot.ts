@@ -19,7 +19,7 @@ import { KitValidationError, composeRevision } from "./hub-types.ts";
 import type { HubSnapshotBundle, HubSnapshot, HubProfile, RawLayerData, UpstreamMirrorResult } from "./hub-types.ts";
 import { extractSkillDescription, extractSkillCompanionFiles, extractReferencedSkillsFromPrompt } from "./hub-files.ts";
 import { readRawLayerFromCheckout } from "./hub-layer.ts";
-import { applyRoleRoutes } from "./hub-role-routes.ts";
+import { applyRoleRoutes, ROLE_ROUTES_FILE } from "./hub-role-routes.ts";
 
 const CJK_PROMPT_RE = /[\u4e00-\u9fff]/;
 
@@ -35,6 +35,40 @@ function resolveBundlePromptLocale(
   const firstName = typeof profiles[0]?.name === "string" ? profiles[0].name : "";
   if (firstName && CJK_PROMPT_RE.test(firstName)) return "zh-CN";
   return "en";
+}
+
+function buildUpstreamLayerInfo(
+  extendsCfg: ExtendsConfig | undefined,
+  upstreamResult: UpstreamMirrorResult | null,
+  promptDroppedWarning: { warning: string; warningCode: "UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED" } | undefined,
+): UpstreamLayerInfo | null {
+  if (!extendsCfg || !upstreamResult) return null;
+  const primaryWarning: { warning: string; warningCode: UpstreamWarningCode } | null =
+    upstreamResult.stale && upstreamResult.warningCode
+      ? {
+          warning: upstreamResult.warning ?? "无法拉取上游仓库更新，当前已回退使用本地上游缓存",
+          warningCode: upstreamResult.warningCode,
+        }
+      : promptDroppedWarning
+        ? promptDroppedWarning
+        : upstreamResult.layer.localeFallbackWarning
+          ? upstreamResult.layer.localeFallbackWarning
+          : upstreamResult.warningCode
+            ? {
+                warning: upstreamResult.warning ?? "",
+                warningCode: upstreamResult.warningCode,
+              }
+            : null;
+  return {
+    repository: extendsCfg.repository,
+    branch: extendsCfg.branch,
+    locale: extendsCfg.locale,
+    revision: upstreamResult.layer.revision,
+    fetchedAt: upstreamResult.fetchedAt,
+    stale: upstreamResult.stale,
+    warning: primaryWarning ? primaryWarning.warning : null,
+    warningCode: primaryWarning ? primaryWarning.warningCode : null,
+  };
 }
 
 export function composeLayeredSnapshot(
@@ -65,7 +99,18 @@ export function composeLayeredSnapshot(
   const knownProfiles = inherited
     ? [...cleanProfiles, ...disabledUpstreamProfiles.filter(p => !p.missingFromUpstream)]
     : cleanProfiles;
-  const routes = applyRoleRoutes(effectiveFiles, knownProfiles, privateLayer.roleRoutes);
+  const disabledFallbackRoleRoutes =
+    effectiveFiles[ROLE_ROUTES_FILE] === undefined
+      ? (privateLayer.skills.includes("paseo-engineering")
+          ? privateLayer.files[ROLE_ROUTES_FILE]
+          : upstreamResult?.layer.files[ROLE_ROUTES_FILE])
+      : undefined;
+  const routes = applyRoleRoutes(
+    effectiveFiles,
+    knownProfiles,
+    privateLayer.roleRoutes,
+    disabledFallbackRoleRoutes,
+  );
   const effectiveSkillSet = new Set(effectiveSkills);
   let effectivePrompt: string | undefined;
   let promptDroppedWarning: { warning: string; warningCode: "UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED" } | undefined;
@@ -96,36 +141,11 @@ export function composeLayeredSnapshot(
   const sourceRevision = composeRevision(privateLayer.revision, upstreamRevision);
   const syncPy = privateLayer.syncPy ?? EMBEDDED_SYNC_PY;
 
-  let upstreamInfo: UpstreamLayerInfo | null = null;
-  if (privateLayer.extends && upstreamResult) {
-    const primaryWarning: { warning: string; warningCode: UpstreamWarningCode } | null =
-      upstreamResult.stale && upstreamResult.warningCode
-        ? {
-            warning: upstreamResult.warning ?? "无法拉取上游仓库更新，当前已回退使用本地上游缓存",
-            warningCode: upstreamResult.warningCode,
-          }
-        : promptDroppedWarning
-          ? promptDroppedWarning
-          : upstreamResult.layer.localeFallbackWarning
-            ? upstreamResult.layer.localeFallbackWarning
-            : upstreamResult.warningCode
-              ? {
-                  warning: upstreamResult.warning ?? "",
-                  warningCode: upstreamResult.warningCode,
-                }
-              : null;
-
-    upstreamInfo = {
-      repository: privateLayer.extends.repository,
-      branch: privateLayer.extends.branch,
-      locale: privateLayer.extends.locale,
-      revision: upstreamResult.layer.revision,
-      fetchedAt: upstreamResult.fetchedAt,
-      stale: upstreamResult.stale,
-      warning: primaryWarning ? primaryWarning.warning : null,
-      warningCode: primaryWarning ? primaryWarning.warningCode : null,
-    };
-  }
+  const upstreamInfo = buildUpstreamLayerInfo(
+    privateLayer.extends,
+    upstreamResult,
+    promptDroppedWarning,
+  );
 
   const promptLocale = resolveBundlePromptLocale(
     privateLayer.extends,

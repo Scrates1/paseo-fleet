@@ -38,9 +38,10 @@ export interface UseRolePriorityOptions {
 
 export type PriorityAction =
   | { type: "select"; role: RouteRole }
-  | { type: "move"; id: string; delta: -1 | 1 }
-  | { type: "remove"; id: string }
-  | { type: "add"; id: string }
+  | { type: "move"; id: string; delta: -1 | 1; role?: RouteRole }
+  | { type: "remove"; id: string; role?: RouteRole }
+  | { type: "add"; id: string; role?: RouteRole }
+  | { type: "setPrimary"; id: string; role?: RouteRole }
   | { type: "reset" }
   | { type: "discard" };
 
@@ -60,8 +61,8 @@ export interface RolePriorityController {
   activeRoutes: RoleRoutes | null;
   selectRole: (role: RouteRole) => void;
   togglePool: () => void;
-  startAdd: () => void;
-  startEdit: (index: number) => void;
+  startAdd: (role?: RouteRole) => void;
+  startEdit: (index: number, role?: RouteRole) => void;
   setInlineForm: (form: CandidateFormValue) => void;
   toggleInlineReuse: () => void;
   cancelInline: () => void;
@@ -195,8 +196,18 @@ function applyPriorityAction(options: ApplyActionOptions): PriorityDraft | null 
     if (!current.overridden) return prev;
     return finalizeDraft({ ...current, reset: !current.reset }, baseProfiles);
   }
-  const ids = [...current.routes.roles[selectedRole]];
+  const targetRole = "role" in action && action.role ? action.role : selectedRole;
+  const ids = [...current.routes.roles[targetRole]];
   const index = ids.indexOf(action.id);
+  if (action.type === "setPrimary") {
+    const profile = effectiveProfiles.find((entry) => entry.id === action.id);
+    if (!profile || !isSelectableCandidate(profile)) return prev;
+    if (index === 0) return prev;
+    const without = ids.filter((entryId) => entryId !== action.id);
+    if (index < 0 && without.length >= MAX_ROLE_CANDIDATES) return prev;
+    const reordered = [action.id, ...without];
+    return finalizeDraft({ ...current, routes: withRoleIds(current.routes, targetRole, reordered) }, baseProfiles);
+  }
   if (action.type === "add") {
     if (index >= 0 || ids.length >= MAX_ROLE_CANDIDATES) return prev;
     const profile = effectiveProfiles.find((entry) => entry.id === action.id);
@@ -210,7 +221,7 @@ function applyPriorityAction(options: ApplyActionOptions): PriorityDraft | null 
     if (index < 0 || ids.length <= 1) return prev;
     ids.splice(index, 1);
   }
-  return finalizeDraft({ ...current, routes: withRoleIds(current.routes, selectedRole, ids) }, baseProfiles);
+  return finalizeDraft({ ...current, routes: withRoleIds(current.routes, targetRole, ids) }, baseProfiles);
 }
 
 /** Clean-live-first priority controller; a draft is only created by an actual mutation. */
@@ -229,20 +240,24 @@ export function useRolePriority(options: UseRolePriorityOptions): RolePriorityCo
     setSelectedRole(role);
   }
 
-  function startAdd() {
+  function startAdd(roleOverride?: RouteRole) {
     if (!derived.canEdit || busy) return;
-    const ids = derived.activeRoutes?.roles[selectedRole] ?? [];
+    const targetRole = roleOverride ?? selectedRole;
+    if (roleOverride && roleOverride !== selectedRole) setSelectedRole(roleOverride);
+    const ids = derived.activeRoutes?.roles[targetRole] ?? [];
     if (ids.length >= MAX_ROLE_CANDIDATES) return;
-    setInlineEditor(createInlineAdd(selectedRole));
+    setInlineEditor(createInlineAdd(targetRole));
   }
 
-  function startEdit(index: number) {
+  function startEdit(index: number, roleOverride?: RouteRole) {
     if (!derived.canEdit || busy || !kit?.roleRoutes) return;
+    const targetRole = roleOverride ?? selectedRole;
+    if (roleOverride && roleOverride !== selectedRole) setSelectedRole(roleOverride);
     const routes = draft?.routes ?? kit.roleRoutes;
-    const id = routes.roles[selectedRole][index];
+    const id = routes.roles[targetRole][index];
     if (!id) return;
     const profile = derived.effectiveProfiles.find((entry) => entry.id === id);
-    setInlineEditor(createInlineEdit(selectedRole, index, id, profile));
+    setInlineEditor(createInlineEdit(targetRole, index, id, profile));
   }
 
   function confirmInline(): boolean {
@@ -269,6 +284,9 @@ export function useRolePriority(options: UseRolePriorityOptions): RolePriorityCo
     if (action.type === "select") {
       selectRole(action.role);
       return;
+    }
+    if ("role" in action && action.role && action.role !== selectedRole) {
+      setSelectedRole(action.role);
     }
     setInlineEditor(null);
     setDraft((prev) =>

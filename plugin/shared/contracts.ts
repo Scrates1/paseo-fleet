@@ -17,10 +17,24 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { GIT_BRANCH_INVALID_RE, validateExtendsRepositoryUrl } from "./settings.ts";
 
-import { SkillWorkflowSchema } from "./skill-workflow.ts";
-export { SkillWorkflowSchema, parseSkillWorkflow, pickWorkflowText } from "./skill-workflow.ts";
+import {
+  SkillWorkflowSchema,
+  parseSkillWorkflow,
+  pickWorkflowText,
+  resolveWorkflowEdges,
+  updateLocalizedWorkflowText,
+} from "./skill-workflow.ts";
+export {
+  SkillWorkflowSchema,
+  parseSkillWorkflow,
+  pickWorkflowText,
+  resolveWorkflowEdges,
+  updateLocalizedWorkflowText,
+};
 export type {
   SkillWorkflow,
+  SkillWorkflowEdge,
+  SkillWorkflowEdgeKind,
   SkillWorkflowRole,
   SkillWorkflowMode,
   SkillWorkflowStage,
@@ -358,20 +372,32 @@ const KitProfileInputSchema = z.unknown().transform((value, ctx) => {
 const UpsertedSkillInputSchema = z
   .object({
     name: z.string().regex(SKILL_SLUG_RE, "Invalid skill slug"),
-    skillMd: z.string(),
+    skillMd: z.string().optional(),
+    workflow: SkillWorkflowSchema.optional(),
+    preserveDisabled: z.boolean().optional(),
   })
   .strict()
   .superRefine((item, ctx) => {
-    if (!item.skillMd.trim()) {
-      ctx.addIssue({ code: "custom", path: ["skillMd"], message: `Skill ${item.name} SKILL.md cannot be empty` });
+    if (item.skillMd === undefined && item.workflow === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["skillMd"],
+        message: `Skill ${item.name} upsert requires skillMd or workflow`,
+      });
       return;
     }
-    if (item.skillMd.includes("\0") || LONE_SURROGATE_RE.test(item.skillMd)) {
-      ctx.addIssue({ code: "custom", path: ["skillMd"], message: `Skill ${item.name} contains invalid characters` });
-      return;
-    }
-    if (utf8ByteLength(item.skillMd) > MAX_SKILL_MD_BYTES) {
-      ctx.addIssue({ code: "custom", path: ["skillMd"], message: `Skill ${item.name} SKILL.md exceeds 256KB limit` });
+    if (item.skillMd !== undefined) {
+      if (!item.skillMd.trim()) {
+        ctx.addIssue({ code: "custom", path: ["skillMd"], message: `Skill ${item.name} SKILL.md cannot be empty` });
+        return;
+      }
+      if (item.skillMd.includes("\0") || LONE_SURROGATE_RE.test(item.skillMd)) {
+        ctx.addIssue({ code: "custom", path: ["skillMd"], message: `Skill ${item.name} contains invalid characters` });
+        return;
+      }
+      if (utf8ByteLength(item.skillMd) > MAX_SKILL_MD_BYTES) {
+        ctx.addIssue({ code: "custom", path: ["skillMd"], message: `Skill ${item.name} SKILL.md exceeds 256KB limit` });
+      }
     }
   });
 
@@ -531,7 +557,10 @@ export const HubKitPublishInputSchema = z
         });
       }
       upsertedNames.add(item.name);
-      totalSkillBytes += utf8ByteLength(item.skillMd);
+      totalSkillBytes += utf8ByteLength(item.skillMd ?? "");
+      if (item.workflow) {
+        totalSkillBytes += utf8ByteLength(JSON.stringify(item.workflow));
+      }
     }
     if (totalSkillBytes > MAX_PUBLISH_SKILLS_BYTES) {
       ctx.addIssue({ code: "custom", path: ["upsertedSkills"], message: "Total skill payload exceeds 2MB limit" });

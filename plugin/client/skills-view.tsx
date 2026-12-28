@@ -10,12 +10,14 @@ import type {
   KitSkillItem,
 } from "../shared/contracts.ts";
 import { shortRepo, shortSha, type HostViewModel } from "./fleet-model.ts";
-import { resolveReadOnlyMessage, useFleetTranslation, type UpstreamLocale } from "./i18n.ts";
+import { resolveReadOnlyMessage, type UpstreamLocale } from "./i18n.ts";
 import type { TranslateFn } from "./i18n-resources.ts";
 import { countLines, formatBytes, parseSkillFrontmatter, type FleetCatalogAggregate } from "./kit-model.ts";
 import type { RemoteKitUpdateNotice } from "./kit-store.ts";
+import { skillProgress } from "./workflow-viewport.ts";
 import { PublishProgressPanel } from "./publish-progress-panel.tsx";
 import { SkillWorkflowCard, buildWorkflowStudioBindings } from "./skill-workflow-card.tsx";
+import type { WorkflowLocation } from "./workflow-node-draft.ts";
 import type { HiddenUpstreamController } from "./use-hidden-upstream.ts";
 import type { RoleReorderController } from "./use-role-reorder.ts";
 import {
@@ -29,6 +31,8 @@ import {
 } from "./ui-primitives.tsx";
 
 export interface SkillsViewProps {
+  t: TranslateFn;
+  upstreamLocale: UpstreamLocale;
   kit: HubKitGetOutput | null;
   skills: readonly KitSkillItem[];
   loading: boolean;
@@ -48,7 +52,7 @@ export interface SkillsViewProps {
   colors: PluginTheme["colors"];
   onOpenCreateSkill: () => void;
   onOpenEditSkill: (skillName: string) => void;
-  onOpenEditRole?: (roleId: string) => void;
+  onOpenEditRole?: (roleId: string, location: WorkflowLocation) => void;
   onConnectPrivateRepo?: () => void;
   trialLocale?: UpstreamLocale;
   trialLocaleBusy?: boolean;
@@ -86,6 +90,16 @@ function buildUnifiedSkills(
   return out;
 }
 
+function CollapsedChanges({ name, hiddenRestore, t, colors }: {
+  name: string;
+  hiddenRestore?: HiddenUpstreamController;
+  t: TranslateFn;
+  colors: PluginTheme["colors"];
+}) {
+  const count = hiddenRestore?.flow?.summary(name).count;
+  return count ? <Text style={{ color: colors.statusWarning, fontSize: 12 }}>{t("flow.dirty", { count })}</Text> : null;
+}
+
 function SkillsMainList(props: {
   unifiedSkills: readonly UnifiedSkillEntry[];
   activeSkillCount: number;
@@ -108,7 +122,7 @@ function SkillsMainList(props: {
   colors: PluginTheme["colors"];
   t: TranslateFn;
   onOpenEditSkill: (skillName: string) => void;
-  onOpenEditRole?: (roleId: string) => void;
+  onOpenEditRole?: (roleId: string, location: WorkflowLocation) => void;
 }) {
   const {
     unifiedSkills,
@@ -206,6 +220,7 @@ function SkillsMainList(props: {
               rightAction={
                 Boolean(hiddenRestore?.toggleSkill) || Boolean(wf) ? (
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    {!flowOpen && <CollapsedChanges name={skill.name} hiddenRestore={hiddenRestore} t={t} colors={colors} />}
                     {wf && hiddenRestore?.toggleWorkflowExpanded ? (
                       <ActionButton
                         label={
@@ -352,7 +367,7 @@ function HiddenUpstreamSkillsList(props: {
   colors: PluginTheme["colors"];
   t: TranslateFn;
   onOpenEditSkill: (skillName: string) => void;
-  onOpenEditRole?: (roleId: string) => void;
+  onOpenEditRole?: (roleId: string, location: WorkflowLocation) => void;
 }) {
   const {
     hiddenSkills,
@@ -441,6 +456,7 @@ function HiddenUpstreamSkillsList(props: {
                       rightAction={
                         writable || Boolean(wf) ? (
                           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                            {!flowOpen && <CollapsedChanges name={item.name} hiddenRestore={hiddenRestore} t={t} colors={colors} />}
                             {wf && Boolean(hiddenRestore.toggleWorkflowExpanded) ? (
                               <ActionButton
                                 label={
@@ -527,85 +543,17 @@ function HiddenUpstreamSkillsList(props: {
   );
 }
 
-function SkillRoutePublishBanner(props: {
-  reorder?: RoleReorderController;
-  compact: boolean;
-  colors: PluginTheme["colors"];
-  t: TranslateFn;
-  onReloadKit?: () => Promise<boolean>;
-}) {
-  const { reorder, compact, colors, t, onReloadKit } = props;
-  if (!reorder?.publish.isActive) return null;
-  return (
-    <PublishProgressPanel
-      state={reorder.publish.state}
-      colors={colors}
-      compact={compact}
-      onRetryAllFailed={() => void reorder.publish.retryFailed()}
-      onRetryHostWithAnchor={(sid) => void reorder.publish.retryFailed(sid, true)}
-      onRetryGit={() => void reorder.publish.retryGit()}
-      onReloadRemote={
-        onReloadKit
-          ? () => {
-              void onReloadKit().then((ok) => {
-                if (ok) reorder.cancel();
-              });
-            }
-          : undefined
-      }
-      onBackToEdit={
-        !reorder.publish.state.withGit || reorder.publish.state.gitStatus === "error"
-          ? () => reorder.publish.reset()
-          : undefined
-      }
-      onDoneClose={() => reorder.cancel()}
-      doneButtonLabel={t("common.done")}
-    />
-  );
-}
-
 /**
  * Stateless Skills List view (zero stateful hooks).
  * Supports 1-click enable/disable switches and inline multi-agent workflow diagram previews.
  */
-export function SkillsView({
-  kit,
-  skills,
-  loading,
-  revalidating,
-  loadError,
-  writable,
-  isCheckingWritable,
-  hubSupported,
-  hostModels,
-  fleetCatalog,
-  reorder,
-  remoteUpdateNotice,
-  hiddenRestore,
-  syncableTargetsCount = 0,
-  compact,
-  canvasWidth,
-  colors,
-  onOpenCreateSkill,
-  onOpenEditSkill,
-  onOpenEditRole,
-  onConnectPrivateRepo,
-  trialLocale,
-  trialLocaleBusy = false,
-  onSwitchTrialLocale,
-  onRetryLoad,
-  onApplyRemoteUpdate,
-  onDismissRemoteUpdate,
-  onReloadKit,
-}: SkillsViewProps) {
-  const { t, locale, upstreamLocale } = useFleetTranslation();
-  const uiLocale: UpstreamLocale = /^zh\b/i.test(locale) ? "zh-CN" : "en";
-  const effectiveTrialLocale: UpstreamLocale =
-    trialLocale ?? kit?.upstream?.locale ?? upstreamLocale;
-  const trialLocaleOptions: ReadonlyArray<{ id: UpstreamLocale; label: string }> = [
-    { id: "en", label: t("onboarding.trialLocaleEn") },
-    { id: "zh-CN", label: t("onboarding.trialLocaleZh") },
-  ];
+export function SkillsView(props: SkillsViewProps) {
+  const {
+    t, upstreamLocale, kit, skills, loading, loadError, writable, hostModels, fleetCatalog, reorder,
+    hiddenRestore, syncableTargetsCount = 0, compact, canvasWidth, colors, onOpenEditSkill, onOpenEditRole,
+    onRetryLoad, onReloadKit,
+  } = props;
+  const uiLocale = upstreamLocale;
   const unifiedSkills = buildUnifiedSkills(skills, kit?.disabledSkills ?? []);
   const managedOnlineHosts = hostModels.filter(
     (m) => !m.excluded && m.online && m.host.hasRealServerId,
@@ -616,13 +564,8 @@ export function SkillsView({
     (m) => m.isConfirmedSynced && Boolean(m.live?.skillMounted),
   ).length;
 
-  const showCreateBtn = writable || (hubSupported && isCheckingWritable);
   const hasUpstream = Boolean(kit?.extends || kit?.upstream);
   const hiddenSkills = kit?.disabledUpstreamSkills ?? [];
-  const isTrialMode = kit?.readOnlyCode === "TRIAL_UPSTREAM_ONLY";
-  const resolvedReadOnlyMsg = kit
-    ? resolveReadOnlyMessage(kit.readOnlyCode, kit.readOnlyReason, t)
-    : null;
   const workflowBusy = Boolean(
     loading ||
       reorder?.orderModeActive ||
@@ -630,43 +573,136 @@ export function SkillsView({
       hiddenRestore?.publish.isRunning ||
       hiddenRestore?.publish.isActive,
   );
-  const toggleBusy = Boolean(workflowBusy || reorder?.active);
+  const toggleBusy = Boolean(workflowBusy || reorder?.active || hiddenRestore?.flow?.count);
 
   return (
     <View style={{ gap: 14 }}>
-      <View
-        style={{
-          flexDirection: compact ? "column" : "row",
-          justifyContent: "space-between",
-          alignItems: compact ? "stretch" : "center",
-          gap: 10,
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: "600", color: colors.foreground }}>
-            {t("skills.title")}
+      <SkillsHeader {...props} />
+      {loading && !kit ? (
+        <View
+          style={{
+            paddingVertical: 36,
+            borderRadius: 10,
+            backgroundColor: colors.surface1,
+            borderWidth: 1,
+            borderColor: colors.border,
+            alignItems: "center",
+            gap: 10,
+          }}
+        >
+          <ActivityIndicator size="small" color={colors.accent} />
+          <Text style={{ fontSize: 13, fontWeight: "600", color: colors.foreground }}>
+            {t("skills.loadingSkills")}
           </Text>
-          {revalidating && !loading && (
-            <StatusIndicator text={t("common.syncingLatest")} tone="accent" quietText colors={colors} />
-          )}
-          {!loading && kit && !writable && isCheckingWritable && (
-            <StatusIndicator text={t("common.checkingWriteAccess")} tone="neutral" quietText colors={colors} />
-          )}
         </View>
-        {showCreateBtn && (
-          <View style={{ alignSelf: compact ? "flex-start" : "auto" }}>
-            <ActionButton
-              label={t("skills.addSkillBtn")}
-              testActionLabel={t("skills.addSkillA11y")}
-              variant="primary"
-              disabled={!writable || loading}
-              onPress={onOpenCreateSkill}
-              colors={colors}
-            />
-          </View>
-        )}
-      </View>
+      ) : loadError && !kit ? (
+        <InlineBanner
+          tone="danger"
+          title={t("skills.loadFailedTitle")}
+          message={loadError}
+          colors={colors}
+          actions={<ActionButton label={t("common.retry")} variant="primary" size="sm" onPress={onRetryLoad} colors={colors} />}
+        />
+      ) : (
+        <>
+          <SkillsMainList
+            unifiedSkills={unifiedSkills}
+            activeSkillCount={skills.length}
+            kit={kit}
+            hasUpstream={hasUpstream}
+            writable={writable}
+            toggleBusy={toggleBusy}
+            workflowBusy={workflowBusy}
+            managedOnlineCount={managedOnlineCount}
+            inspectedOnlineCount={inspectedOnlineCount}
+            syncedMountedCount={syncedMountedCount}
+            syncableTargetsCount={syncableTargetsCount}
+            hostModels={hostModels}
+            fleetCatalog={fleetCatalog}
+            reorder={reorder}
+            hiddenRestore={hiddenRestore}
+            uiLocale={uiLocale}
+            compact={compact}
+            canvasWidth={canvasWidth}
+            colors={colors}
+            t={t}
+            onOpenEditSkill={onOpenEditSkill}
+            onOpenEditRole={onOpenEditRole}
+          />
 
+          {hiddenRestore?.publish.isActive && hiddenRestore.activeKind === "skill" && (
+            <View ref={(view) => hiddenRestore.flow.ui.viewport.bar(skillProgress, view)}>
+              <PublishProgressPanel
+                state={hiddenRestore.publish.state}
+                colors={colors}
+                compact={compact}
+                onRetryAllFailed={() => void hiddenRestore.publish.retryFailed()}
+                onRetryHostWithAnchor={(sid) => void hiddenRestore.publish.retryFailed(sid, true)}
+                onRetryGit={() => void hiddenRestore.publish.retryGit()}
+                onReloadRemote={
+                  onReloadKit
+                    ? () => {
+                        void onReloadKit().then((ok) => {
+                          if (ok) hiddenRestore.reset();
+                        });
+                      }
+                    : undefined
+                }
+                onBackToEdit={
+                  !hiddenRestore.publish.state.withGit || hiddenRestore.publish.state.gitStatus === "error"
+                    ? () => hiddenRestore.dismiss()
+                    : undefined
+                }
+                onDoneClose={() => hiddenRestore.dismiss()}
+                doneButtonLabel={t("common.done")}
+              />
+            </View>
+          )}
+
+          <HiddenUpstreamSkillsList
+            hiddenSkills={hiddenSkills}
+            kit={kit}
+            writable={writable}
+            toggleBusy={toggleBusy}
+            workflowBusy={workflowBusy}
+            syncableTargetsCount={syncableTargetsCount}
+            hostModels={hostModels}
+            fleetCatalog={fleetCatalog}
+            reorder={reorder}
+            hiddenRestore={hiddenRestore}
+            uiLocale={uiLocale}
+            compact={compact}
+            canvasWidth={canvasWidth}
+            colors={colors}
+            t={t}
+            onOpenEditSkill={onOpenEditSkill}
+            onOpenEditRole={onOpenEditRole}
+          />
+        </>
+      )}
+    </View>
+  );
+}
+
+function SkillsHeader(props: SkillsViewProps) {
+  const {
+    t, colors, kit, loading, isCheckingWritable, writable,
+    onSwitchTrialLocale, onConnectPrivateRepo, trialLocale, trialLocaleBusy = false, upstreamLocale,
+    remoteUpdateNotice, onApplyRemoteUpdate, onDismissRemoteUpdate,
+  } = props;
+  const effectiveTrialLocale: UpstreamLocale =
+    trialLocale ?? kit?.upstream?.locale ?? upstreamLocale;
+  const trialLocaleOptions: ReadonlyArray<{ id: UpstreamLocale; label: string }> = [
+    { id: "en", label: t("onboarding.trialLocaleEn") },
+    { id: "zh-CN", label: t("onboarding.trialLocaleZh") },
+  ];
+  const isTrialMode = kit?.readOnlyCode === "TRIAL_UPSTREAM_ONLY";
+  const resolvedReadOnlyMsg = kit
+    ? resolveReadOnlyMessage(kit.readOnlyCode, kit.readOnlyReason, t)
+    : null;
+  return (
+    <>
+      <SkillsTitle {...props} />
       {!loading && kit && !writable && !isCheckingWritable && isTrialMode && (
         <InlineBanner
           tone="accent"
@@ -755,114 +791,44 @@ export function SkillsView({
           }
         />
       )}
+    </>
+  );
+}
 
-      {loading && !kit ? (
-        <View
-          style={{
-            paddingVertical: 36,
-            borderRadius: 10,
-            backgroundColor: colors.surface1,
-            borderWidth: 1,
-            borderColor: colors.border,
-            alignItems: "center",
-            gap: 10,
-          }}
-        >
-          <ActivityIndicator size="small" color={colors.accent} />
-          <Text style={{ fontSize: 13, fontWeight: "600", color: colors.foreground }}>
-            {t("skills.loadingSkills")}
-          </Text>
+function SkillsTitle(props: SkillsViewProps) {
+  const { t, colors, compact, kit, loading, revalidating, isCheckingWritable, hubSupported, writable, onOpenCreateSkill } = props;
+  const showCreateBtn = writable || (hubSupported && isCheckingWritable);
+  return (
+    <View
+      style={{
+        flexDirection: compact ? "column" : "row",
+        justifyContent: "space-between",
+        alignItems: compact ? "stretch" : "center",
+        gap: 10,
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: "600", color: colors.foreground }}>
+          {t("skills.title")}
+        </Text>
+        {revalidating && !loading && (
+          <StatusIndicator text={t("common.syncingLatest")} tone="accent" quietText colors={colors} />
+        )}
+        {!loading && kit && !writable && isCheckingWritable && (
+          <StatusIndicator text={t("common.checkingWriteAccess")} tone="neutral" quietText colors={colors} />
+        )}
+      </View>
+      {showCreateBtn && (
+        <View style={{ alignSelf: compact ? "flex-start" : "auto" }}>
+          <ActionButton
+            label={t("skills.addSkillBtn")}
+            testActionLabel={t("skills.addSkillA11y")}
+            variant="primary"
+            disabled={!writable || loading}
+            onPress={onOpenCreateSkill}
+            colors={colors}
+          />
         </View>
-      ) : loadError && !kit ? (
-        <InlineBanner
-          tone="danger"
-          title={t("skills.loadFailedTitle")}
-          message={loadError}
-          colors={colors}
-          actions={<ActionButton label={t("common.retry")} variant="primary" size="sm" onPress={onRetryLoad} colors={colors} />}
-        />
-      ) : (
-        <>
-          <SkillsMainList
-            unifiedSkills={unifiedSkills}
-            activeSkillCount={skills.length}
-            kit={kit}
-            hasUpstream={hasUpstream}
-            writable={writable}
-            toggleBusy={toggleBusy}
-            workflowBusy={workflowBusy}
-            managedOnlineCount={managedOnlineCount}
-            inspectedOnlineCount={inspectedOnlineCount}
-            syncedMountedCount={syncedMountedCount}
-            syncableTargetsCount={syncableTargetsCount}
-            hostModels={hostModels}
-            fleetCatalog={fleetCatalog}
-            reorder={reorder}
-            hiddenRestore={hiddenRestore}
-            uiLocale={uiLocale}
-            compact={compact}
-            canvasWidth={canvasWidth}
-            colors={colors}
-            t={t}
-            onOpenEditSkill={onOpenEditSkill}
-            onOpenEditRole={onOpenEditRole}
-          />
-
-          <SkillRoutePublishBanner
-            reorder={reorder}
-            compact={compact}
-            colors={colors}
-            t={t}
-            onReloadKit={onReloadKit}
-          />
-
-          {hiddenRestore?.publish.isActive && hiddenRestore.activeKind === "skill" && (
-            <PublishProgressPanel
-              state={hiddenRestore.publish.state}
-              colors={colors}
-              compact={compact}
-              onRetryAllFailed={() => void hiddenRestore.publish.retryFailed()}
-              onRetryHostWithAnchor={(sid) => void hiddenRestore.publish.retryFailed(sid, true)}
-              onRetryGit={() => void hiddenRestore.publish.retryGit()}
-              onReloadRemote={
-                onReloadKit
-                  ? () => {
-                      void onReloadKit().then((ok) => {
-                        if (ok) hiddenRestore.reset();
-                      });
-                    }
-                  : undefined
-              }
-              onBackToEdit={
-                !hiddenRestore.publish.state.withGit || hiddenRestore.publish.state.gitStatus === "error"
-                  ? () => hiddenRestore.dismiss()
-                  : undefined
-              }
-              onDoneClose={() => hiddenRestore.dismiss()}
-              doneButtonLabel={t("common.done")}
-            />
-          )}
-
-          <HiddenUpstreamSkillsList
-            hiddenSkills={hiddenSkills}
-            kit={kit}
-            writable={writable}
-            toggleBusy={toggleBusy}
-            workflowBusy={workflowBusy}
-            syncableTargetsCount={syncableTargetsCount}
-            hostModels={hostModels}
-            fleetCatalog={fleetCatalog}
-            reorder={reorder}
-            hiddenRestore={hiddenRestore}
-            uiLocale={uiLocale}
-            compact={compact}
-            canvasWidth={canvasWidth}
-            colors={colors}
-            t={t}
-            onOpenEditSkill={onOpenEditSkill}
-            onOpenEditRole={onOpenEditRole}
-          />
-        </>
       )}
     </View>
   );

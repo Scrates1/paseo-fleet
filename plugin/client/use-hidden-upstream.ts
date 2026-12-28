@@ -1,31 +1,23 @@
 import { useMemo, useState } from "react";
 import {
-  pickWorkflowText,
   sanitizeCommitMessage,
-  updateLocalizedWorkflowText,
   type HubKitGetOutput,
   type KitItemOrigin,
-  type SkillWorkflow,
 } from "../shared/contracts.ts";
 import { ROUTE_ROLES } from "../shared/role-routes.ts";
 import type { Rpc } from "../shared/remote-ops.ts";
 import type { HostViewModel, HubSourceInfo } from "./fleet-model.ts";
-import { createStaticTranslator, type TranslateFn, type UpstreamLocale } from "./i18n-resources.ts";
+import { createStaticTranslator, type TranslateFn } from "./i18n-resources.ts";
 import { normalizeRoleForSave, type KitProfile } from "./kit-model.ts";
 import type { HostPushExecutor, KitPublishInputDraft, PushTargetSpec } from "./kit-publish-runner.ts";
 import { useKitPublishController, type KitPublishController } from "./use-kit-publish.ts";
 
+import { createWorkflowController, initialWorkflowUi, type WorkflowController } from "./workflow-controller.ts";
+import type { RolePriorityController } from "./role-priority.ts";
+
 const defaultZhTranslator = createStaticTranslator("zh-CN");
 
-export interface WorkflowNodeDraft {
-  modeId: string;
-  stageId: string;
-  name: string;
-  summary: string;
-  count: string;
-  humanStop: boolean;
-  writable: boolean;
-}
+type PublishKind = "role" | "skill" | "workflow" | null;
 
 export interface UseHiddenUpstreamOptions {
   kit: HubKitGetOutput | null;
@@ -35,7 +27,9 @@ export interface UseHiddenUpstreamOptions {
   onPublishBusyChange: (busy: boolean) => void;
   onGitPublished: (kit: HubKitGetOutput, hubSource: HubSourceInfo) => void;
   onPushHost: HostPushExecutor;
-  isProgressVisible?: () => boolean;
+  isProgressVisible?: (kind: PublishKind, skillName?: string) => boolean;
+  priority?: RolePriorityController;
+  remoteChanged?: boolean;
   toast: { show: (message: string) => void; error: (message: string) => void };
   t?: TranslateFn;
 }
@@ -49,33 +43,14 @@ export interface HiddenUpstreamController {
   toggleSkillsExpanded: () => void;
   confirmSkillName: string | null;
   setConfirmSkillName: (name: string | null) => void;
-  activeKind: "role" | "skill" | null;
+  activeKind: PublishKind;
   publish: KitPublishController;
   restoreRole: (roleId: string, roleName: string, withFleetPush: boolean) => Promise<void>;
   restoreSkill: (skillName: string, withFleetPush: boolean) => Promise<void>;
   toggleProfile: (profile: KitProfile, origin: KitItemOrigin | undefined, nextEnabled: boolean) => Promise<void>;
   importProfile: (profile: KitProfile) => Promise<void>;
   toggleSkill: (skillName: string, origin: KitItemOrigin | undefined, nextEnabled: boolean) => Promise<void>;
-  workflowModes: Readonly<Record<string, string>>;
-  setWorkflowMode: (skillName: string, modeId: string) => void;
-  workflowStages: Readonly<Record<string, string>>;
-  setWorkflowStage: (skillName: string, stageId: string) => void;
-  workflowNodeDrafts: Readonly<Record<string, WorkflowNodeDraft>>;
-  openWorkflowNodeDraft: (
-    skillName: string,
-    workflow: SkillWorkflow,
-    modeId: string,
-    stageId: string,
-    locale: UpstreamLocale,
-  ) => void;
-  patchWorkflowNodeDraft: (skillName: string, patch: Partial<WorkflowNodeDraft>) => void;
-  closeWorkflowNodeDraft: (skillName: string) => void;
-  saveWorkflowNodeDraft: (
-    skillName: string,
-    workflow: SkillWorkflow,
-    skillEnabled: boolean,
-    locale: UpstreamLocale,
-  ) => Promise<void>;
+  flow: WorkflowController;
   resetWorkflowOverride: (skillName: string, skillEnabled: boolean) => Promise<void>;
   expandedWorkflows: Readonly<Record<string, boolean>>;
   toggleWorkflowExpanded: (skillName: string) => void;
@@ -90,7 +65,7 @@ interface ToggleActionContext {
   syncableHosts: readonly HostViewModel[];
   tr: TranslateFn;
   toast: UseHiddenUpstreamOptions["toast"];
-  setActiveKind: (kind: "role" | "skill" | null) => void;
+  setActiveKind: (kind: PublishKind) => void;
   setConfirmRoleId: (id: string | null) => void;
   setConfirmSkillName: (name: string | null) => void;
   finishReset: () => void;
@@ -109,44 +84,6 @@ function findReferencingRoles(kit: HubKitGetOutput, profileId: string, tr: Trans
 
 function buildTargets(hosts: readonly HostViewModel[], withPush: boolean): PushTargetSpec[] {
   return withPush ? hosts.map((m) => ({ serverId: m.host.serverId, label: m.host.label })) : [];
-}
-
-function buildUpdatedWorkflowFromDraft(
-  workflow: SkillWorkflow,
-  draft: WorkflowNodeDraft,
-  locale: UpstreamLocale,
-): SkillWorkflow {
-  const nextName = draft.name.trim();
-  const nextSummary = draft.summary.trim();
-  const nextCount = draft.count.trim();
-  let targetRoleId = "";
-  const nextModes = workflow.modes.map((mode) => {
-    if (mode.id !== draft.modeId) return mode;
-    return {
-      ...mode,
-      stages: mode.stages.map((st) => {
-        if (st.id !== draft.stageId) return st;
-        targetRoleId = st.role;
-        return {
-          ...st,
-          ...(nextName ? { name: updateLocalizedWorkflowText(st.name, locale, nextName) } : {}),
-          ...(nextSummary
-            ? { summary: updateLocalizedWorkflowText(st.summary, locale, nextSummary) }
-            : {}),
-          ...(nextCount ? { count: nextCount } : { count: undefined }),
-          humanStop: draft.humanStop ? true : undefined,
-        };
-      }),
-    };
-  });
-  const nextRoles = workflow.roles.map((r) =>
-    r.id === targetRoleId ? { ...r, writable: draft.writable } : r,
-  );
-  return {
-    ...workflow,
-    roles: nextRoles,
-    modes: nextModes,
-  };
 }
 
 function createProfilePublishActions(ctx: ToggleActionContext) {
@@ -358,42 +295,8 @@ function createSkillPublishActions(ctx: ToggleActionContext) {
   return { restoreSkill, toggleSkill };
 }
 
-function createWorkflowPublishActions(
-  ctx: ToggleActionContext,
-  nodeDrafts: Readonly<Record<string, WorkflowNodeDraft>>,
-  clearNodeDraft: (skillName: string) => void,
-) {
+function createWorkflowReset(ctx: ToggleActionContext) {
   const { kit, writable, publish, syncableHosts, tr, setActiveKind, finishReset } = ctx;
-
-  async function saveWorkflowNodeDraft(
-    skillName: string,
-    workflow: SkillWorkflow,
-    skillEnabled: boolean,
-    locale: UpstreamLocale,
-  ) {
-    const draft = nodeDrafts[skillName];
-    if (!draft || !kit || !writable || !kit.baseRevision || publish.isRunning || !draft.name.trim()) return;
-    setActiveKind("skill");
-    const nextWorkflow = buildUpdatedWorkflowFromDraft(workflow, draft, locale);
-    const targets = skillEnabled ? buildTargets(syncableHosts, syncableHosts.length > 0) : [];
-    const successToast = tr("workflow.savedNodeToast", { name: skillName });
-    await publish.run({
-      publishInput: {
-        baseRevision: kit.baseRevision,
-        enablePaseoTools: kit.enablePaseoTools,
-        upsertedSkills: [{ name: skillName, workflow: nextWorkflow, preserveDisabled: !skillEnabled }],
-        deletedSkills: [],
-        commitMessage: sanitizeCommitMessage(`chore(workflow): update ${skillName} node ${draft.stageId}`),
-      },
-      targets,
-      successToast,
-      retrySuccessToast: successToast,
-      onAllSucceeded: () => {
-        clearNodeDraft(skillName);
-        finishReset();
-      },
-    });
-  }
 
   async function resetWorkflowOverride(skillName: string, skillEnabled: boolean) {
     if (!kit || !writable || !kit.baseRevision || publish.isRunning) return;
@@ -416,93 +319,10 @@ function createWorkflowPublishActions(
       targets,
       successToast,
       retrySuccessToast: successToast,
-      onAllSucceeded: () => {
-        clearNodeDraft(skillName);
-        finishReset();
-      },
+      onAllSucceeded: finishReset,
     });
   }
-
-  return { saveWorkflowNodeDraft, resetWorkflowOverride };
-}
-
-interface WorkflowUiState {
-  modes: Record<string, string>;
-  stages: Record<string, string>;
-  expanded: Record<string, boolean>;
-  nodeDrafts: Record<string, WorkflowNodeDraft>;
-}
-
-function createWorkflowUiHandlers(
-  workflowUi: WorkflowUiState,
-  setWorkflowUi: (updater: (prev: WorkflowUiState) => WorkflowUiState) => void,
-  clearNodeDraft: (skillName: string) => void,
-) {
-  return {
-    workflowModes: workflowUi.modes,
-    setWorkflowMode: (skillName: string, modeId: string) =>
-      setWorkflowUi((prev) => {
-        const nextStages = { ...prev.stages };
-        delete nextStages[skillName];
-        const nextDrafts = { ...prev.nodeDrafts };
-        delete nextDrafts[skillName];
-        return { ...prev, modes: { ...prev.modes, [skillName]: modeId }, stages: nextStages, nodeDrafts: nextDrafts };
-      }),
-    workflowStages: workflowUi.stages,
-    setWorkflowStage: (skillName: string, stageId: string) =>
-      setWorkflowUi((prev) => {
-        const nextDrafts = { ...prev.nodeDrafts };
-        if (nextDrafts[skillName] && nextDrafts[skillName].stageId !== stageId) {
-          delete nextDrafts[skillName];
-        }
-        return { ...prev, stages: { ...prev.stages, [skillName]: stageId }, nodeDrafts: nextDrafts };
-      }),
-    workflowNodeDrafts: workflowUi.nodeDrafts,
-    openWorkflowNodeDraft: (
-      skillName: string,
-      workflow: SkillWorkflow,
-      modeId: string,
-      stageId: string,
-      locale: UpstreamLocale,
-    ) => {
-      const mode = workflow.modes.find((m) => m.id === modeId) ?? workflow.modes[0];
-      const stage = mode?.stages.find((s) => s.id === stageId) ?? mode?.stages[0];
-      if (!mode || !stage) return;
-      const role = workflow.roles.find((r) => r.id === stage.role);
-      setWorkflowUi((prev) => ({
-        ...prev,
-        stages: { ...prev.stages, [skillName]: stage.id },
-        nodeDrafts: {
-          ...prev.nodeDrafts,
-          [skillName]: {
-            modeId: mode.id,
-            stageId: stage.id,
-            name: pickWorkflowText(stage.name, locale),
-            summary: stage.summary
-              ? pickWorkflowText(stage.summary, locale)
-              : role
-                ? pickWorkflowText(role.summary, locale)
-                : "",
-            count: stage.count ?? "",
-            humanStop: Boolean(stage.humanStop),
-            writable: Boolean(role?.writable),
-          },
-        },
-      }));
-    },
-    patchWorkflowNodeDraft: (skillName: string, patch: Partial<WorkflowNodeDraft>) =>
-      setWorkflowUi((prev) => {
-        const cur = prev.nodeDrafts[skillName];
-        return cur ? { ...prev, nodeDrafts: { ...prev.nodeDrafts, [skillName]: { ...cur, ...patch } } } : prev;
-      }),
-    closeWorkflowNodeDraft: clearNodeDraft,
-    expandedWorkflows: workflowUi.expanded,
-    toggleWorkflowExpanded: (skillName: string) =>
-      setWorkflowUi((prev) => ({
-        ...prev,
-        expanded: { ...prev.expanded, [skillName]: !prev.expanded[skillName] },
-      })),
-  };
+  return resetWorkflowOverride;
 }
 
 export function useHiddenUpstreamController(options: UseHiddenUpstreamOptions): HiddenUpstreamController {
@@ -513,20 +333,15 @@ export function useHiddenUpstreamController(options: UseHiddenUpstreamOptions): 
   const [confirmRoleId, setConfirmRoleId] = useState<string | null>(null);
   const [skillsExpanded, setSkillsExpanded] = useState(false);
   const [confirmSkillName, setConfirmSkillName] = useState<string | null>(null);
-  const [activeKind, setActiveKind] = useState<"role" | "skill" | null>(null);
-  const [workflowUi, setWorkflowUi] = useState<WorkflowUiState>({
-    modes: {},
-    stages: {},
-    expanded: {},
-    nodeDrafts: {},
-  });
+  const [activeKind, setActiveKind] = useState<PublishKind>(null);
+  const [workflowUi, setWorkflowUi] = useState(initialWorkflowUi);
 
   const publish = useKitPublishController({
     rpc,
     onPublishBusyChange,
     onGitPublished,
     onPushHost,
-    isProgressVisible,
+    isProgressVisible: () => isProgressVisible?.(activeKind, workflowUi.source?.skillName) ?? true,
     toast,
     t: tr,
   });
@@ -541,14 +356,11 @@ export function useHiddenUpstreamController(options: UseHiddenUpstreamOptions): 
     publish.reset();
   };
 
-  const clearNodeDraft = (skillName: string) => {
-    setWorkflowUi((prev) => {
-      if (!(skillName in prev.nodeDrafts)) return prev;
-      const next = { ...prev.nodeDrafts };
-      delete next[skillName];
-      return { ...prev, nodeDrafts: next };
-    });
-  };
+  const flow = createWorkflowController(workflowUi, setWorkflowUi, {
+    kit, writable, publish, priority: options.priority, remoteChanged: options.remoteChanged,
+    targets: buildTargets(syncableHosts, true), t: tr,
+    begin: () => setActiveKind("workflow"), finish: finishReset, expandHidden: () => setSkillsExpanded(true),
+  });
 
   const ctx: ToggleActionContext = {
     kit,
@@ -564,8 +376,6 @@ export function useHiddenUpstreamController(options: UseHiddenUpstreamOptions): 
   };
   const profileActions = createProfilePublishActions(ctx);
   const skillActions = createSkillPublishActions(ctx);
-  const workflowPublishActions = createWorkflowPublishActions(ctx, workflowUi.nodeDrafts, clearNodeDraft);
-  const workflowUiHandlers = createWorkflowUiHandlers(workflowUi, setWorkflowUi, clearNodeDraft);
 
   return {
     rolesExpanded,
@@ -580,10 +390,13 @@ export function useHiddenUpstreamController(options: UseHiddenUpstreamOptions): 
     publish,
     ...profileActions,
     ...skillActions,
-    ...workflowPublishActions,
-    ...workflowUiHandlers,
+    flow,
+    expandedWorkflows: workflowUi.expanded,
+    toggleWorkflowExpanded: flow.toggle,
+    resetWorkflowOverride: createWorkflowReset(ctx),
     dismiss: finishReset,
     reset: () => {
+      setWorkflowUi(initialWorkflowUi());
       setConfirmRoleId(null);
       setConfirmSkillName(null);
       finishReset();

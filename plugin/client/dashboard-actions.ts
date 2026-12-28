@@ -7,6 +7,7 @@ import {
   type EnrollmentPolicy,
 } from "../shared/settings.ts";
 import { generateDuplicateSkillSlug } from "./dashboard-model.ts";
+import type { Destination } from "./dashboard-transition.ts";
 import type { RoleEditorState, SkillEditorState } from "./dashboard.tsx";
 import type { TranslateFn, UpstreamLocale } from "./i18n.ts";
 import type { KitProfile } from "./kit-model.ts";
@@ -41,7 +42,7 @@ export function createEditorActions({
 }: {
   setRoleEditor: React.Dispatch<React.SetStateAction<RoleEditorState>>;
   setRoleDirty: React.Dispatch<React.SetStateAction<boolean>>;
-  setPendingNav: React.Dispatch<React.SetStateAction<WorkspaceNav | null>>;
+  setPendingNav: React.Dispatch<React.SetStateAction<Destination | null>>;
   setSkillEditor: React.Dispatch<React.SetStateAction<SkillEditorState>>;
   setSkillDirty: React.Dispatch<React.SetStateAction<boolean>>;
   fleet: ReturnType<typeof useFleetController>;
@@ -83,6 +84,7 @@ export function createEditorActions({
     setRoleEditor({
       open: true,
       mode: "create",
+      intent: role.systemPrompt?.trim() ? "personal" : "preset",
       instanceKey: key,
       initialDraft: {
         name: `${role.name || role.id} ${t("roles.copySuffix")}`,
@@ -234,7 +236,7 @@ export function createNavSwitch({
   mcpDirty: boolean;
   upstreamDirty: boolean;
   policySettingsDirty: boolean;
-  setPendingNav: React.Dispatch<React.SetStateAction<WorkspaceNav | null>>;
+  setPendingNav: React.Dispatch<React.SetStateAction<Destination | null>>;
   setRoleEditor: React.Dispatch<React.SetStateAction<RoleEditorState>>;
   setRoleDirty: React.Dispatch<React.SetStateAction<boolean>>;
   setSkillEditor: React.Dispatch<React.SetStateAction<SkillEditorState>>;
@@ -243,7 +245,7 @@ export function createNavSwitch({
 }) {
   function requestNavSwitch(nextNav: WorkspaceNav) {
     if (nextNav === activeNav) {
-      if (activeNav === "roles" && roleEditor.open) {
+      if (roleEditor.open) {
         if (roleCloseHandlerRef.current) roleCloseHandlerRef.current();
         else closeRoleDetail();
       } else if (activeNav === "roles") {
@@ -265,7 +267,7 @@ export function createNavSwitch({
       roleDirty ||
       managedHostDirty ||
       skillDirty ||
-      roleReorder.dirty ||
+      roleReorder.orderModeActive && roleReorder.dirty ||
       mcpDirty ||
       upstreamDirty ||
       policySettingsDirty
@@ -277,7 +279,7 @@ export function createNavSwitch({
       setRoleEditor({ open: false });
       setRoleDirty(false);
     }
-    if (roleReorder.active && !roleReorder.publish.isRunning) roleReorder.cancel();
+    if (roleReorder.active && !roleReorder.publish.isRunning && !roleReorder.dirty) roleReorder.cancel();
     if (skillEditor.open) {
       setSkillEditor({ open: false, originalName: null });
       setSkillDirty(false);

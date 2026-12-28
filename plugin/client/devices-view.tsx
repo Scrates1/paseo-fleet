@@ -11,10 +11,12 @@ import {
   type HostViewModel,
 } from "./fleet-model.ts";
 import { HostRow, type HostManageTab } from "./host-row.tsx";
-import { useFleetTranslation } from "./i18n.ts";
+import type { TranslateFn } from "./i18n.ts";
 import { ActionButton, HairlineList, SectionHeader, type BadgeTone } from "./ui-primitives.tsx";
 
 export interface DevicesViewProps {
+  t: TranslateFn;
+  locale: string;
   hubSupported: boolean;
   hubLoaded: boolean;
   hubLoadError: string | null;
@@ -64,7 +66,18 @@ export interface DevicesViewProps {
   onToggleExclude: (serverId: string, exclude: boolean) => void;
 }
 
+function pendingHomeConfirmations(
+  batchOutcome: DevicesViewProps["batchOutcome"],
+  hostModels: DevicesViewProps["hostModels"],
+) {
+  return batchOutcome?.anchorNeededServerIds?.filter((id) => {
+    const model = hostModels.find((item) => item.host.serverId === id);
+    return model?.online && !model.excluded && !model.isConfirmedSynced;
+  }) ?? [];
+}
+
 export function DevicesView({
+  t, locale,
   hubSupported,
   hubLoaded,
   hubLoadError,
@@ -113,7 +126,6 @@ export function DevicesView({
   onInspectHost,
   onToggleExclude,
 }: DevicesViewProps) {
-  const { t, locale } = useFleetTranslation();
   const effectiveAttentionCount = obsSettled ? attentionCount : 0;
   const effectiveSyncedCount = obsSettled ? syncedCount : 0;
   const effectiveUnconfirmedCount = obsSettled ? unconfirmedCount : 0;
@@ -143,11 +155,7 @@ export function DevicesView({
     (tab) => tab.id === "all" || tab.count > 0 || filter === tab.id,
   );
 
-  const activeAnchorNeededIds =
-    batchOutcome?.anchorNeededServerIds?.filter((id) => {
-      const m = hostModels.find((h) => h.host.serverId === id);
-      return Boolean(m && m.online && !m.excluded && !m.isConfirmedSynced);
-    }) ?? [];
+  const activeAnchorNeededIds = pendingHomeConfirmations(batchOutcome, hostModels);
 
   return (
     <View style={{ gap: 14 }}>
@@ -611,6 +619,8 @@ export function DevicesView({
           const h = m.host;
           return (
             <HostRow
+              t={t}
+              locale={locale}
               key={h.serverId}
               model={m}
               index={index}

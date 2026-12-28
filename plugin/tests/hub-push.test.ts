@@ -679,6 +679,21 @@ test('pauseAutoEnroll does NOT block Hub auto-push (4b), failed push records sta
   leases.clear();
 });
 
+test('A damaged mirror cannot resolve Git commands against an enclosing checkout', async (ctx) => {
+  const { runGit } = await import('../server/hub-git.ts');
+  const outer = mkdtempSync(join(tmpdir(), 'fleet-enclosing-checkout-'));
+  ctx.after(() => rmSync(outer, { recursive: true, force: true }));
+  const nested = join(outer, 'mirror');
+  for (const dir of [outer, nested]) {
+    execFileSync('git', ['init', '-q', dir]);
+  }
+  const probe = (path: string) => runGit('git', ['-C', path, 'rev-parse', '--show-prefix']);
+  assert.equal((await probe(nested)).trim(), '');
+  writeFileSync(join(nested, '.git', 'HEAD'), 'broken-head\n');
+  await assert.rejects(probe(nested), /not a git repository/i);
+  assert.equal((await probe(outer)).trim(), '');
+});
+
 test('real Git fetchHubSnapshot reads multi-skill repos, self-heals corrupt mirrors, and populates readCachedMirrorSummary', async () => {
   const { execFileSync } = await import('node:child_process');
   const { clearHubSnapshotCache, fetchHubSnapshot, readCachedMirrorSummary } = await import(

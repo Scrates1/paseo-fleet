@@ -2,7 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { ActivityIndicator, Text, View } from "react-native";
 import type { HubKitGetOutput, KitItemOrigin } from "../shared/contracts.ts";
 import type { HostViewModel } from "./fleet-model.ts";
-import { useFleetTranslation, type UpstreamLocale } from "./i18n.ts";
+import { type UpstreamLocale } from "./i18n.ts";
 import type { TranslateFn } from "./i18n-resources.ts";
 import type { FleetCatalogAggregate, KitProfile } from "./kit-model.ts";
 import type { RemoteKitUpdateNotice } from "./kit-store.ts";
@@ -10,6 +10,7 @@ import {
   ModelPresetsSection,
   PersonalAgentsSection,
 } from "./personal-agents-section.tsx";
+import { orderProgress, roleProgress } from "./workflow-viewport.ts";
 import { PublishProgressPanel } from "./publish-progress-panel.tsx";
 import {
   HiddenUpstreamRolesSection,
@@ -21,6 +22,8 @@ import type { HiddenUpstreamController } from "./use-hidden-upstream.ts";
 import type { RoleReorderController } from "./use-role-reorder.ts";
 
 export interface RolesViewProps {
+  t: TranslateFn;
+  upstreamLocale: UpstreamLocale;
   kit: HubKitGetOutput | null;
   profiles: readonly KitProfile[];
   loading: boolean;
@@ -38,8 +41,8 @@ export interface RolesViewProps {
   compact: boolean;
   canvasWidth?: number;
   colors: PluginTheme["colors"];
-  onOpenCreateRole: () => void;
-  onOpenCreatePersonalAgent?: () => void;
+  onOpenCreatePreset: () => void;
+  onOpenCreatePersonalAgent: () => void;
   onOpenEditRole: (roleId: string) => void;
   onDuplicateRole: (role: KitProfile) => void;
   onConnectPrivateRepo?: () => void;
@@ -53,6 +56,7 @@ export interface RolesViewProps {
 }
 
 function RolePublishProgress(props: {
+  hiddenRestore?: HiddenUpstreamController;
   t: TranslateFn;
   reorder: RoleReorderController;
   colors: PluginTheme["colors"];
@@ -63,7 +67,8 @@ function RolePublishProgress(props: {
   const { t, reorder, colors, compact, writable, onReloadKit } = props;
   const retryBlocked = reorder.priority?.draft && (reorder.priority.stale || !writable);
   return (
-    <View style={{ width: "100%", maxWidth: 780 }}>
+    <View ref={(view) => props.hiddenRestore?.flow.ui.viewport.bar(orderProgress, view)}
+      style={{ width: "100%", maxWidth: 780 }}>
       <PublishProgressPanel
         state={reorder.publish.state}
         colors={colors}
@@ -104,7 +109,6 @@ function RolesHeader(props: {
   hiddenRestore?: HiddenUpstreamController;
   syncableTargetsCount: number;
   orderMode: boolean;
-  onOpenCreateRole: () => void;
 }) {
   const {
     t,
@@ -121,9 +125,7 @@ function RolesHeader(props: {
     hiddenRestore,
     syncableTargetsCount,
     orderMode,
-    onOpenCreateRole,
   } = props;
-  const showCreateBtn = writable || (hubSupported && isCheckingWritable);
   const canReorder = Boolean(writable && !loading && kit && profiles.length > 1);
   const busy = Boolean(
     hiddenRestore?.confirmRoleId ||
@@ -204,16 +206,6 @@ function RolesHeader(props: {
                 colors={colors}
               />
             )}
-            {showCreateBtn && (
-              <ActionButton
-                label={t("roles.addRoleBtn")}
-                testActionLabel={t("roles.addRoleA11y")}
-                variant="secondary"
-                disabled={!writable || loading || busy}
-                onPress={onOpenCreateRole}
-                colors={colors}
-              />
-            )}
           </>
         )}
       </View>
@@ -231,26 +223,28 @@ function HiddenRolePublishProgress(props: {
   const { t, hiddenRestore, colors, compact, onReloadKit } = props;
   if (!hiddenRestore?.publish.isActive || hiddenRestore.activeKind !== "role") return null;
   return (
-    <PublishProgressPanel
-      state={hiddenRestore.publish.state}
-      colors={colors}
-      compact={compact}
-      onRetryAllFailed={() => void hiddenRestore.publish.retryFailed()}
-      onRetryHostWithAnchor={(sid) => void hiddenRestore.publish.retryFailed(sid, true)}
-      onRetryGit={() => void hiddenRestore.publish.retryGit()}
-      onReloadRemote={() => {
-        void onReloadKit().then((ok) => {
-          if (ok) hiddenRestore.reset();
-        });
-      }}
-      onBackToEdit={
-        !hiddenRestore.publish.state.withGit || hiddenRestore.publish.state.gitStatus === "error"
-          ? () => hiddenRestore.dismiss()
-          : undefined
-      }
-      onDoneClose={() => hiddenRestore.dismiss()}
-      doneButtonLabel={t("common.done")}
-    />
+    <View ref={(view) => hiddenRestore.flow.ui.viewport.bar(roleProgress, view)}>
+      <PublishProgressPanel
+        state={hiddenRestore.publish.state}
+        colors={colors}
+        compact={compact}
+        onRetryAllFailed={() => void hiddenRestore.publish.retryFailed()}
+        onRetryHostWithAnchor={(sid) => void hiddenRestore.publish.retryFailed(sid, true)}
+        onRetryGit={() => void hiddenRestore.publish.retryGit()}
+        onReloadRemote={() => {
+          void onReloadKit().then((ok) => {
+            if (ok) hiddenRestore.reset();
+          });
+        }}
+        onBackToEdit={
+          !hiddenRestore.publish.state.withGit || hiddenRestore.publish.state.gitStatus === "error"
+            ? () => hiddenRestore.dismiss()
+            : undefined
+        }
+        onDoneClose={() => hiddenRestore.dismiss()}
+        doneButtonLabel={t("common.done")}
+      />
+    </View>
   );
 }
 
@@ -306,10 +300,12 @@ function RolesInitialPlaceholder(props: {
 
 /**
  * Stateless pure two-tier Agent Roles view (zero stateful hooks):
- * 1. Personal Agents ("我的角色": systemPrompt + &Name + 1-click toggle)
+ * 1. Personal Agents
  * 2. Model Presets (shared base model configurations + 1-click toggle)
  */
 export function RolesView({
+  t,
+  upstreamLocale,
   kit,
   profiles,
   loading,
@@ -326,7 +322,7 @@ export function RolesView({
   syncableTargetsCount,
   compact,
   colors,
-  onOpenCreateRole,
+  onOpenCreatePreset,
   onOpenCreatePersonalAgent,
   onOpenEditRole,
   onDuplicateRole,
@@ -339,12 +335,12 @@ export function RolesView({
   onDismissRemoteUpdate,
   onReloadKit,
 }: RolesViewProps) {
-  const { t, upstreamLocale } = useFleetTranslation();
   const orderMode = reorder.orderModeActive ?? Boolean(reorder.active && !reorder.priority);
   const publishActive = Boolean(reorder.publish?.isActive);
   const hiddenProfiles = kit?.disabledUpstreamProfiles ?? [];
   const toggleBusy = Boolean(
     loading ||
+      hiddenRestore?.confirmRoleId ||
       reorder.active ||
       hiddenRestore?.publish.isRunning ||
       hiddenRestore?.publish.isActive,
@@ -378,6 +374,7 @@ export function RolesView({
 
       {publishActive ? (
         <RolePublishProgress
+          hiddenRestore={hiddenRestore}
           t={t}
           reorder={reorder}
           colors={colors}
@@ -410,7 +407,6 @@ export function RolesView({
             hiddenRestore={hiddenRestore}
             syncableTargetsCount={syncableTargetsCount}
             orderMode={orderMode}
-            onOpenCreateRole={onOpenCreateRole}
           />
 
           {orderMode ? (
@@ -434,7 +430,7 @@ export function RolesView({
                 compact={compact}
                 colors={colors}
                 t={t}
-                onOpenCreatePersonalAgent={onOpenCreatePersonalAgent ?? onOpenCreateRole}
+                onOpenCreatePersonalAgent={onOpenCreatePersonalAgent}
                 onOpenEditRole={onOpenEditRole}
                 onDuplicateRole={onDuplicateRole}
                 onToggleProfile={toggleProfileFn}
@@ -446,6 +442,7 @@ export function RolesView({
               />
 
               <ModelPresetsSection
+                onOpenCreatePreset={onOpenCreatePreset}
                 kit={kit}
                 activeProfiles={profiles}
                 hostModels={hostModels}

@@ -545,6 +545,7 @@ function makeRolesHarness(options: RolesViewHarnessOptions) {
     });
     handle.ctrl = ctrl;
     const props: RolesViewProps = {
+      t: createStaticTranslator("en"), upstreamLocale: "en",
       kit: options.kit,
       profiles: (options.kit.profiles ?? []) as KitProfile[],
       loading: false,
@@ -562,7 +563,7 @@ function makeRolesHarness(options: RolesViewHarnessOptions) {
       compact: options.compact ?? false,
       canvasWidth: options.canvasWidth,
       colors: FALLBACK_COLORS,
-      onOpenCreateRole: () => {},
+      onOpenCreatePreset: () => {}, onOpenCreatePersonalAgent: () => {},
       onOpenEditRole: options.onOpenEditRole ?? (() => {}),
       onDuplicateRole: () => {},
       onRetryLoad: () => {},
@@ -1117,14 +1118,14 @@ test("Workflow studio renders provider coverage hint, unified role naming, and R
   const wfHarness = makeWorkflowHarness({ kit: makeKit(), catalog, onOpenEditRole: (id) => opened.push(id) });
   let { tree, ctrl } = wfHarness.redraw();
   // Unified role display name from workflow.json ("Isolated Worker") instead of mismatched generic duty key
-  assert.match(textOf(tree), /Execution Priority \(Isolated Worker\)/);
+  assert.match(textOf(tree), /Model priority \(Isolated Worker\)/);
   ctrl.priority.startAdd("worker");
   ctrl.priority.setInlineForm({ provider: "antigravity", model: "gemini-2.5-pro", modeId: "full-access", thinkingOptionId: "" });
   tree = wfHarness.redraw().tree;
   assert.match(textOf(tree), /1\/3 online devices have Antigravity enabled/);
   ctrl.priority.cancelInline();
   tree = wfHarness.redraw().tree;
-  pressButton(tree, "Edit configuration for p_priv");
+  pressButton(tree, "Edit role p_priv");
   assert.deepEqual(opened, ["p_priv"]);
 
   // RolesView stays unified (never hijacked into a six-duty workbench) and keeps rows clickable in read-only modes
@@ -1164,7 +1165,7 @@ test("Busy hidden-restore locks RolesView reorder/add actions and WorkflowNodeIn
   } as unknown as HiddenUpstreamController;
   const rolesTree = makeRolesHarness({ kit: makeKit(), hiddenRestore }).redraw().tree;
   assert.equal(buttonByLabel(rolesTree, "Reorder roles").props.disabled, true);
-  assert.equal(buttonByLabel(rolesTree, "Add shared role").props.disabled, true);
+  assert.equal(buttonByLabel(rolesTree, "New Model Preset").props.disabled, true);
 
   resetState();
   const wfTree = makeWorkflowHarness({ kit: makeKit(), hiddenRestore }).redraw().tree;
@@ -1220,6 +1221,7 @@ test("RolesView always renders unified role/preset list regardless of roleRoutes
   } as unknown as RoleReorderController;
   function LegacyHarness() {
     return RolesView({
+      t: createStaticTranslator("en"), upstreamLocale: "en",
       kit,
       profiles: kit.profiles as KitProfile[],
       loading: false,
@@ -1235,7 +1237,7 @@ test("RolesView always renders unified role/preset list regardless of roleRoutes
       syncableTargetsCount: 0,
       compact: false,
       colors: FALLBACK_COLORS,
-      onOpenCreateRole: () => {},
+      onOpenCreatePreset: () => {}, onOpenCreatePersonalAgent: () => {},
       onOpenEditRole: () => {},
       onDuplicateRole: () => {},
       onRetryLoad: () => {},
@@ -1252,6 +1254,7 @@ test("RolesView always renders unified role/preset list regardless of roleRoutes
   const routeKit = makeKit();
   function RouteMockHarness() {
     return RolesView({
+      t: createStaticTranslator("en"), upstreamLocale: "en",
       kit: routeKit,
       profiles: routeKit.profiles as KitProfile[],
       loading: false,
@@ -1267,7 +1270,7 @@ test("RolesView always renders unified role/preset list regardless of roleRoutes
       syncableTargetsCount: 0,
       compact: false,
       colors: FALLBACK_COLORS,
-      onOpenCreateRole: () => {},
+      onOpenCreatePreset: () => {}, onOpenCreatePersonalAgent: () => {},
       onOpenEditRole: () => {},
       onDuplicateRole: () => {},
       onRetryLoad: () => {},
@@ -1467,7 +1470,7 @@ test("Hidden-upstream role restore renders its progress panel and locks RolesVie
   const progress = collect(tree, (el) => el.type === PublishProgressPanel)[0];
   assert.ok(progress, "RolesView must render the hidden-restore progress panel");
   assert.equal(buttonByLabel(tree, "Reorder roles").props.disabled, true);
-  assert.equal(buttonByLabel(tree, "Add shared role").props.disabled, true);
+  assert.equal(buttonByLabel(tree, "New Model Preset").props.disabled, true);
   (progress.props.onDoneClose as () => void)();
   assert.equal(dismissed, 1);
 });

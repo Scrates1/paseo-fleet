@@ -3,13 +3,14 @@ import { Pressable, Text, View } from "react-native";
 import * as pluginClient from "@getpaseo/plugin/client";
 import type {
   PluginAgentCommandContext,
+  PluginWorkspaceCommandContext,
   PluginClientContext,
   PluginHostProps,
   PluginOpenScreenInput,
 } from "@getpaseo/plugin/client";
 import type { PluginText, PluginTheme } from "@getpaseo/plugin";
 import * as pluginUi from "@getpaseo/plugin/client/ui";
-import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import {
   COMPOSER_FALLBACK_COLORS,
   createComposerAgentTranslator,
@@ -18,13 +19,11 @@ import {
   type ComposerAgentTranslateFn,
 } from "../shared/composer-agent-resources.ts";
 import {
-  applyAmpersandMentionReplacement,
+  composeAgentCommand,
   findActiveAmpersandTrigger,
   parseSlashAgentCommand,
   personalAgentInvokeRpc,
   personalAgentsListRpc,
-  type AmpersandTriggerMatch,
-  type PersonalAgentInvokeMode,
   type PersonalAgentSummary,
 } from "../shared/contracts-invoke.ts";
 
@@ -65,10 +64,12 @@ interface RuntimeComposerPillItemProps extends PluginHostProps {
 interface RuntimeComposerHandle {
   readonly prompt: string;
   setPrompt(text: string): void;
-  focus?: () => Promise<void>;
+  focus?: (options: { selection: { start: number; end: number } }) => Promise<void>;
 }
 
 interface ExtendedPluginClientContext extends PluginClientContext {
+  workspaceLayout?: (workspaceId: string) => Layout;
+  toast?: Notice;
   addComposerPillItem?: (contribution: {
     id: string;
     title: PluginText;
@@ -108,87 +109,37 @@ function filterProfilesByQuery(
   );
 }
 
-function extractDraftSeed(
-  draft: string,
-  profiles: readonly PersonalAgentSummary[],
-  trigger: AmpersandTriggerMatch | null,
-): { profileId: string | null; seedTask: string; fromDraft: boolean } {
-  if (trigger) {
-    const before = draft.slice(0, trigger.start).trim();
-    const filtered = filterProfilesByQuery(profiles, trigger.query);
-    return {
-      profileId: filtered[0]?.id ?? profiles[0]?.id ?? null,
-      seedTask: before,
-      fromDraft: Boolean(before || draft.trim()),
-    };
-  }
-  const trimmed = draft.trim();
-  if (trimmed.startsWith("&") || trimmed.startsWith("@")) {
-    const parsed = parseSlashAgentCommand(trimmed);
-    if (parsed.ok) {
-      const lower = parsed.target.toLowerCase();
-      const hit =
-        profiles.find((p) => p.id.toLowerCase() === lower || p.name.toLowerCase() === lower) ??
-        profiles.find(
-          (p) => p.id.toLowerCase().startsWith(lower) || p.name.toLowerCase().startsWith(lower),
-        );
-      if (hit) return { profileId: hit.id, seedTask: parsed.task, fromDraft: true };
-    }
-  }
-  if (trimmed && !trimmed.startsWith("/")) {
-    return { profileId: profiles[0]?.id ?? null, seedTask: trimmed, fromDraft: true };
-  }
-  return { profileId: profiles[0]?.id ?? null, seedTask: "", fromDraft: false };
-}
-
-function PersonalAgentOptionList({
-  profiles,
-  selectedId,
-  onSelect,
-  colors,
-}: {
+function PersonalAgentOptionList({ profiles, onSelect, colors, t }: {
   profiles: readonly PersonalAgentSummary[];
-  selectedId: string;
-  onSelect: (id: string) => void;
+  onSelect: (name: string, newChat: boolean) => void;
   colors: PluginTheme["colors"];
+  t: ComposerAgentTranslateFn;
 }) {
   return (
-    <ScrollView style={{ maxHeight: 190 }}>
-      <View style={{ gap: 6 }}>
-        {profiles.map((p) => {
-          const active = p.id === selectedId;
-          const runtimeMeta = [p.provider, p.model, p.thinkingOptionId].filter(Boolean).join(" · ");
-          return (
-            <Pressable
-              key={p.id}
-              accessibilityRole="button"
-              accessibilityLabel={`&${p.name}`}
-              onPress={() => onSelect(p.id)}
-              style={{
-                paddingHorizontal: 10,
-                paddingVertical: 8,
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: active ? colors.accent : colors.border,
-                backgroundColor: active ? colors.surface2 : colors.surface1,
-                gap: 2,
-              }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <Text style={{ fontSize: 13, fontWeight: "600", color: colors.foreground }} numberOfLines={1}>
-                  &{p.name}
-                </Text>
-                <Text style={{ fontSize: 11, color: colors.foregroundMuted }} numberOfLines={1}>
-                  {runtimeMeta}
-                </Text>
-              </View>
-              <Text style={{ fontSize: 11, lineHeight: 15, color: colors.foregroundMuted }} numberOfLines={1}>
-                {summarizeSystemPrompt(p.systemPrompt)}
+    <ScrollView style={{ maxHeight: 240 }} keyboardShouldPersistTaps="handled">
+      {profiles.map((profile) => (
+        <View key={profile.id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`&${profile.name}`}
+            onPress={() => onSelect(profile.name, false)}
+            style={{ flex: 1, gap: 3, paddingVertical: 8 }}
+          >
+            <Text style={{ fontSize: 13, fontWeight: "600", color: colors.foreground }} numberOfLines={1}>
+              &{profile.name}
+              <Text style={{ fontSize: 11, color: colors.foregroundMuted }}>
+                {` · ${profile.provider} / ${profile.model}`}
               </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+            </Text>
+            <Text style={{ fontSize: 11, color: colors.foregroundMuted }} numberOfLines={1}>
+              {summarizeSystemPrompt(profile.systemPrompt)}
+            </Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" onPress={() => onSelect(profile.name, true)} hitSlop={6}>
+            <Text style={{ fontSize: 12, color: colors.accent }}>{t("composerAgent.newChat")}</Text>
+          </Pressable>
+        </View>
+      ))}
     </ScrollView>
   );
 }
@@ -205,7 +156,7 @@ function PersonalAgentEmptyCard({
   return (
     <View style={{ gap: 10, paddingVertical: 4 }}>
       <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
-        {t("composerAgent.emptyHint")}
+        {t(onOpenStudio ? "composerAgent.emptyHint" : "composerAgent.managedHint")}
       </Text>
       {onOpenStudio ? (
         <Pressable
@@ -229,302 +180,127 @@ function PersonalAgentEmptyCard({
   );
 }
 
-function PersonalAgentActionRow({
-  t,
-  colors,
-  canInsert,
-  canSubmit,
-  busyMode,
-  onInsertMention,
-  onSubmitMode,
-}: {
-  t: ComposerAgentTranslateFn;
-  colors: PluginTheme["colors"];
-  canInsert: boolean;
-  canSubmit: boolean;
-  busyMode: PersonalAgentInvokeMode | null;
-  onInsertMention: () => void;
-  onSubmitMode: (mode: PersonalAgentInvokeMode) => void;
-}) {
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-      {canInsert ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={onInsertMention}
-          style={{
-            paddingHorizontal: 9,
-            paddingVertical: 7,
-            borderRadius: 7,
-            borderWidth: 1,
-            borderColor: colors.border,
-            backgroundColor: colors.surface0,
-          }}
-        >
-          <Text style={{ fontSize: 12, fontWeight: "600", color: colors.foreground }}>
-            {t("composerAgent.insertMentionBtn")}
-          </Text>
-        </Pressable>
-      ) : (
-        <View />
-      )}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Pressable
-          accessibilityRole="button"
-          disabled={!canSubmit}
-          onPress={() => onSubmitMode("standalone")}
-          style={{
-            paddingHorizontal: 10,
-            paddingVertical: 7,
-            borderRadius: 7,
-            borderWidth: 1,
-            borderColor: colors.border,
-            backgroundColor: colors.surface1,
-            opacity: canSubmit ? 1 : 0.45,
-          }}
-        >
-          <Text style={{ fontSize: 12, fontWeight: "600", color: colors.foreground }}>
-            {t("composerAgent.standaloneBtn")}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          disabled={!canSubmit}
-          onPress={() => onSubmitMode("delegate")}
-          style={{
-            paddingHorizontal: 12,
-            paddingVertical: 7,
-            borderRadius: 7,
-            backgroundColor: colors.accent,
-            opacity: canSubmit ? 1 : 0.45,
-          }}
-        >
-          <Text style={{ fontSize: 12, fontWeight: "600", color: colors.accentForeground }}>
-            {busyMode ? t("composerAgent.delegatingBtn") : t("composerAgent.delegateBtn")}
-          </Text>
-        </Pressable>
-      </View>
-    </View>
-  );
-}
-
 function PersonalAgentPopover({
-  workspaceId,
-  agentId,
-  theme,
-  close,
-  openScreen,
-  canOpenStudio = true,
-}: RuntimeComposerPillPopoverProps & { canOpenStudio?: boolean }) {
+  agentId, theme, close, openScreen, canOpenStudio, automatic,
+}: RuntimeComposerPillPopoverProps & { canOpenStudio: boolean; automatic: boolean }) {
   const colors = theme?.colors ?? COMPOSER_FALLBACK_COLORS;
   const { t } = useComposerAgentTranslation();
-  const toast = useToast();
   const listAgents = pluginClient.useRpc(personalAgentsListRpc);
-  const invokeAgent = pluginClient.useRpc(personalAgentInvokeRpc);
   const composer = useOptionalAgentComposer(agentId);
-
   const [profiles, setProfiles] = useState<PersonalAgentSummary[] | null>(null);
-  const [selectedId, setSelectedId] = useState("");
-  const [task, setTask] = useState("");
-  const [consumedDraft, setConsumedDraft] = useState(false);
-  const [includeContext, setIncludeContext] = useState(true);
-  const [busyMode, setBusyMode] = useState<PersonalAgentInvokeMode | null>(null);
-
-  const livePrompt = composer?.prompt ?? "";
-  const activeTrigger = findActiveAmpersandTrigger(livePrompt);
+  const [filter, setFilter] = useState<{ prompt: string; value: string } | null>(null);
+  const [error, setError] = useState("");
+  const prompt = composer?.prompt ?? "";
+  const trigger = findActiveAmpersandTrigger(prompt);
+  const query = filter?.prompt === prompt ? filter.value : trigger?.query ?? "";
+  const visible = filterProfilesByQuery(profiles ?? [], query);
 
   useEffect(() => {
-    let alive = true;
-    void listAgents({})
-      .then((res) => {
-        if (!alive) return;
-        const next = res.profiles ?? [];
-        setProfiles(next);
-        const seed = extractDraftSeed(livePrompt, next, findActiveAmpersandTrigger(livePrompt));
-        if (seed.profileId) setSelectedId(seed.profileId);
-        if (seed.seedTask) setTask(seed.seedTask);
-        setConsumedDraft(seed.fromDraft);
-      })
-      .catch(() => {
-        if (alive) setProfiles([]);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [agentId, listAgents]);
-
-  const visibleProfiles =
-    profiles && activeTrigger ? filterProfilesByQuery(profiles, activeTrigger.query) : (profiles ?? []);
-  const selected =
-    visibleProfiles.find((p) => p.id === selectedId) ??
-    visibleProfiles[0] ??
-    profiles?.find((p) => p.id === selectedId) ??
-    null;
-  const canSubmit = Boolean(selected && task.trim() && !busyMode);
-
-  const insertIntoComposer = () => {
-    if (!selected || !composer) return;
-    const nextPrompt = applyAmpersandMentionReplacement(composer.prompt, selected.name, activeTrigger);
-    composer.setPrompt(nextPrompt);
-    close();
-    if (typeof composer.focus === "function") {
-      void composer.focus().catch(() => {
-        // Ignore focus failure when tab is transitioning.
-      });
-    }
-  };
-
-  const submit = async (mode: PersonalAgentInvokeMode) => {
-    if (!selected || !task.trim() || busyMode) return;
-    setBusyMode(mode);
-    try {
-      const res = await invokeAgent({
-        workspaceId,
-        parentAgentId: agentId,
-        profileId: selected.id,
-        task: task.trim(),
-        mode,
-        includeRecentContext: mode === "delegate" ? includeContext : false,
-      });
-      if (!res.ok) {
-        toast.error(res.message);
-        setBusyMode(null);
-        return;
-      }
-      if ((consumedDraft || activeTrigger) && composer) {
-        composer.setPrompt("");
-      }
-      toast.show(
-        mode === "delegate"
-          ? t("composerAgent.delegatedToast", { name: res.profileName })
-          : t("composerAgent.standaloneToast", { name: res.profileName }),
-        { variant: "success" },
-      );
+    if (automatic && !trigger) {
       close();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
-      setBusyMode(null);
+      return;
     }
-  };
+    let alive = true;
+    void listAgents({}).then(
+      (res) => { if (alive) setProfiles(res.profiles); },
+      (err: unknown) => { if (alive) setError(err instanceof Error ? err.message : String(err)); },
+    );
+    return () => { alive = false; };
+  }, [agentId, listAgents, automatic, Boolean(trigger), close]);
+
+  function select(name: string, newChat: boolean) {
+    if (!composer) return;
+    const next = composeAgentCommand(composer.prompt, name, newChat);
+    composer.setPrompt(next);
+    close();
+    void composer.focus?.({ selection: { start: next.length, end: next.length } })?.catch(() => {
+      // The host may already have switched tabs. Keep the completed prompt.
+    });
+  }
 
   return (
     <View style={{ width: 352, maxWidth: "100%", padding: 14, gap: 10 }}>
-      <View style={{ gap: 2 }}>
-        <Text style={{ fontSize: 14, fontWeight: "700", color: colors.foreground }}>
-          {t("composerAgent.popoverTitle")}
-        </Text>
-        <Text style={{ fontSize: 11, lineHeight: 16, color: colors.foregroundMuted }}>
-          {t("composerAgent.popoverSubtitle")}
-        </Text>
-      </View>
-
-      {profiles === null ? (
-        <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>{t("composerAgent.loading")}</Text>
-      ) : profiles.length === 0 ? (
+      <Text style={{ fontSize: 14, fontWeight: "700", color: colors.foreground }}>
+        {t("composerAgent.popoverTitle")}
+      </Text>
+      {error ? (
+        <Text style={{ color: colors.statusDanger }}>{error}</Text>
+      ) : !profiles ? (
+        <Text style={{ color: colors.foregroundMuted }}>{t("composerAgent.loading")}</Text>
+      ) : !profiles.length ? (
         <PersonalAgentEmptyCard
           t={t}
           colors={colors}
-          onOpenStudio={
-            canOpenStudio
-              ? () => {
-                  close();
-                  openScreen({ screenId: "manager", params: { tab: "roles" } });
-                }
-              : undefined
-          }
+          onOpenStudio={canOpenStudio ? () => {
+            close();
+            openScreen({ screenId: "manager", params: { tab: "roles", create: "personal" } });
+          } : undefined}
         />
       ) : (
         <>
-          {visibleProfiles.length === 0 && activeTrigger ? (
-            <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>
-              {t("composerAgent.noMatchHint", { query: activeTrigger.query })}
-            </Text>
-          ) : (
-            <PersonalAgentOptionList
-              profiles={visibleProfiles}
-              selectedId={selected?.id ?? ""}
-              onSelect={setSelectedId}
-              colors={colors}
-            />
-          )}
           <TextInput
-            value={task}
-            onChangeText={(next) => {
-              setTask(next);
-              setConsumedDraft(false);
-            }}
-            multiline
-            placeholder={t("composerAgent.taskPlaceholder", { name: selected?.name ?? "Agent" })}
+            value={query}
+            onChangeText={(value) => setFilter({ prompt, value })}
+            placeholder={t("composerAgent.search")}
             placeholderTextColor={colors.foregroundMuted}
+            onSubmitEditing={() => { if (visible[0]) select(visible[0].name, false); }}
             style={{
-              minHeight: 64,
-              maxHeight: 128,
-              paddingHorizontal: 10,
-              paddingVertical: 8,
-              borderRadius: 8,
-              borderWidth: 1,
-              borderColor: colors.border,
-              backgroundColor: colors.surface1,
-              color: colors.foreground,
-              fontSize: 13,
-              textAlignVertical: "top",
+              paddingHorizontal: 10, paddingVertical: 7, borderRadius: 7, borderWidth: 1,
+              borderColor: colors.border, backgroundColor: colors.surface1, color: colors.foreground,
             }}
           />
-          <Pressable
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: includeContext }}
-            accessibilityLabel={t("composerAgent.contextToggleA11y")}
-            onPress={() => setIncludeContext((prev) => !prev)}
-            style={{ flexDirection: "row", alignItems: "center", gap: 7 }}
-          >
-            <Icon
-              name={includeContext ? "CheckSquare" : "Square"}
-              size={15}
-              color={includeContext ? colors.accent : colors.foregroundMuted}
-            />
-            <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>
-              {t("composerAgent.contextToggle")}
-            </Text>
-          </Pressable>
-          <PersonalAgentActionRow
-            t={t}
-            colors={colors}
-            canInsert={Boolean(selected && composer)}
-            canSubmit={canSubmit}
-            busyMode={busyMode}
-            onInsertMention={insertIntoComposer}
-            onSubmitMode={(mode) => void submit(mode)}
-          />
+          {visible.length ? (
+            <PersonalAgentOptionList profiles={visible} onSelect={select} colors={colors} t={t} />
+          ) : (
+            <Text style={{ color: colors.foregroundMuted }}>{t("composerAgent.noMatchHint", { query })}</Text>
+          )}
+          <Text style={{ fontSize: 11, color: colors.foregroundMuted }}>{t("composerAgent.footer")}</Text>
         </>
       )}
     </View>
   );
 }
 
-function createPersonalAgentComposerPill(canOpenStudio: boolean) {
-  const BoundPopover = (popoverProps: RuntimeComposerPillPopoverProps) => (
-    <PersonalAgentPopover {...popoverProps} canOpenStudio={canOpenStudio} />
+type Notice = { show(message: string): void };
+type Layout = { open(input: { panelId: "paseo/agent"; params: { agentId: string } }): unknown };
+type SlashContext = (PluginAgentCommandContext | PluginWorkspaceCommandContext) & {
+  args: string;
+  workspaceLayout?: Layout;
+  toast?: Notice;
+  composers?: (selector: { agentId: string }) => readonly RuntimeComposerHandle[];
+};
+
+function createPersonalAgentComposerPill(
+  client: PluginClientContext,
+  canOpenStudio: boolean,
+  notices: Map<string, Notice>,
+) {
+  const ManualPopover = (props: RuntimeComposerPillPopoverProps) => (
+    <PersonalAgentPopover {...props} canOpenStudio={canOpenStudio} automatic={false} />
+  );
+  const AutoPopover = (props: RuntimeComposerPillPopoverProps) => (
+    <PersonalAgentPopover {...props} canOpenStudio={canOpenStudio} automatic />
   );
   return function PersonalAgentComposerPill(props: RuntimeComposerPillItemProps) {
-    const { t } = useComposerAgentTranslation();
+    const t = createComposerAgentTranslator(client.i18n?.locale);
     const colors = props.theme?.colors ?? COMPOSER_FALLBACK_COLORS;
     const composer = useOptionalAgentComposer(props.agentId);
-    const trigger = composer ? findActiveAmpersandTrigger(composer.prompt) : null;
-    const lastAutoOpenedStartRef = useRef<number | null>(null);
+    const trigger = Boolean(composer && findActiveAmpersandTrigger(composer.prompt));
+    const opened = useRef<string | null>(null);
+    const toast = useToast();
     const openPopoverFn = props.openPopover;
 
     useEffect(() => {
-      if (!trigger) {
-        lastAutoOpenedStartRef.current = null;
-        return;
+      notices.set(props.agentId, toast);
+      if (!trigger) opened.current = null;
+      else if (opened.current !== props.agentId) {
+        opened.current = props.agentId;
+        openPopoverFn(AutoPopover);
       }
-      if (lastAutoOpenedStartRef.current !== trigger.start) {
-        lastAutoOpenedStartRef.current = trigger.start;
-        openPopoverFn(BoundPopover);
-      }
-    }, [trigger, openPopoverFn]);
+      return () => { if (notices.get(props.agentId) === toast) notices.delete(props.agentId); };
+    }, [trigger, openPopoverFn, props.agentId, toast]);
 
-    const open = () => openPopoverFn(BoundPopover);
+    const open = () => openPopoverFn(ManualPopover);
     if (NativeComposerPill) {
       return (
         <NativeComposerPill
@@ -560,40 +336,61 @@ function createPersonalAgentComposerPill(canOpenStudio: boolean) {
   };
 }
 
+async function openChild(ctx: SlashContext, client: ExtendedPluginClientContext, agentId: string) {
+  try {
+    const layout = typeof ctx.workspaceLayout?.open === "function"
+      ? ctx.workspaceLayout
+      : client.workspaceLayout?.(ctx.workspace.id);
+    if (typeof layout?.open !== "function") return false;
+    const result = await layout.open({ panelId: "paseo/agent", params: { agentId } });
+    return result !== false && result !== null;
+  } catch {
+    return false;
+  }
+}
+
 async function runPersonalAgentSlashCommand(
-  ctx: PluginAgentCommandContext & { args: string },
-  locale?: string,
+  ctx: SlashContext,
+  client: ExtendedPluginClientContext,
+  canOpenStudio: boolean,
+  notices: Map<string, Notice>,
 ): Promise<void> {
-  const t = createComposerAgentTranslator(locale);
+  const t = createComposerAgentTranslator(client.i18n?.locale);
+  const parentAgentId = ctx.context === "agent" ? ctx.agent.id : undefined;
+  const command = parentAgentId ? "agent" : "agent-new";
+  const empty = t(canOpenStudio ? "composerAgent.emptyHint" : "composerAgent.managedHint");
   const parsed = parseSlashAgentCommand(ctx.args);
   if (!parsed.ok) {
     const listed = await ctx.rpc(personalAgentsListRpc, {});
-    if (listed.profiles.length === 0) {
-      throw new Error(t("composerAgent.slashNoAgentsError"));
-    }
+    if (!listed.profiles.length) throw new Error(empty);
     const agents = listed.profiles.map((p) => `&${p.name} (${p.id})`).join(", ");
-    throw new Error(t("composerAgent.slashUsageError", { agents }));
+    throw new Error(t("composerAgent.slashUsageError", { agents, command }));
   }
 
   const res = await ctx.rpc(personalAgentInvokeRpc, {
     workspaceId: ctx.workspace.id,
-    parentAgentId: ctx.agent.id,
+    ...(parentAgentId ? { parentAgentId } : {}),
     profileId: parsed.target,
     task: parsed.task,
-    mode: parsed.mode,
-    includeRecentContext: parsed.includeRecentContext,
+    mode: parentAgentId ? parsed.mode : "standalone",
+    includeRecentContext: Boolean(parentAgentId && parsed.includeRecentContext),
   });
-
   if (!res.ok) {
-    if (res.code === "NO_PERSONAL_AGENTS") {
-      throw new Error(t("composerAgent.slashNoAgentsError"));
-    }
+    if (res.code === "NO_PERSONAL_AGENTS") throw new Error(empty);
     if (res.code === "PROFILE_NOT_FOUND") {
       const agents = (res.availableProfiles ?? []).map((p) => `&${p.name} (${p.id})`).join(", ");
       throw new Error(t("composerAgent.profileNotFoundError", { target: parsed.target, agents }));
     }
     throw new Error(res.message);
   }
+  const standalone = res.mode === "standalone";
+  if (standalone && await openChild(ctx, client, res.childAgentId)) return;
+  const message = t(standalone ? "composerAgent.standaloneToast" : "composerAgent.delegatedToast", {
+    name: res.profileName,
+  });
+  const notice = ctx.toast ?? client.toast ?? notices.get(parentAgentId ?? "") ?? notices.values().next().value;
+  if (notice) notice.show(message);
+  else if (typeof globalThis.alert === "function") globalThis.alert(message);
 }
 
 export function registerPersonalAgentComposer(
@@ -601,7 +398,18 @@ export function registerPersonalAgentComposer(
   options?: { canOpenStudio?: boolean },
 ): Array<() => void> {
   const canOpenStudio = options?.canOpenStudio ?? true;
-  const PillComponent = createPersonalAgentComposerPill(canOpenStudio);
+  const notices = new Map<string, Notice>();
+  const PillComponent = createPersonalAgentComposerPill(client, canOpenStudio, notices);
+  const submit = async (ctx: SlashContext) => {
+    const composer = ctx.context === "agent" ? ctx.composers?.({ agentId: ctx.agent.id })[0] : undefined;
+    const original = composer?.prompt;
+    try {
+      await runPersonalAgentSlashCommand(ctx, client, canOpenStudio, notices);
+    } catch (err) {
+      if (composer && original && !composer.prompt) composer.setPrompt(original);
+      throw err;
+    }
+  };
   const cleanups: Array<() => void> = [];
   if (typeof client.addSlashCommand === "function") {
     cleanups.push(
@@ -610,7 +418,14 @@ export function registerPersonalAgentComposer(
         context: "agent",
         description: composerAgentMessages.message("composerAgent.slashDescription"),
         argumentHint: composerAgentMessages.message("composerAgent.slashArgHint"),
-        onSubmit: (ctx) => runPersonalAgentSlashCommand(ctx, client.i18n?.locale),
+        onSubmit: submit,
+      }),
+      client.addSlashCommand({
+        name: "agent-new",
+        context: "workspace",
+        description: composerAgentMessages.message("composerAgent.newDescription"),
+        argumentHint: composerAgentMessages.message("composerAgent.newArgHint"),
+        onSubmit: submit,
       }),
     );
   }

@@ -216,6 +216,7 @@ function RepositorySetup({
 
       {savedRepoConfigured && needsInit && onInitRepo && (
         <KitInitCard
+          t={t}
           initKind={initKind}
           initBusy={initBusy}
           initError={initError}

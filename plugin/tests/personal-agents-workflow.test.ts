@@ -25,7 +25,7 @@ const { HubManager } = await import("../server/hub-manager.ts");
 const { EnrollmentLeaseCoordinator, ObservationStore } = await import("../server/coordinator.ts");
 const { PolicySchema } = await import("../shared/settings.ts");
 const {
-  applyAmpersandMentionReplacement,
+  composeAgentCommand,
   extractPersonalAgentSummary,
   findActiveAmpersandTrigger,
   parseSlashAgentCommand,
@@ -481,23 +481,14 @@ test("PersonalAgentInvoker and /agent parser summon synced personal agents with 
   // 0. Dedicated & trigger detection (zero collision with &&, URLs, or mid-word &)
   assert.deepEqual(findActiveAmpersandTrigger("&"), { start: 0, end: 1, query: "" });
   assert.deepEqual(findActiveAmpersandTrigger("&文"), { start: 0, end: 2, query: "文" });
-  assert.deepEqual(findActiveAmpersandTrigger("帮我看看这段 &Rust"), {
-    start: 7,
-    end: 12,
-    query: "Rust",
-  });
-  assert.equal(findActiveAmpersandTrigger("npm test &&"), null);
-  assert.equal(findActiveAmpersandTrigger("npm test && git status"), null);
-  assert.equal(findActiveAmpersandTrigger("https://example.com?a=1&b=2"), null);
-  assert.equal(findActiveAmpersandTrigger("a & b"), null);
-  assert.equal(
-    applyAmpersandMentionReplacement("帮我看看 &文", "文章润色官", { start: 5, end: 7, query: "文" }),
-    "帮我看看 &文章润色官 ",
-  );
-  assert.equal(
-    applyAmpersandMentionReplacement("&ru", "Rust 安全审计员", { start: 0, end: 3, query: "ru" }),
-    "&「Rust 安全审计员」 ",
-  );
+  assert.deepEqual(findActiveAmpersandTrigger("  &Rust"), { start: 2, end: 7, query: "Rust" });
+  for (const input of ["帮我看看这段 &Rust", "npm test &&", "npm test && git status", "&&",
+    "cmd1 &", "A &", "/agent &", "https://example.com?a=1&b=2", "a & b", "&a ", "&a&"]) {
+    assert.equal(findActiveAmpersandTrigger(input), null, input);
+  }
+  assert.equal(composeAgentCommand("帮我看看 &文", "文章润色官", false), "/agent &文章润色官 帮我看看 &文");
+  assert.equal(composeAgentCommand("&ru", "Rust 安全审计员", true), "/agent --new &「Rust 安全审计员」 ");
+  assert.equal(composeAgentCommand("/agent --new &「Old name」 检查", "新", false), "/agent &新 检查");
 
   // 1. Slash / &mention command parsing
   assert.deepEqual(parseSlashAgentCommand("&rust_auditor 检查并发死锁"), {
@@ -617,6 +608,7 @@ test("PersonalAgentInvoker and /agent parser summon synced personal agents with 
     },
     agents: {
       ref: (agentId: string) => ({
+        refresh: async () => ({ agent: { id: agentId, workspaceId: "wks_demo" } }),
         timeline: {
           refetch: async () => ({
             entries:
@@ -1203,4 +1195,57 @@ test("Zero-dependency companion paseo-personal-agents plugin compiles cleanly wi
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+});
+
+test("Standalone chats inherit context only from a verified workspace and never start a relay", async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const reads: string[] = [];
+  let relays = 0;
+  const invoker = new PersonalAgentInvoker();
+  const host = {
+    config: { get: async () => ({ agentProfiles: [
+      { id: "writer", name: "Writer", provider: "codex", model: "sample", systemPrompt: "Write." },
+    ] }) },
+    agents: {
+      ref: (id: string) => ({
+        refresh: async () => {
+          if (id === "gone") throw Error("unavailable");
+          if (id === "missing") return null;
+          return { agent: { id, workspaceId: id === "other" ? "elsewhere" : "demo" } };
+        },
+        timeline: { refetch: async () => {
+          reads.push(id);
+          if (id === "offline") throw Error("no timeline");
+          return { entries: [{ item: { type: "user_message", text: "Recent notes" } }] };
+        } },
+      }),
+    },
+    workspaces: { ref: () => ({ agents: {
+      create: async (options: Record<string, unknown>) => {
+        calls.push(options);
+        return { id: "child", waitForFinish: async () => { relays++; return { status: "idle" }; } };
+      },
+    } }) },
+  };
+  async function invoke(parentAgentId?: string, includeRecentContext = true, delegate = false) {
+    const response = await invoker.invoke(host as never, {
+      workspaceId: "demo", profileId: "writer", task: "Review", parentAgentId,
+      includeRecentContext, mode: delegate ? "delegate" : "standalone",
+    });
+    assert.equal(response.ok && response.mode, "standalone");
+    const call = calls.at(-1)!;
+    assert.equal("parent" in call, false);
+    return call.prompt;
+  }
+  assert.match(String(await invoke("current")), /Recent notes[\s\S]*Review/);
+  assert.equal(await invoke("current", false), "Review");
+  assert.equal(await invoke(), "Review");
+  assert.equal(await invoke("other"), "Review");
+  assert.equal(await invoke("other", true, true), "Review");
+  assert.equal(await invoke("gone"), "Review");
+  assert.equal(await invoke("missing"), "Review");
+  assert.equal(await invoke("offline"), "Review");
+  assert.deepEqual(reads, ["current", "offline"]);
+  assert.equal(relays, 0);
+  invoker.dispose();
 });

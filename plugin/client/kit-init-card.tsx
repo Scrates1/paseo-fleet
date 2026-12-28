@@ -9,7 +9,7 @@ import {
   validateExtendsRepositoryUrl,
 } from "../shared/settings.ts";
 import type { InitKitRepoOptions } from "./kit-store.ts";
-import { useFleetTranslation, type TranslateFn, type UpstreamLocale } from "./i18n.ts";
+import { type TranslateFn, type UpstreamLocale } from "./i18n.ts";
 import { ActionButton, InlineBanner, QuietTag } from "./ui-primitives.tsx";
 
 export type KitInitPreset = "paseo_engineering" | "minimal" | "custom";
@@ -88,6 +88,7 @@ export function useKitInitDraft(defaultLocale: UpstreamLocale): KitInitDraftStat
 }
 
 export interface KitInitCardProps {
+  t: TranslateFn;
   initKind: "empty_repo" | "missing_kit" | null;
   initBusy: boolean;
   initError: string | null;
@@ -104,6 +105,7 @@ export interface KitInitCardProps {
  * Supports 3 presets (Paseo Engineering / Minimal Standalone / Custom Upstream) + offline/unreachable fallback.
  */
 export function KitInitCard({
+  t,
   initKind,
   initBusy,
   initError,
@@ -114,7 +116,6 @@ export function KitInitCard({
   colors,
   onInitRepo,
 }: KitInitCardProps) {
-  const { t } = useFleetTranslation();
   const validationError = draft.getValidationError(t);
   const canSubmit = !initBusy && !disabled && !validationError;
 

@@ -6,6 +6,7 @@ import { DEFAULT_SHARED_PROFILES } from "../shared/manifest.ts";
 import { type EnrollmentPolicy, isRepositoryConfigured, policySettings } from "../shared/settings.ts";
 import { createEditorActions, createNavSwitch, createTrialActions } from "./dashboard-actions.ts";
 import { buildNavigationItems, describeFleetHealth, resolveInitialNav } from "./dashboard-model.ts";
+import { createTransition, type Destination } from "./dashboard-transition.ts";
 import type { RoleEditorState, SkillEditorState } from "./dashboard.tsx";
 import type { HubSourceInfo } from "./fleet-model.ts";
 import {
@@ -27,6 +28,7 @@ import { useFleetController } from "./use-fleet-controller.ts";
 import { useHiddenUpstreamController } from "./use-hidden-upstream.ts";
 import { useManagerRpc } from "./use-manager-rpc.ts";
 import { useRoleReorderController } from "./use-role-reorder.ts";
+import { orderProgress, roleProgress, skillProgress } from "./workflow-viewport.ts";
 import type { WorkspaceNav } from "./workspace-nav-rail.tsx";
 
 export function useWorkspaceState(props: Partial<PluginScreenProps> | undefined) {
@@ -41,8 +43,12 @@ export function useWorkspaceState(props: Partial<PluginScreenProps> | undefined)
 
   // Unified Left-Nav Workspace state (>12 state slots after hubSlot before useKitStore!)
   const [activeNav, setActiveNav] = useState<WorkspaceNav>(() => resolveInitialNav(props?.params?.tab));
-  const [pendingNav, setPendingNav] = useState<WorkspaceNav | null>(null);
-  const [roleEditor, setRoleEditor] = useState<RoleEditorState>({ open: false });
+  const [pendingNav, setPendingNav] = useState<Destination | null>(null);
+  const [roleEditor, setRoleEditor] = useState<RoleEditorState>(() =>
+    props?.params?.tab === "roles" && props.params.create === "personal"
+      ? { open: true, mode: "create", intent: "personal", instanceKey: "initial" }
+      : { open: false },
+  );
   const [roleDirty, setRoleDirty] = useState(false);
   const [skillEditor, setSkillEditor] = useState<SkillEditorState>({
     open: false,
@@ -65,7 +71,7 @@ export function useWorkspaceState(props: Partial<PluginScreenProps> | undefined)
   const prevParamsRef = useRef<PluginScreenProps["params"] | undefined>(props?.params);
   const prevParamTabRef = useRef<string | undefined>(props?.params?.tab);
   const nextCreateKeyRef = useRef(1);
-  const requestNavSwitchRef = useRef<(next: WorkspaceNav) => void>(() => {});
+  const requestNavSwitchRef = useRef<(next: Destination) => void>(() => {});
   return {
     fleet,
     publishBusy,
@@ -74,6 +80,7 @@ export function useWorkspaceState(props: Partial<PluginScreenProps> | undefined)
     isDraftActiveRef,
     toast,
     t,
+    locale,
     upstreamLocale,
     setPublishBusy,
     activeNav,
@@ -121,7 +128,6 @@ export function useWorkspaceKit({
   t,
   upstreamLocale,
   setPublishBusy,
-  activeNav,
   roleEditor,
   skillEditor,
   mcpDirty,
@@ -188,12 +194,14 @@ export function useWorkspaceKit({
     onPublishBusyChange: setPublishBusy,
     onGitPublished: kitStore.applyPublishedKit,
     onPushHost: pushHostForKit,
-    isProgressVisible: () => activeNav === "roles" && !roleEditor.open,
+    isProgressVisible: () => hiddenRestore.flow.ui.viewport.isVisible(orderProgress),
     toast,
     t,
   });
 
   const hiddenRestore = useHiddenUpstreamController({
+    priority: roleReorder.priority,
+    remoteChanged: Boolean(kitStore.remoteUpdateNotice),
     kit: kitStore.kit,
     writable: kitStore.writable,
     hostModels,
@@ -201,8 +209,10 @@ export function useWorkspaceKit({
     onPublishBusyChange: setPublishBusy,
     onGitPublished: kitStore.applyPublishedKit,
     onPushHost: pushHostForKit,
-    isProgressVisible: () =>
-      (activeNav === "roles" && !roleEditor.open) || (activeNav === "skills" && !skillEditor.open),
+    isProgressVisible: (kind, skillName) => {
+      const source = kind === "workflow" ? skillName : kind === "role" ? roleProgress : skillProgress;
+      return !!source && hiddenRestore.flow.ui.viewport.isVisible(source);
+    },
     toast,
     t,
   });
@@ -214,20 +224,16 @@ export function useWorkspaceKit({
       mcpDirty ||
       upstreamDirty ||
       publishBusy ||
+      hiddenRestore.flow.count ||
       hiddenRestore.confirmRoleId ||
       hiddenRestore.confirmSkillName,
   );
 
-  const managedHostDirty = Boolean(
-    fleet.managedHost &&
-      fleet.busyMap[fleet.managedHost.serverId]?.operation !== "hub_push" &&
-      Object.keys(fleet.overrides[fleet.managedHost.serverId] ?? {}).length > 0,
-  );
   return {
     repoBranchKey,
     roleReorder,
     hiddenRestore,
-    managedHostDirty,
+    managedHostDirty: hasHostDraft(fleet),
     upstreamDirty,
     readyValues,
     hostModels,
@@ -290,7 +296,8 @@ export function useWorkspaceNavigationEffects(
       setActiveNav(targetNav);
       return;
     }
-    requestNavSwitchRef.current(targetNav);
+    requestNavSwitchRef.current(targetNav === "roles" && paramsObj?.create === "personal"
+      ? { kind: "personal" } : targetNav);
   }, [paramsObj, paramTab, policy.status]);
 
   // Invalidate SWR kit cache & close open drafts when repository/branch changes.
@@ -331,6 +338,7 @@ export function useWorkspaceNavigationEffects(
       !managedHostDirty &&
       !skillDirty &&
       !roleReorder.dirty &&
+      !hiddenRestore.flow.count &&
       !mcpDirty &&
       !upstreamDirty &&
       !policySettingsDirty
@@ -343,6 +351,7 @@ export function useWorkspaceNavigationEffects(
     managedHostDirty,
     skillDirty,
     roleReorder.dirty,
+    hiddenRestore.flow.count,
     mcpDirty,
     upstreamDirty,
     policySettingsDirty,
@@ -358,7 +367,7 @@ export function useWorkspacePolling(
     policySettingsDirty,
     rpc,
   }: ReturnType<typeof useWorkspaceState>,
-  { roleReorder, upstreamDirty }: ReturnType<typeof useWorkspaceKit>,
+  { roleReorder, upstreamDirty, hiddenRestore }: ReturnType<typeof useWorkspaceKit>,
 ) {
   const hasConnectingHost = fleet.hubHosts.some((h) => !h.hasRealServerId || h.status === "connecting");
   const hasAutoAligningHost = fleet.hubHosts.some((h) => Boolean(h.autoAligning));
@@ -375,6 +384,7 @@ export function useWorkspacePolling(
         roleEditor.open ||
         skillEditor.open ||
         roleReorder.active ||
+        hiddenRestore.flow.count > 0 ||
         Boolean(fleet.managedHost) ||
         fleet.addHostOpen ||
         Boolean(fleet.anchorPrompt) ||
@@ -397,6 +407,7 @@ export function useWorkspacePolling(
     roleEditor.open,
     skillEditor.open,
     roleReorder.active,
+    hiddenRestore.flow.count,
     fleet.managedHost,
     fleet.addHostOpen,
     fleet.anchorPrompt,
@@ -457,10 +468,13 @@ export function createWorkspaceCommands(
   const activeTrialLocale: UpstreamLocale =
     values.locale ?? kitStore.kit?.upstream?.locale ?? upstreamLocale;
 
-  const requestNavSwitch = createNavSwitch({ ...actionInputs, ...editorActions });
+  const switchTab = createNavSwitch({ ...actionInputs, ...editorActions });
+  const transition = createTransition(workspace, kitData, switchTab);
+  const requestNavSwitch = transition.request;
   workspace.requestNavSwitchRef.current = requestNavSwitch;
   return {
     ...editorActions,
+    transition,
     ...trialActions,
     fleetObsSettled,
     syncableTargets,
@@ -483,7 +497,7 @@ export function createWorkspaceCommands(
 
 export function getWorkspaceOverview(
   { fleet, activeNav, roleEditor, skillEditor, t }: ReturnType<typeof useWorkspaceState>,
-  { hostModels, repoConfigured, kitStore, hubSource }: ReturnType<typeof useWorkspaceKit>,
+  { hostModels, repoConfigured, kitStore, hubSource, hiddenRestore }: ReturnType<typeof useWorkspaceKit>,
   {
     fleetObsSettled,
     syncableTargets,
@@ -524,7 +538,7 @@ export function getWorkspaceOverview(
       )
     : [];
 
-  const isRoleDetailOpen = activeNav === "roles" && roleEditor.open;
+  const isRoleDetailOpen = roleEditor.open;
   const isSkillDetailOpen = activeNav === "skills" && skillEditor.open;
   const isDeviceDetailOpen = activeNav === "devices" && Boolean(fleet.managedHost && managedModel);
   const isFullHeightDetail = isRoleDetailOpen || isSkillDetailOpen || isDeviceDetailOpen;
@@ -568,6 +582,11 @@ export function getWorkspaceOverview(
     fleetObsSettled,
     attentionCount,
   });
+
+  if (hiddenRestore.flow.running) {
+    const skills = navItems.find((item) => item.id === "skills");
+    if (skills) skills.spinning = true;
+  }
 
   const reloadKitFresh = async () => {
     const res = await kitStore.refreshKit({
@@ -637,4 +656,12 @@ function getWorkspaceHosts(
         }),
       )
     : [];
+}
+
+function hasHostDraft(fleet: ReturnType<typeof useFleetController>) {
+  return Boolean(
+    fleet.managedHost &&
+      fleet.busyMap[fleet.managedHost.serverId]?.operation !== "hub_push" &&
+      Object.keys(fleet.overrides[fleet.managedHost.serverId] ?? {}).length > 0,
+  );
 }

@@ -28,7 +28,7 @@ import {
   type InlineEditorState,
 } from "./role-candidate-model.ts";
 import { ActionButton, CompactSwitch, HairlineList, QuietTag } from "./ui-primitives.tsx";
-import type { WorkflowNodeDraft } from "./use-hidden-upstream.ts";
+import { validInstanceCount, type WorkflowNodeDraft, type NodeFields } from "./workflow-node-draft.ts";
 import type { RoleReorderController } from "./use-role-reorder.ts";
 
 export interface WorkflowNodeInspectorProps {
@@ -45,15 +45,13 @@ export interface WorkflowNodeInspectorProps {
   hostModels?: readonly HostViewModel[];
   writable: boolean;
   busy: boolean;
-  syncableTargetsCount: number;
   nodeDraft?: WorkflowNodeDraft;
-  onOpenNodeDraft?: () => void;
-  onPatchNodeDraft?: (patch: Partial<WorkflowNodeDraft>) => void;
-  onCloseNodeDraft?: () => void;
-  onSaveNodeDraft?: () => void;
+  onPatchNodeDraft?: (patch: Partial<NodeFields>) => void;
   onResetWorkflow?: () => void;
   onOpenEditSkill?: () => void;
   onOpenEditRole?: (roleId: string) => void;
+  blockedId?: string;
+  savedId?: string;
   locale: UpstreamLocale;
   compact: boolean;
   colors: PluginTheme["colors"];
@@ -163,6 +161,8 @@ function InspectorCandidateRow(props: {
   busy: boolean;
   reorder: RoleReorderController;
   onOpenEditRole?: (roleId: string) => void;
+  blockedId?: string;
+  savedId?: string;
   editorCard: React.ReactElement | null;
   colors: PluginTheme["colors"];
   t: TranslateFn;
@@ -191,6 +191,7 @@ function InspectorCandidateRow(props: {
         padding: 10,
         gap: 6,
         borderTopWidth: idx > 0 ? 1 : 0,
+        backgroundColor: props.savedId === id ? colors.surface2 : undefined,
         borderColor: colors.border,
       }}
     >
@@ -206,6 +207,7 @@ function InspectorCandidateRow(props: {
         >
           {headline}
         </Text>
+        {props.savedId === id && <Text style={{ fontSize: 11, color: colors.statusSuccess }}>{t("flow.saved")}</Text>}
       </View>
       {invalidCandidate ? (
         <Text style={{ fontSize: 11, color: colors.statusDanger }}>
@@ -238,9 +240,9 @@ function InspectorCandidateRow(props: {
           onPress={() => priority.startEdit(idx, dutyRole)}
           colors={colors}
         />
-        {onOpenEditRole && profile && !priority.hasDraftChanges ? (
+        {onOpenEditRole && profile ? (
           <ActionButton
-            label={t("common.edit")}
+            label={t("flow.editRole")}
             testActionLabel={t("routing.edit", { id })}
             size="sm"
             variant="ghost"
@@ -260,52 +262,10 @@ function InspectorCandidateRow(props: {
           colors={colors}
         />
       </View>
+      {props.blockedId === id && (priority.hasDraftChanges || priority.inlineDirty) && (
+        <Text style={{ fontSize: 12, color: colors.statusWarning }}>{t("flow.blocked")}</Text>
+      )}
       {editorCard}
-    </View>
-  );
-}
-
-function InspectorSaveRoutesBar(props: {
-  reorder: RoleReorderController;
-  busy: boolean;
-  syncableTargetsCount: number;
-  colors: PluginTheme["colors"];
-  t: TranslateFn;
-}) {
-  const { reorder, busy, syncableTargetsCount, colors, t } = props;
-  const priority = reorder.priority;
-  if (!priority.hasDraftChanges) return null;
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
-      <ActionButton
-        label={t("common.cancel")}
-        size="sm"
-        disabled={busy}
-        onPress={() => reorder.cancel(true)}
-        colors={colors}
-      />
-      {syncableTargetsCount > 0 ? (
-        <ActionButton
-          label={t("workflow.saveRoutesBtn")}
-          size="sm"
-          variant="secondary"
-          disabled={!priority.canSave || busy}
-          onPress={() => void reorder.save(false)}
-          colors={colors}
-        />
-      ) : null}
-      <ActionButton
-        label={
-          syncableTargetsCount > 0
-            ? t("workflow.saveRoutesAndSyncBtn", { count: syncableTargetsCount })
-            : t("workflow.saveRoutesBtn")
-        }
-        size="sm"
-        variant="primary"
-        disabled={!priority.canSave || busy}
-        onPress={() => void reorder.save(syncableTargetsCount > 0)}
-        colors={colors}
-      />
     </View>
   );
 }
@@ -354,8 +314,9 @@ function CandidateQuickList(props: {
   sharedStageCount: number;
   writable: boolean;
   busy: boolean;
-  syncableTargetsCount: number;
   onOpenEditRole?: (roleId: string) => void;
+  blockedId?: string;
+  savedId?: string;
   compact: boolean;
   colors: PluginTheme["colors"];
   t: TranslateFn;
@@ -370,7 +331,6 @@ function CandidateQuickList(props: {
     sharedStageCount,
     writable,
     busy,
-    syncableTargetsCount,
     onOpenEditRole,
     compact,
     colors,
@@ -383,7 +343,8 @@ function CandidateQuickList(props: {
   const byId = new Map(priority.effectiveProfiles.map((p) => [p.id, p]));
   const refs = profileRoleReferences(routes);
   const roleLabel = roleDisplayName.trim() || t(`routing.${dutyRole}`);
-  const locked = !priority.canEdit || Boolean(priority.draft?.discarding) || busy || !writable;
+  const disabled = !priority.canEdit || Boolean(priority.draft?.discarding) || busy || !writable;
+  const locked = disabled || priority.inlineDirty;
   const editor = priority.inlineEditor?.role === dutyRole ? priority.inlineEditor : null;
   const catalog = buildFleetProviderCatalog(fleetCatalog, t);
   const reuseOptions = priority.effectiveProfiles
@@ -422,7 +383,7 @@ function CandidateQuickList(props: {
         roleLabel,
         hostModels,
       })}
-      disabled={locked}
+      disabled={disabled}
       onChangeForm={priority.setInlineForm}
       onToggleReuse={priority.toggleInlineReuse}
       onSelectReuse={(id) => priority.change({ type: "add", id, role: dutyRole })}
@@ -487,6 +448,8 @@ function CandidateQuickList(props: {
             busy={busy}
             reorder={reorder}
             onOpenEditRole={onOpenEditRole}
+            savedId={props.savedId}
+            blockedId={props.blockedId}
             editorCard={
               editor && editor.mode === "edit" && editor.targetIndex === idx ? editorCard : null
             }
@@ -496,13 +459,6 @@ function CandidateQuickList(props: {
         ))}
       </HairlineList>
 
-      <InspectorSaveRoutesBar
-        reorder={reorder}
-        busy={busy}
-        syncableTargetsCount={syncableTargetsCount}
-        colors={colors}
-        t={t}
-      />
     </View>
   );
 }
@@ -514,11 +470,7 @@ function NodePropertiesEditor(props: {
   writable: boolean;
   busy: boolean;
   nodeDraft?: WorkflowNodeDraft;
-  isEditingThisStage: boolean;
-  onOpenNodeDraft?: () => void;
-  onPatchNodeDraft?: (patch: Partial<WorkflowNodeDraft>) => void;
-  onCloseNodeDraft?: () => void;
-  onSaveNodeDraft?: () => void;
+  onPatchNodeDraft?: (patch: Partial<NodeFields>) => void;
   onResetWorkflow?: () => void;
   onOpenEditSkill?: () => void;
   locale: UpstreamLocale;
@@ -532,11 +484,7 @@ function NodePropertiesEditor(props: {
     writable,
     busy,
     nodeDraft,
-    isEditingThisStage,
-    onOpenNodeDraft,
     onPatchNodeDraft,
-    onCloseNodeDraft,
-    onSaveNodeDraft,
     onResetWorkflow,
     onOpenEditSkill,
     locale,
@@ -574,7 +522,7 @@ function NodePropertiesEditor(props: {
         {t("workflow.nodePropsTitle")}
       </Text>
 
-      {isEditingThisStage && nodeDraft ? (
+      {writable && !busy && nodeDraft ? (
         <View style={{ gap: 8 }}>
           <View style={{ gap: 4 }}>
             <Text style={{ fontSize: 11, fontWeight: "600", color: colors.foregroundMuted }}>
@@ -610,11 +558,15 @@ function NodePropertiesEditor(props: {
                 accessibilityLabel={t("workflow.nodeCountLabel")}
                 value={nodeDraft.count}
                 editable={!busy}
-                placeholder="1"
+                placeholder={t("flow.example")}
                 placeholderTextColor={colors.foregroundMuted}
                 onChangeText={(text) => onPatchNodeDraft?.({ count: text })}
                 style={inputStyle}
               />
+              <Text style={{ fontSize: 11, color: colors.foregroundMuted }}>{t("flow.countHelp")}</Text>
+              {!validInstanceCount(nodeDraft.count) && (
+                <Text style={{ fontSize: 11, color: colors.statusDanger }}>{t("flow.countError")}</Text>
+              )}
             </View>
             <CompactSwitch
               value={nodeDraft.writable}
@@ -633,65 +585,34 @@ function NodePropertiesEditor(props: {
               colors={colors}
             />
           </View>
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-            <ActionButton
-              label={t("common.cancel")}
-              size="sm"
-              disabled={busy}
-              onPress={() => onCloseNodeDraft?.()}
-              colors={colors}
-            />
-            <ActionButton
-              label={t("workflow.saveNodeBtn")}
-              size="sm"
-              variant="primary"
-              disabled={busy || !nodeDraft.name.trim()}
-              onPress={() => onSaveNodeDraft?.()}
-              colors={colors}
-            />
-          </View>
         </View>
       ) : (
-        <>
-          {effectiveSummary ? (
-            <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
-              {effectiveSummary}
-            </Text>
-          ) : null}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-            {writable && onOpenNodeDraft ? (
-              <ActionButton
-                label={t("workflow.editNodeBtn")}
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onPress={onOpenNodeDraft}
-                colors={colors}
-              />
-            ) : null}
-            {onOpenEditSkill ? (
-              <ActionButton
-                label={t("workflow.editSkillMdBtn")}
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onPress={onOpenEditSkill}
-                colors={colors}
-              />
-            ) : null}
-            {writable && skillOrigin === "override" && onResetWorkflow ? (
-              <ActionButton
-                label={t("workflow.resetFlowBtn")}
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onPress={onResetWorkflow}
-                colors={colors}
-              />
-            ) : null}
-          </View>
-        </>
+        <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>
+          {[effectiveSummary, stage.count && `${t("workflow.nodeCountLabel")} · ${stage.count}`].filter(Boolean).join("\n")}
+        </Text>
       )}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        {onOpenEditSkill ? (
+          <ActionButton
+            label={t("workflow.editSkillMdBtn")}
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onPress={onOpenEditSkill}
+            colors={colors}
+          />
+        ) : null}
+        {writable && skillOrigin === "override" && onResetWorkflow ? (
+          <ActionButton
+            label={t("workflow.resetFlowBtn")}
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onPress={onResetWorkflow}
+            colors={colors}
+          />
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -711,12 +632,8 @@ export function WorkflowNodeInspector(props: WorkflowNodeInspectorProps) {
     hostModels = [],
     writable,
     busy,
-    syncableTargetsCount,
     nodeDraft,
-    onOpenNodeDraft,
     onPatchNodeDraft,
-    onCloseNodeDraft,
-    onSaveNodeDraft,
     onResetWorkflow,
     onOpenEditSkill,
     onOpenEditRole,
@@ -729,11 +646,8 @@ export function WorkflowNodeInspector(props: WorkflowNodeInspectorProps) {
   const stageName = pickWorkflowText(stage.name, locale);
   const roleName = role ? pickWorkflowText(role.name, locale) : stage.role;
   const roleWritable = Boolean(role?.writable);
-  const sharedStageCount = mode.stages.filter((s) => s.role === stage.role).length;
-  const isEditingThisStage = Boolean(
-    nodeDraft && nodeDraft.modeId === mode.id && nodeDraft.stageId === stage.id,
-  );
-
+  const modes = kit?.skillWorkflows?.[props.skillName]?.modes ?? [mode];
+  const sharedStageCount = modes.flatMap((m) => m.stages).filter((s) => s.role === stage.role).length;
   return (
     <View
       testID="workflow-node-inspector"
@@ -777,6 +691,21 @@ export function WorkflowNodeInspector(props: WorkflowNodeInspectorProps) {
         ) : null}
       </View>
 
+      <NodePropertiesEditor
+        stage={stage}
+        role={role}
+        skillOrigin={skillOrigin}
+        writable={writable}
+        busy={busy}
+        nodeDraft={nodeDraft}
+        onPatchNodeDraft={onPatchNodeDraft}
+        onResetWorkflow={onResetWorkflow}
+        onOpenEditSkill={onOpenEditSkill}
+        locale={locale}
+        colors={colors}
+        t={t}
+      />
+
       {skillEnabled && kit?.roleRoutes && reorder && fleetCatalog && isWorkflowRouteRole(stage.role) ? (
         <CandidateQuickList
           dutyRole={stage.role}
@@ -788,32 +717,14 @@ export function WorkflowNodeInspector(props: WorkflowNodeInspectorProps) {
           sharedStageCount={sharedStageCount}
           writable={writable}
           busy={busy}
-          syncableTargetsCount={syncableTargetsCount}
           onOpenEditRole={onOpenEditRole}
+          savedId={props.savedId}
+          blockedId={props.blockedId}
           compact={compact}
           colors={colors}
           t={t}
         />
       ) : null}
-
-      <NodePropertiesEditor
-        stage={stage}
-        role={role}
-        skillOrigin={skillOrigin}
-        writable={writable}
-        busy={busy}
-        nodeDraft={nodeDraft}
-        isEditingThisStage={isEditingThisStage}
-        onOpenNodeDraft={onOpenNodeDraft}
-        onPatchNodeDraft={onPatchNodeDraft}
-        onCloseNodeDraft={onCloseNodeDraft}
-        onSaveNodeDraft={onSaveNodeDraft}
-        onResetWorkflow={onResetWorkflow}
-        onOpenEditSkill={onOpenEditSkill}
-        locale={locale}
-        colors={colors}
-        t={t}
-      />
     </View>
   );
 }

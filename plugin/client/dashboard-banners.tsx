@@ -1,9 +1,9 @@
 import { Text, View } from "react-native";
 import type { DashboardPageProps } from "./dashboard-layout.tsx";
 import { ActionButton, InlineBanner } from "./ui-primitives.tsx";
-import type { WorkspaceNav } from "./workspace-nav-rail.tsx";
+import type { Destination } from "./dashboard-transition.ts";
 
-export function PendingNavigationBanner(page: DashboardPageProps & { pendingNav: WorkspaceNav }) {
+export function PendingNavigationBanner(page: DashboardPageProps & { pendingNav: Destination }) {
   const { pendingNav } = page;
   const {
     t,
@@ -21,32 +21,36 @@ export function PendingNavigationBanner(page: DashboardPageProps & { pendingNav:
     setSkillDirty,
     setMcpDirty,
     setPolicySettingsDirty,
-    setActiveNav,
   } = page.workspace;
   const { roleReorder, setUpstreamDirty } = page.kitData;
-  const { closeDeviceDetail } = page.commands;
+  const { closeDeviceDetail, transition } = page.commands;
+  const { flow } = page.kitData.hiddenRestore;
+  const leavingFlow = page.workspace.activeNav === "skills" && flow.count > 0;
+  const loadingLatest = typeof pendingNav !== "string" && pendingNav.kind === "latest";
   return (
     <InlineBanner
       tone="warning"
-      message={t("nav.dirtySwitchBanner")}
+      message={leavingFlow
+        ? t(loadingLatest ? "flow.overwrite" : "flow.leave", { count: flow.count })
+        : t("nav.dirtySwitchBanner")}
       colors={colors}
       actions={
         <>
           <ActionButton
-            label={t("nav.stayHere")}
+            label={t(leavingFlow ? "flow.goBack" : "nav.stayHere")}
             variant="secondary"
             size="sm"
-            onPress={() => setPendingNav(null)}
+            onPress={transition.back}
             colors={colors}
           />
           <ActionButton
-            label={t("nav.discardAndSwitch")}
-            testActionLabel={t("nav.dirtySwitchConfirmA11y")}
+            label={t(leavingFlow ? "flow.discardLeave" : "nav.discardAndSwitch")}
+            testActionLabel={t(leavingFlow ? "flow.discardLeave" : "nav.dirtySwitchConfirmA11y")}
             variant="primary"
             size="sm"
-            disabled={publishBusy || policy.saving}
+            disabled={publishBusy || policy.saving || flow.running}
             onPress={() => {
-              if (fleet.publishInFlightRef.current || policy.saving) {
+              if (fleet.publishInFlightRef.current || policy.saving || flow.running) {
                 toast.error(t("nav.busySwitchError"));
                 return;
               }
@@ -54,7 +58,8 @@ export function PendingNavigationBanner(page: DashboardPageProps & { pendingNav:
               setPendingNav(null);
               if (roleEditor.open) setRoleEditor({ open: false });
               setRoleDirty(false);
-              if (roleReorder.active) roleReorder.cancel();
+              if (leavingFlow) flow.clear();
+              if (roleReorder.orderModeActive) roleReorder.cancel();
               if (skillEditor.open) setSkillEditor({ open: false, originalName: null });
               setSkillDirty(false);
               if (fleet.managedHost) {
@@ -65,7 +70,7 @@ export function PendingNavigationBanner(page: DashboardPageProps & { pendingNav:
               setMcpDirty(false);
               setUpstreamDirty(false);
               setPolicySettingsDirty(false);
-              setActiveNav(next);
+              transition.perform(next);
             }}
             colors={colors}
           />

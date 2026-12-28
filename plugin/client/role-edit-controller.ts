@@ -34,6 +34,7 @@ const emptyCatalog = { providers: [], modelsByProvider: {} };
 
 export function useRoleDraft({
   trialLocale,
+  intent,
   kit,
   roleId,
   fleetCatalog = emptyCatalog,
@@ -97,7 +98,13 @@ export function useRoleDraft({
   });
   const [modelRefresh, setModelRefresh] = useState<Record<string, CatalogRefreshState>>({});
   const [formError, setFormError] = useState<string | null>(null);
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [options, setOptions] = useState<{ advanced: boolean; personal?: boolean; initial: KitProfile }>(
+    () => ({ advanced: false, initial: roleForm }),
+  );
+  const personal = options.personal ?? (intent ? intent === "personal" : Boolean(
+    (existingRole ?? initialDraft)?.systemPrompt?.trim(),
+  ));
+  const missing = missingRoleFields(roleForm, personal, t);
   const [confirmAction, setConfirmAction] = useState<RoleConfirmAction>(null);
   const [pendingLeave, setPendingLeave] = useState<PendingLeaveAction | null>(null);
 
@@ -124,13 +131,29 @@ export function useRoleDraft({
     pendingLeave,
     setFormError,
     setConfirmAction,
-    setShowAdvanced,
-    showAdvanced,
+    initialForm: options.initial,
+    showAdvanced: options.advanced,
+    toggleAdvanced: () => setOptions((old) => ({ ...old, advanced: !old.advanced })),
+    personal,
+    missing,
+    changeKind: (next?: boolean) => {
+      setOptions((old) => ({ ...old, personal: next }));
+      if (next === false) setRoleForm((old) => ({ ...old, systemPrompt: "" }));
+      setFormError(null);
+    },
     confirmAction,
     trialLocaleOptions,
     effectiveTrialLocale,
     formError,
   };
+}
+
+function missingRoleFields(form: KitProfile, personal: boolean, t: ReturnType<typeof useFleetTranslation>["t"]) {
+  const fields = [];
+  if (!form.name?.trim()) fields.push(t(personal ? "flow.summonName" : "roleEdit.nameSection"));
+  if (personal && !form.systemPrompt?.trim()) fields.push(t("roleEdit.descriptionSection"));
+  if (!form.provider?.trim() || !form.model?.trim()) fields.push(t("roleEdit.defaultConfigSection"));
+  return fields.length ? t("flow.missing", { fields: fields.join(t("common.listSeparator")) }) : "";
 }
 
 function hasInspectedRoleHost(
@@ -258,6 +281,7 @@ export function useRoleNavigation(
     t,
     existingRole,
     roleForm,
+    initialForm,
     stableFallbackIdRef,
     isCreate,
     publish,
@@ -286,12 +310,12 @@ export function useRoleNavigation(
   const sharedDirty = useMemo(() => {
     if (isCreate) {
       return Boolean(
-        String(roleForm.name ?? "").trim() || String(roleForm.systemPrompt ?? "").trim(),
+        roleForm.name.trim() || roleForm.systemPrompt?.trim() || !areRolesEqual(initialForm, roleForm),
       );
     }
     if (!existingRole) return false;
     return !areRolesEqual(existingRole, { ...roleForm, id: existingRole.id });
-  }, [isCreate, existingRole, roleForm]);
+  }, [isCreate, existingRole, roleForm, initialForm]);
 
   const dirtyHostServerIds = useMemo(() => {
     if (isCreate || !existingRole) return [];
@@ -488,6 +512,7 @@ export function createRoleCommands(sources: {
   const { hostDrafts } = sources.hosts;
   const buildValidatedNormalizedRole = createRoleValidation({
     kit,
+    missing: sources.draft.missing,
     roleForm,
     effectiveRoleId,
     existingRole,
@@ -507,7 +532,7 @@ export function createRoleCommands(sources: {
     isCreate,
     sharedDirty,
     dirtyHostServerIds,
-    onClose,
+    onClose: sources.props.onSaved ?? onClose,
     writable,
     resolvedReadOnlyMsg,
     t,
@@ -570,20 +595,14 @@ export function createRoleCommands(sources: {
 }
 
 export function getRoleSaveOptions(
-  { isCreate, roleForm, t, existingRole }: ReturnType<typeof useRoleDraft>,
+  { isCreate, personal, missing, t, existingRole }: ReturnType<typeof useRoleDraft>,
   { sharedDirty, dirtyHostServerIds }: ReturnType<typeof useRoleNavigation>,
-  { writable, compact, canvasWidth, initialDraft }: RoleEditViewProps,
-  { modelValue, isUpstreamRole, syncableHosts, managedHosts }: ReturnType<typeof useRoleDetails>,
+  { writable, compact, canvasWidth, returnTo }: RoleEditViewProps,
+  { isUpstreamRole, syncableHosts, managedHosts }: ReturnType<typeof useRoleDetails>,
 ) {
   const onlyHostOverridesDirty = !isCreate && !sharedDirty && dirtyHostServerIds.length > 0;
   const bothDirty = !isCreate && sharedDirty && dirtyHostServerIds.length > 0;
-  const canSubmit = isCreate
-    ? writable &&
-      Boolean(String(roleForm.name ?? "").trim()) &&
-      Boolean(modelValue.provider.trim()) &&
-      Boolean(modelValue.model.trim())
-    : (sharedDirty && writable) || dirtyHostServerIds.length > 0;
-
+  const canSubmit = !missing && (writable && (isCreate || sharedDirty) || dirtyHostServerIds.length > 0);
   const isSavingAsOverride = isUpstreamRole && sharedDirty;
   const combinedSyncTargetCount = new Set([
     ...syncableHosts.map((m) => m.host.serverId),
@@ -591,29 +610,23 @@ export function getRoleSaveOptions(
   ]).size;
   const primaryLabel = onlyHostOverridesDirty
     ? t("roleEdit.applyToDevices", { count: dirtyHostServerIds.length })
-    : isSavingAsOverride
+    : isSavingAsOverride && !returnTo
       ? combinedSyncTargetCount > 0
         ? t("roleEdit.saveAsOverrideAndSync", { count: combinedSyncTargetCount })
         : t("roleEdit.saveAsOverride")
-      : syncableHosts.length > 0 || dirtyHostServerIds.length > 0
-        ? syncableHosts.length > 0 && !bothDirty
-          ? t("roleEdit.saveAndSync", { count: syncableHosts.length })
-          : t("roleEdit.saveAndSyncPlain")
-        : t("roleEdit.saveOnly");
+      : combinedSyncTargetCount
+        ? t("flow.saveSync", { count: combinedSyncTargetCount })
+        : t("common.save");
 
   const showSaveRepoOnlyBtn =
-    (isCreate || (sharedDirty && !bothDirty)) && writable && syncableHosts.length > 0;
-
-  const { hasHostsSection, useTwoCol, contentMaxWidth, hPad, pageTitle } = getRolePageLayout({
-    compact,
-    canvasWidth,
-    initialDraft,
-    isCreate,
-    existingRole,
-    managedHosts,
-    t,
-    roleForm,
-  });
+    !isCreate && !returnTo && sharedDirty && !bothDirty && writable && syncableHosts.length > 0;
+  const pageTitle = personal
+    ? t(isCreate ? "flow.newPersonal" : "flow.editPersonal")
+    : t(isCreate ? "flow.newPreset" : "flow.editPreset");
+  const hasHostsSection = !isCreate && Boolean(existingRole) && managedHosts.length > 0;
+  const useTwoCol = !compact && hasHostsSection && (!canvasWidth || canvasWidth >= 860);
+  const contentMaxWidth = useTwoCol ? 1280 : 920;
+  const hPad = compact ? 14 : 28;
   return {
     hasHostsSection,
     hPad,
@@ -626,31 +639,4 @@ export function getRoleSaveOptions(
     pageTitle,
     useTwoCol,
   };
-}
-
-function getRolePageLayout({
-  compact,
-  canvasWidth,
-  initialDraft,
-  isCreate,
-  existingRole,
-  managedHosts,
-  t,
-  roleForm,
-}: Pick<RoleEditViewProps, "compact" | "canvasWidth" | "initialDraft"> &
-  Pick<ReturnType<typeof useRoleDraft>, "isCreate" | "existingRole" | "roleForm" | "t"> &
-  Pick<ReturnType<typeof useRoleDetails>, "managedHosts">) {
-  const hasHostsSection = !isCreate && Boolean(existingRole) && managedHosts.length > 0;
-  const useTwoCol =
-    !compact &&
-    hasHostsSection &&
-    (canvasWidth === undefined || canvasWidth === 0 || canvasWidth >= 860);
-  const contentMaxWidth = useTwoCol ? 1280 : 920;
-  const hPad = compact ? 14 : 28;
-  const pageTitle = isCreate
-    ? initialDraft
-      ? t("roleEdit.duplicateTitle")
-      : t("roleEdit.addTitle")
-    : existingRole?.name || String(roleForm.name ?? "").trim() || t("roleEdit.editFallbackTitle");
-  return { hasHostsSection, useTwoCol, contentMaxWidth, hPad, pageTitle };
 }

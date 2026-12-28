@@ -1,3 +1,4 @@
+import { flowRoleInfo } from "./dashboard-transition.ts";
 import type { DashboardPageProps } from "./dashboard-layout.tsx";
 import type { RoleEditorState } from "./dashboard.tsx";
 import { DeviceManageBody } from "./device-manage-view.tsx";
@@ -9,6 +10,9 @@ export function DashboardRoleDetail(
   page: DashboardPageProps & { roleEditor: Extract<RoleEditorState, { open: true }> },
 ) {
   const { roleEditor } = page;
+  const returnTo = roleEditor.mode === "edit" && roleEditor.returnTo?.sourceEpoch === page.workspace.sourceEpoch
+    ? roleEditor.returnTo : undefined;
+  const roleId = roleEditor.mode === "edit" ? roleEditor.roleId : null;
   const {
     fleet,
     rpc,
@@ -38,7 +42,10 @@ export function DashboardRoleDetail(
     <RoleEditBody
       key={roleEditor.mode === "edit" ? roleEditor.roleId : roleEditor.instanceKey}
       open
-      roleId={roleEditor.mode === "edit" ? roleEditor.roleId : null}
+      roleId={roleId}
+      intent={roleEditor.mode === "create" ? roleEditor.intent : undefined}
+      returnTo={returnTo}
+      {...(returnTo && roleId ? flowRoleInfo(returnTo, roleId, page.kitData, page.workspace) : {})}
       initialDraft={roleEditor.mode === "create" ? roleEditor.initialDraft : undefined}
       kit={kitStore.kit}
       writable={kitStore.writable}
@@ -53,7 +60,14 @@ export function DashboardRoleDetail(
       canvasWidth={canvasWidth}
       colors={colors}
       closeHandlerRef={roleCloseHandlerRef}
-      onClose={closeRoleDetail}
+      onClose={() => {
+        if (returnTo) page.kitData.hiddenRestore.flow.returnFromRole(returnTo);
+        closeRoleDetail();
+      }}
+      onSaved={() => {
+        if (returnTo && roleId) page.kitData.hiddenRestore.flow.returnFromRole(returnTo, roleId);
+        closeRoleDetail();
+      }}
       onSwitchRole={(nextRoleId) => {
         setRoleDirty(false);
         setPendingNav(null);
@@ -62,6 +76,7 @@ export function DashboardRoleDetail(
       onDuplicateRole={openDuplicateRole}
       onConnectPrivateRepo={openConnectPrivateRepo}
       onOpenDeviceManage={(serverId) => {
+        if (returnTo) return page.commands.transition.request({ kind: "device", serverId });
         setRoleEditor({ open: false });
         setRoleDirty(false);
         setPendingNav(null);

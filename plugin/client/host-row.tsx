@@ -12,7 +12,6 @@ import {
 import {
   createStaticTranslator,
   localizeServerMessage,
-  useFleetTranslation,
   type TranslateFn,
 } from "./i18n.ts";
 import {
@@ -27,6 +26,8 @@ const defaultZhTranslator = createStaticTranslator("zh-CN");
 export type HostManageTab = "models" | "manage";
 
 export interface HostRowProps {
+  t: TranslateFn;
+  locale: string;
   model: HostViewModel;
   index: number;
   obsSettled?: boolean;
@@ -171,7 +172,7 @@ export function deriveHostStatusPresentation(
 }
 
 export function HostRow(props: HostRowProps) {
-  const { t, locale } = useFleetTranslation();
+  const { t, locale } = props;
   const {
     model,
     index,

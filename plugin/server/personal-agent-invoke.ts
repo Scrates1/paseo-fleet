@@ -103,6 +103,18 @@ function clipMiddle(text: string, maxChars: number): string {
   return `${trimmed.slice(0, maxChars - 1)}…`;
 }
 
+async function verifiedParent(paseo: PaseoApi, input: PersonalAgentInvokeInput) {
+  if (!input.parentAgentId) return undefined;
+  try {
+    const snapshot = await paseo.agents.ref(input.parentAgentId).refresh();
+    const agent = snapshot?.agent;
+    if (agent?.workspaceId === input.workspaceId && agent.id === input.parentAgentId) return agent.id;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 async function collectParentContextDigest(paseo: PaseoApi, parentAgentId: string): Promise<string> {
   try {
     const timeline = paseo?.agents?.ref(parentAgentId)?.timeline;
@@ -207,16 +219,17 @@ export class PersonalAgentInvoker {
       };
     }
 
-    const shouldDelegate = input.mode === "delegate" && Boolean(input.parentAgentId);
+    const parentAgentId = await verifiedParent(paseo, input);
+    const shouldDelegate = input.mode === "delegate" && Boolean(parentAgentId);
     const contextDigest =
-      shouldDelegate && input.includeRecentContext && input.parentAgentId
-        ? await collectParentContextDigest(paseo, input.parentAgentId)
+      input.includeRecentContext !== false && parentAgentId
+        ? await collectParentContextDigest(paseo, parentAgentId)
         : "";
     const prompt = buildPersonalAgentPrompt(input.task, contextDigest);
 
     try {
       const child = await paseo.workspaces.ref(input.workspaceId).agents.create({
-        ...(shouldDelegate && input.parentAgentId ? { parent: input.parentAgentId } : {}),
+        ...(shouldDelegate && parentAgentId ? { parent: parentAgentId } : {}),
         title: summarizeTaskTitle(matched.name, input.task),
         config: {
           provider: formatProviderSpec(matched.provider, matched.model),
@@ -228,8 +241,8 @@ export class PersonalAgentInvoker {
         prompt,
       });
 
-      if (shouldDelegate && input.parentAgentId) {
-        this.startCompletionRelay(paseo, child, input.parentAgentId, matched.name);
+      if (shouldDelegate && parentAgentId) {
+        this.startCompletionRelay(paseo, child, parentAgentId, matched.name);
       }
 
       return {

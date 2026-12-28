@@ -66,6 +66,7 @@ export interface RolePriorityController {
   cancelInline: () => void;
   confirmInline: () => boolean;
   change: (action: PriorityAction) => void;
+  restore: (snapshot: Pick<RolePriorityController, "draft" | "inlineEditor" | "selectedRole">) => void;
   close: () => void;
 }
 
@@ -324,6 +325,11 @@ export function useRolePriority(options: UseRolePriorityOptions): RolePriorityCo
     cancelInline: () => setInlineEditor(null),
     confirmInline,
     change,
+    restore: (snapshot) => {
+      setDraft(snapshot.draft);
+      setInlineEditor(snapshot.inlineEditor);
+      setSelectedRole(snapshot.selectedRole);
+    },
     close: () => {
       setDraft(null);
       setInlineEditor(null);

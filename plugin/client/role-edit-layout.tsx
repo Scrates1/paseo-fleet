@@ -41,6 +41,7 @@ export function renderRoleSections(sources: RoleEditorInputs) {
             variant="secondary"
             size="sm"
             onPress={() => {
+              sources.draft.changeKind();
               setRoleForm({ ...existingRole });
               setFormError(null);
             }}
@@ -59,7 +60,7 @@ export function renderRoleSections(sources: RoleEditorInputs) {
 
   const descriptionAndAdvancedFields = <RoleAdvancedFields {...sources} existingRole={existingRole} />;
 
-  const headerRight = !publish.isActive ? (
+  const headerRight = !publish.isActive && !sources.props.returnTo ? (
     <RoleHeaderActions {...sources} existingRole={existingRole} />
   ) : undefined;
 

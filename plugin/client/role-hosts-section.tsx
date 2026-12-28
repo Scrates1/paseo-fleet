@@ -10,7 +10,7 @@ import {
 } from "../shared/remote-ops.ts";
 import { clearCatalogRefresh, OtherDevicesModelsHint, type HostCatalogProps } from "./model-catalog-hints.tsx";
 import type { HostViewModel } from "./fleet-model.ts";
-import { useFleetTranslation, type TranslateFn } from "./i18n.ts";
+import { type TranslateFn } from "./i18n.ts";
 import { isModelConfigAvailableOnHost, type KitProfile } from "./kit-model.ts";
 import {
   ModelConfigForm,
@@ -294,6 +294,7 @@ function initialCustomConfig(
 }
 
 export interface RoleHostsSectionProps extends HostCatalogProps {
+  t: TranslateFn;
   existingRole: KitProfile;
   modelValue: ModelConfigValue;
   defaultConfigChanged: boolean;
@@ -324,6 +325,7 @@ export interface RoleHostsSectionProps extends HostCatalogProps {
  * Surfaces live default-change impact, incompatible-host warnings, and offline auto-sync reassurance.
  */
 export function RoleHostsSection({
+  t,
   fleetCatalog,
   onRefreshHostModels,
   refresh,
@@ -348,7 +350,6 @@ export function RoleHostsSection({
   onAutoFillOthersAndApply,
   onOpenDeviceManage,
 }: RoleHostsSectionProps) {
-  const { t } = useFleetTranslation();
   const hostCatalogsById = new Map<string, ReturnType<typeof buildHostProviderCatalog>>();
   for (const m of managedHosts) {
     hostCatalogsById.set(m.host.serverId, buildHostProviderCatalog(m.live, t));

@@ -143,34 +143,21 @@ export interface AmpersandTriggerMatch {
   query: string;
 }
 
-const TRAILING_AMPERSAND_RE = /(?:^|\s)&(?!&)([^\s&]*)$/;
-
 export function findActiveAmpersandTrigger(text: string): AmpersandTriggerMatch | null {
-  if (!text) return null;
-  const match = TRAILING_AMPERSAND_RE.exec(text);
-  if (!match) return null;
-  const query = match[1] ?? "";
-  const ampOffset = text.length - query.length - 1;
-  if (ampOffset < 0 || text[ampOffset] !== "&") return null;
-  if (ampOffset > 0 && text[ampOffset - 1] === "&") return null;
-  return {
-    start: ampOffset,
-    end: text.length,
-    query,
-  };
+  const match = /^\s*&([^\s&]*)$/.exec(text);
+  return match ? { start: text.indexOf("&"), end: text.length, query: match[1] } : null;
 }
 
-export function applyAmpersandMentionReplacement(
-  text: string,
-  agentName: string,
-  trigger: AmpersandTriggerMatch | null,
-): string {
-  const formatted = /\s/.test(agentName) ? `&「${agentName}」 ` : `&${agentName} `;
-  if (trigger) {
-    return `${text.slice(0, trigger.start)}${formatted}`;
-  }
-  const trimmedEnd = text.replace(/\s+$/, "");
-  return trimmedEnd ? `${trimmedEnd} ${formatted}` : formatted;
+export function formatSummonName(name: string): string {
+  return /\s/.test(name) ? `&「${name}」` : `&${name}`;
+}
+
+export function composeAgentCommand(text: string, name: string, newChat: boolean): string {
+  const prefix = newChat ? "/agent --new " : "/agent ";
+  const task = findActiveAmpersandTrigger(text)
+    ? ""
+    : text.replace(/^\s*\/agent(?:-new)?(?:\s+--(?:new|no-context))*\s+&(?:「[^」]+」|"[^"]+"|'[^']+'|\S+)\s*/i, "");
+  return prefix + formatSummonName(name) + " " + task;
 }
 
 export function parseSlashAgentCommand(rawArgs: string): ParsedSlashAgentCommand {

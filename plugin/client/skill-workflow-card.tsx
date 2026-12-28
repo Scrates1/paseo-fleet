@@ -30,7 +30,10 @@ import {
   type WorkflowNodeBox,
 } from "./skill-workflow-layout.ts";
 import { CompactSwitch, QuietTag } from "./ui-primitives.tsx";
-import type { HiddenUpstreamController, WorkflowNodeDraft } from "./use-hidden-upstream.ts";
+import type { HiddenUpstreamController } from "./use-hidden-upstream.ts";
+import { candidateKey, type WorkflowController } from "./workflow-controller.ts";
+import { applyNodeDrafts, createNodeDraft, nodeKey, type WorkflowLocation } from "./workflow-node-draft.ts";
+import { WorkflowSaveBar } from "./workflow-save-bar.tsx";
 import type { RoleReorderController } from "./use-role-reorder.ts";
 
 export interface SkillWorkflowCardProps {
@@ -49,14 +52,10 @@ export interface SkillWorkflowCardProps {
   onSelectMode?: (modeId: string) => void;
   selectedStageId?: string;
   onSelectStage?: (stageId: string) => void;
-  nodeDraft?: WorkflowNodeDraft;
-  onOpenNodeDraft?: (modeId: string, stageId: string) => void;
-  onPatchNodeDraft?: (patch: Partial<WorkflowNodeDraft>) => void;
-  onCloseNodeDraft?: () => void;
-  onSaveNodeDraft?: () => void;
+  flow?: WorkflowController;
   onResetWorkflow?: () => void;
   onOpenEditSkill?: () => void;
-  onOpenEditRole?: (roleId: string) => void;
+  onOpenEditRole?: (roleId: string, location: WorkflowLocation) => void;
   onToggleSkill?: (nextEnabled: boolean) => void;
   toggleDisabled?: boolean;
   onSelectDuty?: (role: RouteRole) => void;
@@ -106,6 +105,7 @@ function resolveStageModelBadge(options: {
 }
 
 function ModeSelector(props: {
+  dirtyModes: Set<string>;
   modes: readonly SkillWorkflowMode[];
   activeMode: SkillWorkflowMode;
   locale: UpstreamLocale;
@@ -143,6 +143,7 @@ function ModeSelector(props: {
               }}
             >
               {label}
+              {props.dirtyModes.has(mode.id) && <Text style={{ color: colors.statusWarning }}> ●</Text>}
             </Text>
           </Pressable>
         );
@@ -152,6 +153,7 @@ function ModeSelector(props: {
 }
 
 function WorkflowStageNode(props: {
+  dirty: boolean;
   box: WorkflowNodeBox;
   role: SkillWorkflowRole | undefined;
   badge: ResolvedPrimaryBadge | null;
@@ -205,6 +207,9 @@ function WorkflowStageNode(props: {
         justifyContent: "space-between",
       }}
     >
+      {props.dirty && (
+        <Text style={{ position: "absolute", top: 1, right: 4, fontSize: 10, color: colors.statusWarning }}>●</Text>
+      )}
       <View
         pointerEvents="none"
         style={{
@@ -309,37 +314,18 @@ export function buildWorkflowStudioBindings(options: {
   reorder?: RoleReorderController;
   onOpenEditSkill?: (skillName: string) => void;
 }) {
-  const { skillName, workflow, skillEnabled, locale, hiddenRestore, reorder, onOpenEditSkill } = options;
+  const { skillName, skillEnabled, hiddenRestore, onOpenEditSkill } = options;
+  const flow = hiddenRestore?.flow;
   return {
-    selectedModeId: hiddenRestore?.workflowModes?.[skillName],
-    onSelectMode: hiddenRestore
-      ? (modeId: string) => hiddenRestore.setWorkflowMode(skillName, modeId)
-      : undefined,
-    selectedStageId: hiddenRestore?.workflowStages?.[skillName],
-    onSelectStage: hiddenRestore
-      ? (stageId: string) => hiddenRestore.setWorkflowStage(skillName, stageId)
-      : undefined,
-    nodeDraft: hiddenRestore?.workflowNodeDrafts?.[skillName],
-    onOpenNodeDraft: hiddenRestore
-      ? (modeId: string, stageId: string) =>
-          hiddenRestore.openWorkflowNodeDraft(skillName, workflow, modeId, stageId, locale)
-      : undefined,
-    onPatchNodeDraft: hiddenRestore
-      ? (patch: Partial<WorkflowNodeDraft>) => hiddenRestore.patchWorkflowNodeDraft(skillName, patch)
-      : undefined,
-    onCloseNodeDraft: hiddenRestore
-      ? () => hiddenRestore.closeWorkflowNodeDraft(skillName)
-      : undefined,
-    onSaveNodeDraft: hiddenRestore
-      ? () => void hiddenRestore.saveWorkflowNodeDraft(skillName, workflow, skillEnabled, locale)
-      : undefined,
-    onResetWorkflow: hiddenRestore
+    flow,
+    selectedModeId: flow?.ui.modes[skillName],
+    onSelectMode: (modeId: string) => flow?.setMode(skillName, modeId),
+    selectedStageId: flow?.ui.stages[skillName],
+    onSelectStage: (stageId: string) => flow?.setStage(skillName, stageId),
+    onResetWorkflow: hiddenRestore && !flow?.count
       ? () => void hiddenRestore.resetWorkflowOverride(skillName, skillEnabled)
       : undefined,
     onOpenEditSkill: onOpenEditSkill ? () => onOpenEditSkill(skillName) : undefined,
-    onSelectDuty: reorder?.priority
-      ? (duty: RouteRole) => reorder.priority.selectRole(duty)
-      : undefined,
   };
 }
 
@@ -400,6 +386,7 @@ function WorkflowCardHeader(props: {
 }
 
 function WorkflowDagCanvas(props: {
+  dirtyStages: Set<string>;
   skillName: string;
   activeMode: SkillWorkflowMode;
   activeStageId: string;
@@ -476,6 +463,7 @@ function WorkflowDagCanvas(props: {
             <WorkflowStageNode
               key={`${activeMode.id}:${box.stage.id}`}
               box={box}
+              dirty={props.dirtyStages.has(box.stage.id)}
               role={rolesById.get(box.stage.role)}
               badge={resolveStageModelBadge({
                 roleId: box.stage.role,
@@ -507,7 +495,7 @@ function WorkflowDagCanvas(props: {
 export function SkillWorkflowCard(props: SkillWorkflowCardProps) {
   const {
     skillName,
-    workflow,
+    workflow: original,
     skillEnabled,
     skillOrigin,
     kit,
@@ -516,16 +504,11 @@ export function SkillWorkflowCard(props: SkillWorkflowCardProps) {
     hostModels,
     writable = false,
     busy = false,
-    syncableTargetsCount = 0,
     selectedModeId,
     onSelectMode,
     selectedStageId,
     onSelectStage,
-    nodeDraft,
-    onOpenNodeDraft,
-    onPatchNodeDraft,
-    onCloseNodeDraft,
-    onSaveNodeDraft,
+    flow,
     onResetWorkflow,
     onOpenEditSkill,
     onOpenEditRole,
@@ -539,6 +522,9 @@ export function SkillWorkflowCard(props: SkillWorkflowCardProps) {
     t,
   } = props;
 
+  const report = flow?.summary(skillName);
+  const drafts = report?.drafts ?? [];
+  const workflow = applyNodeDrafts(original, drafts);
   const preferredModeId = selectedModeId ?? workflow.defaultMode;
   const activeMode =
     workflow.modes.find((m) => m.id === preferredModeId) ?? workflow.modes[0];
@@ -550,6 +536,23 @@ export function SkillWorkflowCard(props: SkillWorkflowCardProps) {
   );
   const rolesById = new Map(workflow.roles.map((r) => [r.id, r]));
 
+  const location = { skillName, modeId: activeMode.id, stageId: activeStage.id };
+  const seed = createNodeDraft(location, original, locale);
+  const draft = flow?.ui.nodeDrafts[nodeKey(location)] ?? seed;
+  const changed = [...drafts, ...(report?.affected ?? [])];
+  const dirtyModes = new Set(changed.map((d) => d.modeId));
+  const dirtyStages = new Set(changed.filter((d) => d.modeId === activeMode.id).map((d) => d.stageId));
+  const bound = flow && reorder ? { ...reorder, priority: flow.atNode(reorder.priority, location) } : reorder;
+  const candidateId = (key?: string) => key && reorder?.priority.effectiveProfiles.find(
+    (p) => candidateKey(location, p.id) === key,
+  )?.id;
+  const editRole = (id: string) => {
+    if (reorder?.priority.hasDraftChanges || reorder?.priority.inlineDirty) {
+      flow?.block(location, id);
+      return;
+    }
+    onOpenEditRole?.(id, location);
+  };
   const layout = computeWorkflowDagLayout(activeMode, compact);
   const connectorSvg = buildWorkflowConnectorSvg({
     layout,
@@ -561,6 +564,8 @@ export function SkillWorkflowCard(props: SkillWorkflowCardProps) {
   return (
     <View
       testID={`skill-workflow-card-${skillName}`}
+      ref={(view) => flow?.ui.viewport.card(skillName, view)}
+      onLayout={() => flow?.ui.viewport.reveal()}
       style={{
         borderRadius: 10,
         backgroundColor: colors.surface1,
@@ -583,6 +588,7 @@ export function SkillWorkflowCard(props: SkillWorkflowCardProps) {
 
       <ModeSelector
         modes={workflow.modes}
+        dirtyModes={dirtyModes}
         activeMode={activeMode}
         locale={locale}
         colors={colors}
@@ -606,6 +612,7 @@ export function SkillWorkflowCard(props: SkillWorkflowCardProps) {
           skillName={skillName}
           activeMode={activeMode}
           activeStageId={activeStage.id}
+          dirtyStages={dirtyStages}
           layout={layout}
           connectorSvg={connectorSvg}
           rolesById={rolesById}
@@ -630,22 +637,18 @@ export function SkillWorkflowCard(props: SkillWorkflowCardProps) {
             stageNumber={activeStageIndex + 1}
             role={rolesById.get(activeStage.role)}
             kit={kit}
-            reorder={reorder}
+            reorder={bound}
             fleetCatalog={fleetCatalog}
             hostModels={hostModels}
             writable={writable}
             busy={busy}
-            syncableTargetsCount={syncableTargetsCount}
-            nodeDraft={nodeDraft}
-            onOpenNodeDraft={
-              onOpenNodeDraft ? () => onOpenNodeDraft(activeMode.id, activeStage.id) : undefined
-            }
-            onPatchNodeDraft={onPatchNodeDraft}
-            onCloseNodeDraft={onCloseNodeDraft}
-            onSaveNodeDraft={onSaveNodeDraft}
+            nodeDraft={{ ...draft, writable: Boolean(rolesById.get(activeStage.role)?.writable) }}
+            onPatchNodeDraft={(patch) => flow?.patch(seed, patch)}
+            savedId={candidateId(flow?.ui.saved?.key)}
+            blockedId={candidateId(flow?.ui.blocked?.key)}
             onResetWorkflow={onResetWorkflow}
             onOpenEditSkill={onOpenEditSkill}
-            onOpenEditRole={onOpenEditRole}
+            onOpenEditRole={onOpenEditRole ? editRole : undefined}
             locale={locale}
             compact={compact}
             colors={colors}
@@ -653,6 +656,10 @@ export function SkillWorkflowCard(props: SkillWorkflowCardProps) {
           />
         </View>
       </View>
+      {flow && (
+        <WorkflowSaveBar flow={flow} location={location} workflow={original} skillEnabled={skillEnabled}
+          writable={writable} colors={colors} t={t} />
+      )}
     </View>
   );
 }

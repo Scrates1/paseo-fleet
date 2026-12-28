@@ -354,9 +354,7 @@ export function PersonalAgentsSection(props: AgentToggleSectionProps) {
 /** Stateless Base Model Presets section with 1-click enable/disable switches (0 hooks). */
 export function ModelPresetsSection(
   props: Omit<AgentToggleSectionProps, "onOpenCreatePersonalAgent" | "onImportProfile"> & {
-    onOpenCreatePreset?: () => void;
-    onEnterReorder?: () => void;
-    canReorder?: boolean;
+    onOpenCreatePreset: () => void;
   },
 ) {
   const {
@@ -372,8 +370,6 @@ export function ModelPresetsSection(
     onDuplicateRole,
     onToggleProfile,
     onOpenCreatePreset,
-    onEnterReorder,
-    canReorder,
   } = props;
   const { presets } = collectUnifiedProfiles(kit, activeProfiles);
 
@@ -395,32 +391,17 @@ export function ModelPresetsSection(
             {t("personalAgents.presetsSubtitle")}
           </Text>
         </View>
-        {writable ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {canReorder && onEnterReorder ? (
-              <ActionButton
-                label={t("roles.reorderRoles")}
-                testActionLabel={t("roles.reorderA11y")}
-                variant="secondary"
-                size="sm"
-                disabled={busy}
-                onPress={onEnterReorder}
-                colors={colors}
-              />
-            ) : null}
-            {onOpenCreatePreset ? (
-              <ActionButton
-                label={t("roles.addRoleBtn")}
-                testActionLabel={t("roles.addRoleA11y")}
-                variant="secondary"
-                size="sm"
-                disabled={busy || !kit}
-                onPress={onOpenCreatePreset}
-                colors={colors}
-              />
-            ) : null}
-          </View>
-        ) : null}
+        {writable && (
+          <ActionButton
+            label={t("roles.addRoleBtn")}
+            testActionLabel={t("roles.addRoleA11y")}
+            variant="secondary"
+            size="sm"
+            disabled={busy || !kit}
+            onPress={onOpenCreatePreset}
+            colors={colors}
+          />
+        )}
       </View>
 
       <ProfileSwitchList
@@ -434,7 +415,7 @@ export function ModelPresetsSection(
         compact={compact}
         colors={colors}
         t={t}
-        emptyText={t("roles.emptyListText")}
+        emptyText={t("roles.emptyPresets")}
         onOpenEditRole={onOpenEditRole}
         onDuplicateRole={onDuplicateRole}
         onToggleProfile={onToggleProfile}

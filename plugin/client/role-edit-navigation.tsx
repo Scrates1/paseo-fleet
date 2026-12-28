@@ -356,6 +356,9 @@ export function RoleFooter(inputs: RoleFooterProps) {
               colors={colors}
             />
           )}
+          {inputs.draft.missing ? (
+            <Text style={{ fontSize: 12, color: colors.statusDanger }}>{inputs.draft.missing}</Text>
+          ) : null}
           {(writable || dirtyHostServerIds.length > 0) && (
             <ActionButton
               label={primaryLabel}

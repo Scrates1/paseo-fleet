@@ -170,7 +170,7 @@ interface DeviceRoleToggleProps {
   colors: DeviceManageViewProps["colors"];
   rowSummaryLine: string;
   stateLabel: string;
-  stateTone: "accent" | "danger" | "warning" | "success";
+  stateTone: "accent" | "danger" | "warning" | "success" | "neutral";
 }
 
 function DeviceRoleToggle({

@@ -94,13 +94,15 @@ function describeRoleState(
   isBlocker: boolean,
   t: TranslateFn,
 ) {
-  const stateTone: "accent" | "danger" | "warning" | "success" = hasPending
+  const stateTone: "accent" | "danger" | "warning" | "success" | "neutral" = hasPending
     ? "accent"
     : isBlocker
       ? "danger"
-      : state === "adapted" || state === "drifted" || state === "missing"
-        ? "warning"
-        : "success";
+      : state === "skipped"
+        ? "neutral"
+        : state === "adapted" || state === "drifted" || state === "missing"
+          ? "warning"
+          : "success";
   const stateLabel = hasPending
     ? t("common.pendingApply")
     : isBlocker
@@ -109,7 +111,7 @@ function describeRoleState(
         ? t("deviceDetail.stateAdapted")
         : state === "drifted"
           ? t("deviceDetail.stateDrifted")
-          : state === "missing"
+          : state === "missing" || state === "skipped"
             ? t("deviceDetail.stateMissing")
             : t("deviceDetail.stateSynced");
   return { stateTone, stateLabel };

@@ -574,7 +574,44 @@ def call_cli(cli, home, *args):
         raise RuntimeError("Paseo returned non-JSON output; check CLI compatibility") from exc
 
 
-def check_runtime(cli, home, host, profiles):
+def _is_personal_agent_profile(profile):
+    return (
+        isinstance(profile, dict)
+        and profile.get("enabled") is not False
+        and isinstance(profile.get("systemPrompt"), str)
+        and bool(profile["systemPrompt"].strip())
+    )
+
+
+def _optional_preset_ids(bundle):
+    raw_profiles = bundle.get("profiles") if isinstance(bundle, dict) else None
+    if not isinstance(raw_profiles, list):
+        return frozenset()
+    active = [p for p in raw_profiles if isinstance(p, dict) and p.get("enabled") is not False]
+    if not any(_is_personal_agent_profile(p) for p in active):
+        return frozenset()
+    routed = set()
+    files = bundle.get("files") if isinstance(bundle.get("files"), dict) else {}
+    raw_routes = bundle.get("role_routes")
+    if raw_routes is None and isinstance(files.get(ROUTE_FILE), str):
+        try:
+            raw_routes = json.loads(files[ROUTE_FILE])
+        except ValueError:
+            raw_routes = None
+    if isinstance(raw_routes, dict) and isinstance(raw_routes.get("roles"), dict):
+        for ids in raw_routes["roles"].values():
+            if isinstance(ids, list):
+                routed.update(pid for pid in ids if isinstance(pid, str))
+    return frozenset(
+        p["id"]
+        for p in active
+        if isinstance(p.get("id"), str)
+        and not _is_personal_agent_profile(p)
+        and p["id"] not in routed
+    )
+
+
+def _check_runtime_and_filter(cli, home, host, profiles, *, optional_ids=frozenset()):
     status = call_cli(cli, home, "daemon", "status")
     if status.get("connectedDaemon") != "reachable":
         raise RuntimeError("Target daemon is not reachable")
@@ -593,18 +630,37 @@ def check_runtime(cli, home, host, profiles):
         and p.get("enabled") is not False
         and str(p.get("enabled", "")).lower() != "disabled"
     }
+    skipped_ids = set()
     for provider in sorted({p["provider"] for p in profiles}):
+        prov_profiles = [p for p in profiles if p["provider"] == provider]
         if provider not in available:
-            raise RuntimeError(f"Provider unavailable: {provider}")
+            if any(p["id"] not in optional_ids for p in prov_profiles):
+                raise RuntimeError(f"Provider unavailable: {provider}")
+            skipped_ids.update(p["id"] for p in prov_profiles)
+            continue
         models = {m["id"]: m for m in call_cli(cli, home, "provider", "models", provider)}
-        for profile in (p for p in profiles if p["provider"] == provider):
+        for profile in prov_profiles:
             model = models.get(profile["model"])
             if model is None:
+                if profile["id"] in optional_ids:
+                    skipped_ids.add(profile["id"])
+                    continue
                 raise RuntimeError(f"Model unavailable: {provider}/{profile['model']}")
             thinking = profile.get("thinkingOptionId")
             if thinking and thinking not in model.get("thinkingOptionIds", []):
+                if profile["id"] in optional_ids:
+                    skipped_ids.add(profile["id"])
+                    continue
                 raise RuntimeError(f"Thinking option unavailable for {profile['id']}: {thinking}")
-    return {"serverId": status.get("serverId"), "version": status.get("daemonVersion")}
+    kept = [p for p in profiles if p["id"] not in skipped_ids]
+    if profiles and not kept:
+        raise RuntimeError("No supported profiles available on target host")
+    return {"serverId": status.get("serverId"), "version": status.get("daemonVersion")}, kept
+
+
+def check_runtime(cli, home, host, profiles):
+    runtime, _ = _check_runtime_and_filter(cli, home, host, profiles)
+    return runtime
 
 
 def atomic_write(path, content, mode=None):
@@ -809,9 +865,13 @@ def load_config(home):
     return read_json(path)
 
 
-def plan_install(bundle, host):
+def _resolve_planned_profiles(bundle, host, profiles):
+    return effective_profiles(bundle, host) if profiles is None else copy.deepcopy(profiles)
+
+
+def plan_install(bundle, host, *, profiles=None):
     home = host_home(host)
-    profiles = effective_profiles(bundle, host)
+    profiles = _resolve_planned_profiles(bundle, host, profiles)
     if not isinstance(bundle.get("enable_paseo_tools"), bool):
         raise ValueError("enable_paseo_tools must be boolean")
     if not isinstance(bundle.get("files"), dict):
@@ -1086,11 +1146,17 @@ def install(bundle, host, apply=False):
     home = host_home(host)
     cli = get_cli(host)
     state = home / "shared-config"
+    raw_overrides = host.get("profile_overrides")
+    overridden_ids = set(raw_overrides) if isinstance(raw_overrides, dict) else set()
+    optional_ids = _optional_preset_ids(bundle) - overridden_ids
     if not apply:
         if (state / "pending.json").exists():
             return installation_status(host)
-        plan = plan_install(bundle, host)
-        runtime = check_runtime(cli, home, host, plan["profiles"])
+        profiles = effective_profiles(bundle, host)
+        runtime, supported = _check_runtime_and_filter(
+            cli, home, host, profiles, optional_ids=optional_ids
+        )
+        plan = plan_install(bundle, host, profiles=supported)
         marker = state / "installed.json"
         previous = read_json(marker) if marker.exists() else None
         changed = bool(plan["files"] or plan["entries"] or plan["needs_target_sync"] or previous != plan["record"])
@@ -1103,9 +1169,11 @@ def install(bundle, host, apply=False):
         if (state / "pending.json").exists():
             recovery = resume_transaction(cli, home, host)
         profiles = effective_profiles(bundle, host)
-        runtime = check_runtime(cli, home, host, profiles)
+        runtime, supported = _check_runtime_and_filter(
+            cli, home, host, profiles, optional_ids=optional_ids
+        )
         # Re-plan after slow provider checks so concurrent UI edits are preserved cleanly without wedging pending.json.
-        plan = plan_install(bundle, host)
+        plan = plan_install(bundle, host, profiles=supported)
         marker = state / "installed.json"
         previous = read_json(marker) if marker.exists() else None
         report = {"status": "applied", "runtime": runtime,

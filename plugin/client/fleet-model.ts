@@ -620,22 +620,26 @@ function blockerState({ observation: r, live, pendingOverrides }: HostViewInput)
 }
 
 function roleHealth({ live, hubProfilesCount, expectedMcpEnabled = true }: HostViewInput) {
+  const activeStatuses = live?.roleStatuses?.filter((role) => role.state !== "skipped") ?? [];
   const expectedRolesCount =
     live && live.roleStatuses.length > 0
-      ? live.roleStatuses.length
+      ? activeStatuses.length
       : hubProfilesCount || DEFAULT_SHARED_PROFILES.length;
   const rolesReadyCount =
-    live?.roleStatuses?.filter(
+    activeStatuses.filter(
       (role) => role.installed && (role.state === "synced" || role.state === "adapted"),
-    ).length ?? 0;
+    ).length;
+  const skippedClean =
+    live?.roleStatuses?.every((role) => role.state !== "skipped" || !role.installed) ?? true;
   const allRolesHealthy =
     Boolean(live) &&
     expectedRolesCount > 0 &&
     rolesReadyCount === expectedRolesCount &&
+    skippedClean &&
     live!.skillMounted &&
     (!expectedMcpEnabled || live!.mcpEnabled);
-  const adaptedRoles = live?.roleStatuses?.filter((role) => role.state === "adapted") ?? [];
-  const driftedRoles = live?.roleStatuses?.filter((role) => role.state === "drifted") ?? [];
+  const adaptedRoles = activeStatuses.filter((role) => role.state === "adapted");
+  const driftedRoles = activeStatuses.filter((role) => role.state === "drifted");
   return { expectedRolesCount, rolesReadyCount, allRolesHealthy, adaptedRoles, driftedRoles };
 }
 

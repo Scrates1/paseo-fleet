@@ -693,3 +693,177 @@ test("PersonalAgentInvoker and /agent parser summon synced personal agents with 
 
   invoker.dispose();
 });
+
+test("Codex-only host skips unsupported base model preset without MODEL_OVERRIDE_REQUIRED once personal agents are adapted", async () => {
+  const { inspectHostViaRpc } = await import("../shared/remote-ops.ts");
+  const { validateRoleAvailability } = await import("../server/hub-host-overrides.ts");
+  const { deriveHostViewModel } = await import("../client/fleet-model.ts");
+  const { computeRoleFleetSummary } = await import("../client/fleet-catalog.ts");
+
+  const kitProfiles = [
+    {
+      id: "gemini_carbon",
+      name: "Gemini 4 Carbon",
+      provider: "antigravity",
+      model: "gemini-4-carbon",
+      modeId: "full-access",
+      thinkingOptionId: "high",
+    },
+    {
+      id: "codex_astra",
+      name: "Codex GPT-6.3 Astra",
+      provider: "codex",
+      model: "gpt-6.3-astra",
+      modeId: "full-access",
+      thinkingOptionId: "high",
+    },
+    {
+      id: "fp_critic",
+      name: "第一性原理审校官",
+      provider: "antigravity",
+      model: "gemini-4-carbon",
+      modeId: "full-access",
+      thinkingOptionId: "high",
+      systemPrompt: "从根本性原理核实机理。",
+    },
+    {
+      id: "product_verifier",
+      name: "产品实证验收官",
+      provider: "antigravity",
+      model: "gemini-4-carbon",
+      modeId: "full-access",
+      thinkingOptionId: "high",
+      systemPrompt: "从最终产品入口实测。",
+    },
+  ];
+
+  const digest = "a".repeat(64);
+  const makeCodexOnlyApi = (agentProfiles: unknown[], mounted: boolean) =>
+    ({
+      config: {
+        get: async () => ({
+          config: {
+            agentProfiles,
+            mcp: { enabled: true, injectIntoAgents: true },
+            appendSystemPrompt: mounted
+              ? `<!-- paseo-shared:start -->\n可用共享技能（按需读取对应 SKILL.md）：oss-showcase: /var/tmp/paseo-test/.paseo/shared-config/releases/${digest}/skills/oss-showcase/SKILL.md\n<!-- paseo-shared:end -->`
+              : "",
+          },
+        }),
+      },
+      providers: {
+        snapshot: async () => ({
+          entries: [
+            {
+              provider: "codex",
+              label: "Codex",
+              status: "ready",
+              enabled: true,
+              defaultModeId: "auto-review",
+              modes: [{ id: "full-access", label: "Full Access" }],
+              models: [{ id: "gpt-6.3-astra", label: "GPT-6.3-Astra", thinkingOptions: [{ id: "high", label: "High" }] }],
+            },
+            {
+              provider: "antigravity",
+              label: "Antigravity",
+              status: "unavailable",
+              enabled: false,
+              defaultModeId: "full-access",
+              modes: [],
+              models: [],
+            },
+          ],
+        }),
+      },
+      projects: { list: async () => ({ projects: [] }) },
+      workspaces: { list: async () => ({ entries: [] }), create: async () => ({}), open: async () => ({}) },
+      terminals: { create: async () => { throw Error("unused"); } },
+    }) as never;
+
+  // 1. Before sync on Codex-only host: ONLY the 2 Personal Agents require overrides; Gemini 4 Carbon preset is skipped.
+  const beforeSync = await inspectHostViaRpc(makeCodexOnlyApi([], false), kitProfiles, ["oss-showcase"]);
+  assert.deepEqual(
+    beforeSync.blockers.map((b) => b.profileId),
+    ["fp_critic", "product_verifier"],
+  );
+  const geminiBefore = beforeSync.roleStatuses.find((r) => r.id === "gemini_carbon");
+  assert.equal(geminiBefore?.state, "skipped");
+  assert.equal(geminiBefore?.optionalPreset, true);
+
+  // Without Personal Agent overrides, push validation still blocks on fp_critic & product_verifier (NOT gemini_carbon).
+  assert.throws(
+    () => validateRoleAvailability(beforeSync, {}, true, null),
+    /第一性原理审校官、产品实证验收官/,
+  );
+
+  // With overrides ONLY for fp_critic & product_verifier (zero override on gemini_carbon), push validation passes!
+  assert.doesNotThrow(() =>
+    validateRoleAvailability(
+      beforeSync,
+      {
+        fp_critic: { provider: "codex", model: "gpt-6.3-astra", modeId: "full-access", thinkingOptionId: "high" },
+        product_verifier: { provider: "codex", model: "gpt-6.3-astra", modeId: "full-access", thinkingOptionId: "high" },
+      },
+      true,
+      null,
+    ),
+  );
+
+  // 2. After sync on Codex-only host (3 profiles installed, gemini_carbon skipped): host is 100% healthy & synced!
+  const afterSync = await inspectHostViaRpc(
+    makeCodexOnlyApi(
+      [
+        { id: "codex_astra", provider: "codex", model: "gpt-6.3-astra", modeId: "full-access", thinkingOptionId: "high" },
+        { id: "fp_critic", provider: "codex", model: "gpt-6.3-astra", modeId: "full-access", thinkingOptionId: "high" },
+        { id: "product_verifier", provider: "codex", model: "gpt-6.3-astra", modeId: "full-access", thinkingOptionId: "high" },
+      ],
+      true,
+    ),
+    kitProfiles,
+    ["oss-showcase"],
+  );
+  assert.deepEqual(afterSync.blockers, []);
+  const rev = "c".repeat(40);
+  const policy = PolicySchema.parse({
+    repository: "https://example.com/Scrates1/paseo-shared.git",
+    branch: "main",
+  });
+  const vm142 = deriveHostViewModel({
+    host: {
+      serverId: "srv_142",
+      hasRealServerId: true,
+      label: "142",
+      status: "online",
+      isSelf: false,
+      registrationId: "reg_142",
+    },
+    observation: {
+      serverId: "srv_142",
+      online: true,
+      status: "applied",
+      installedDigest: digest,
+      sourceRevision: rev,
+      targetRevision: rev,
+      lastObservedAt: "2026-12-28T03:30:00.000Z",
+      blockers: [],
+      rpcBlockers: [],
+    },
+    live: { inspectedAt: "2026-12-28T03:30:01.000Z", ...afterSync },
+    inspectState: { state: "ready" },
+    policy,
+    hubProfilesCount: kitProfiles.length,
+    expectedMcpEnabled: true,
+    fleetTargetRevision: rev,
+    fleetTargetObservedAt: "2026-12-28T03:30:00.000Z",
+    pendingOverrides: undefined,
+  });
+  assert.equal(vm142.expectedRolesCount, 3);
+  assert.equal(vm142.rolesReadyCount, 3);
+  assert.equal(vm142.allRolesHealthy, true);
+  assert.equal(vm142.isConfirmedSynced, true);
+  assert.equal(vm142.needsAttention, false);
+
+  const summary = computeRoleFleetSummary(kitProfiles[0], [vm142]);
+  assert.equal(summary.tone, "neutral");
+  assert.deepEqual(summary.attentionHosts, []);
+});

@@ -174,7 +174,13 @@ export function useDeviceCatalog({
     [live?.providers, readyProviderIds],
   );
 
-  const displayRoles = live?.roleStatuses ?? [];
+  const displayRoles = useMemo(
+    () =>
+      (live?.roleStatuses ?? []).filter(
+        (role) => role.state !== "skipped" || hostOverrides?.[role.id] !== undefined,
+      ),
+    [live?.roleStatuses, hostOverrides],
+  );
   const modelsAttention = unresolvedModelBlockers.length > 0 || hasPendingOverrideEdits;
   const showNoteBanner =
     Boolean(note) && (!note!.ok || !r?.lastSyncAt || compareIsoTime(note!.at, r.lastSyncAt) >= 0);

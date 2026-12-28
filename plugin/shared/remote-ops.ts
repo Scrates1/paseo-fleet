@@ -1,11 +1,12 @@
 import type { RemoteApi } from "./remote-api.ts";
-import type { KitProfile, KitProfileOverride } from "./kit-profile.ts";
+import { collectOptionalPresetIds, type KitProfile, type KitProfileOverride } from "./kit-profile.ts";
 import type {
   ModelBlocker,
   RoleInspection,
   AutoModelMatch,
   SuggestedModelMatch,
   ModelCandidate,
+  ProviderCatalogEntry,
   InspectHostOptions,
   HostInspectionResult,
 } from "./remote-ops-types.ts";
@@ -88,6 +89,115 @@ function ownCatalogModels(
   return Object.hasOwn(catalog, provider) ? catalog[provider] : undefined;
 }
 
+interface ProfileInspectEnv {
+  activeProfiles: readonly (KitProfileOverride & { id: string; provider: string })[];
+  catalog: HostInspectionResult["catalog"];
+  providers: ProviderCatalogEntry[];
+  providerMetaById: Map<string, ProviderCatalogEntry>;
+  available: (p: KitProfileOverride & { provider: string }) => boolean;
+  optionalPresetIds: ReadonlySet<string>;
+}
+
+function inspectExpectedProfile(
+  p: KitProfile,
+  env: ProfileInspectEnv,
+  acc: {
+    blockers: ModelBlocker[];
+    roleStatuses: RoleInspection[];
+    detectedOverrides: Record<string, AutoModelMatch>;
+    autoMatchedOverrides: Record<string, AutoModelMatch>;
+  },
+): void {
+  const { activeProfiles, catalog, providers, providerMetaById, available, optionalPresetIds } = env;
+  const isOptionalPreset = optionalPresetIds.has(p.id);
+  const current = activeProfiles.find((x) => x.id === p.id);
+  const expThink = p.thinkingOptionId ?? null;
+  const actThink = current?.thinkingOptionId ?? null;
+  const expMode = normalizeOptionalModeId(p.modeId);
+  const actMode = normalizeOptionalModeId(current?.modeId);
+  const defaultOk = available(p);
+  const currentAvailable = Boolean(current && available(current));
+  const currentOk = currentAvailable;
+  const providerSame = Boolean(current && current.provider === p.provider);
+  const expectedProviderMeta = providerMetaById.get(p.provider);
+  const expectedProviderModes = expectedProviderMeta?.modes ?? [];
+  const expModeIncompatible = Boolean(
+    expMode &&
+      expectedProviderModes.length > 0 &&
+      !expectedProviderModes.some((m) => m.id === expMode),
+  );
+  const exactMatch = Boolean(
+    current &&
+      providerSame &&
+      current.model === p.model &&
+      actThink === expThink &&
+      (actMode === expMode || !expModeIncompatible),
+  );
+  const providerCandidates: ModelCandidate[] = (ownCatalogModels(catalog, p.provider) ?? []).map((m) => ({
+    ...m,
+    thinkingOptions: m.thinkingOptions ?? [],
+  }));
+  let autoMatch: AutoModelMatch | null = null;
+  let suggestedMatch: SuggestedModelMatch | null = null;
+  if (!defaultOk && !currentOk && !isOptionalPreset) {
+    autoMatch = pickAutoModel(p, providerCandidates, expectedProviderMeta);
+    if (autoMatch) {
+      if (p.id !== "__proto__") acc.autoMatchedOverrides[p.id] = autoMatch;
+    } else {
+      suggestedMatch = pickSuggestedModel(p, catalog, providers, providerMetaById);
+    }
+    acc.blockers.push({
+      code: "MODEL_OVERRIDE_REQUIRED",
+      profileId: p.id,
+      profileName: p.name ?? p.id,
+      provider: p.provider,
+      candidates: providerCandidates,
+      autoMatch,
+      suggestedMatch,
+    });
+  } else if (current?.model !== undefined && currentOk && !exactMatch) {
+    const preserveModeOverride = !providerSame || expModeIncompatible;
+    if (p.id !== "__proto__") {
+      acc.detectedOverrides[p.id] = {
+        provider: current.provider,
+        model: current.model,
+        thinkingOptionId: actThink,
+        ...(preserveModeOverride && actMode !== expMode ? { modeId: actMode } : {}),
+      };
+    }
+  }
+  acc.roleStatuses.push({
+    id: p.id,
+    name: p.name ?? p.id,
+    expectedProvider: p.provider,
+    expectedModel: p.model,
+    expectedThinking: expThink,
+    expectedModeId: expMode,
+    installed: Boolean(current),
+    actualProvider: current?.provider ?? null,
+    actualModel: current?.model ?? null,
+    actualThinking: actThink,
+    actualModeId: actMode,
+    state:
+      !defaultOk && !currentOk
+        ? isOptionalPreset
+          ? "skipped"
+          : "blocked"
+        : !current
+          ? "missing"
+          : !currentOk
+            ? "drifted"
+            : exactMatch
+              ? "synced"
+              : "adapted",
+    ...(isOptionalPreset ? { optionalPreset: true } : {}),
+    defaultAvailable: defaultOk,
+    currentAvailable,
+    autoMatch,
+    suggestedMatch,
+  });
+}
+
 export async function inspectHostViaRpc(
   api: RemoteApi,
   expectedProfiles: readonly KitProfile[] = DEFAULT_SHARED_PROFILES,
@@ -122,103 +232,29 @@ export async function inspectHostViaRpc(
     return true;
   };
 
-  const blockers: ModelBlocker[] = [];
-  const roleStatuses: RoleInspection[] = [];
-  const detectedOverrides: Record<string, AutoModelMatch> = {};
-  const autoMatchedOverrides: Record<string, AutoModelMatch> = {};
+  const optionalPresetIds = collectOptionalPresetIds(expectedProfiles, options?.routedProfileIds);
+  const acc = {
+    blockers: [] as ModelBlocker[],
+    roleStatuses: [] as RoleInspection[],
+    detectedOverrides: {} as Record<string, AutoModelMatch>,
+    autoMatchedOverrides: {} as Record<string, AutoModelMatch>,
+  };
+  const env: ProfileInspectEnv = {
+    activeProfiles,
+    catalog,
+    providers,
+    providerMetaById,
+    available,
+    optionalPresetIds,
+  };
   for (const p of expectedProfiles) {
-    const current = activeProfiles.find((x) => x.id === p.id);
-    const expThink = p.thinkingOptionId ?? null;
-    const actThink = current?.thinkingOptionId ?? null;
-    const expMode = normalizeOptionalModeId(p.modeId);
-    const actMode = normalizeOptionalModeId(current?.modeId);
-    const defaultOk = available(p);
-    const currentAvailable = Boolean(current && available(current));
-    const currentOk = currentAvailable;
-    const providerSame = Boolean(current && current.provider === p.provider);
-    const expectedProviderMeta = providerMetaById.get(p.provider);
-    const expectedProviderModes = expectedProviderMeta?.modes ?? [];
-    const expModeIncompatible = Boolean(
-      expMode &&
-        expectedProviderModes.length > 0 &&
-        !expectedProviderModes.some((m) => m.id === expMode),
-    );
-    const exactMatch = Boolean(
-      current &&
-        providerSame &&
-        current.model === p.model &&
-        actThink === expThink &&
-        (actMode === expMode || !expModeIncompatible),
-    );
-    const providerCandidates: ModelCandidate[] = (ownCatalogModels(catalog, p.provider) ?? []).map((m) => ({
-      ...m,
-      thinkingOptions: m.thinkingOptions ?? [],
-    }));
-    let autoMatch: AutoModelMatch | null = null;
-    let suggestedMatch: SuggestedModelMatch | null = null;
-    if (!defaultOk && !currentOk) {
-      autoMatch = pickAutoModel(p, providerCandidates, expectedProviderMeta);
-      if (autoMatch) {
-        if (p.id !== "__proto__") autoMatchedOverrides[p.id] = autoMatch;
-      } else {
-        suggestedMatch = pickSuggestedModel(p, catalog, providers, providerMetaById);
-      }
-      blockers.push({
-        code: "MODEL_OVERRIDE_REQUIRED",
-        profileId: p.id,
-        profileName: p.name ?? p.id,
-        provider: p.provider,
-        candidates: providerCandidates,
-        autoMatch,
-        suggestedMatch,
-      });
-    } else if (current?.model !== undefined && currentOk && !exactMatch) {
-      const preserveModeOverride = !providerSame || expModeIncompatible;
-      if (p.id !== "__proto__") {
-        detectedOverrides[p.id] = {
-          provider: current.provider,
-          model: current.model,
-          thinkingOptionId: actThink,
-          ...(preserveModeOverride && actMode !== expMode ? { modeId: actMode } : {}),
-        };
-      }
-    }
-    roleStatuses.push({
-      id: p.id,
-      name: p.name ?? p.id,
-      expectedProvider: p.provider,
-      expectedModel: p.model,
-      expectedThinking: expThink,
-      expectedModeId: expMode,
-      installed: Boolean(current),
-      actualProvider: current?.provider ?? null,
-      actualModel: current?.model ?? null,
-      actualThinking: actThink,
-      actualModeId: actMode,
-      state:
-        !defaultOk && !currentOk
-          ? "blocked"
-          : !current
-            ? "missing"
-            : !currentOk
-              ? "drifted"
-              : exactMatch
-                ? "synced"
-                : "adapted",
-      defaultAvailable: defaultOk,
-      currentAvailable,
-      autoMatch,
-      suggestedMatch,
-    });
+    inspectExpectedProfile(p, env, acc);
   }
   const mcp = config.mcp;
   return {
     ...inspectMountedSkills(String(config.appendSystemPrompt ?? ""), expectedSkills),
     mcpEnabled: Boolean(mcp?.enabled && mcp?.injectIntoAgents),
-    roleStatuses,
-    detectedOverrides,
-    autoMatchedOverrides,
-    blockers,
+    ...acc,
     catalog,
     providers,
     ...(refreshOutcome ? { refreshOutcome } : {}),

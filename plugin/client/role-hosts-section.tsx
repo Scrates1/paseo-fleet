@@ -10,7 +10,7 @@ import {
 } from "../shared/remote-ops.ts";
 import { clearCatalogRefresh, OtherDevicesModelsHint, type HostCatalogProps } from "./model-catalog-hints.tsx";
 import type { HostViewModel } from "./fleet-model.ts";
-import { useFleetTranslation } from "./i18n.ts";
+import { useFleetTranslation, type TranslateFn } from "./i18n.ts";
 import { isModelConfigAvailableOnHost, type KitProfile } from "./kit-model.ts";
 import {
   ModelConfigForm,
@@ -37,6 +37,94 @@ export type HostOverrideDraft =
 export interface OtherBlockedRoleInfo {
   role: RoleInspection;
   suggestedMatch: SuggestedModelMatch | null;
+}
+
+function findIncompatibleDefaultHosts(
+  managedHosts: readonly HostViewModel[],
+  hostDrafts: Record<string, HostOverrideDraft>,
+  roleId: string,
+  defaultCfg: Parameters<typeof isModelConfigAvailableOnHost>[0],
+): HostViewModel[] {
+  const out: HostViewModel[] = [];
+  for (const m of managedHosts) {
+    if (!m.online || !m.host.hasRealServerId || !m.live) continue;
+    const rs = m.live.roleStatuses?.find((r) => r.id === roleId);
+    if (rs?.state === "skipped") continue;
+    const draft = hostDrafts[m.host.serverId] ?? { mode: "default" as const };
+    if (draft.mode === "default" && !isModelConfigAvailableOnHost(defaultCfg, m.live)) {
+      out.push(m);
+    }
+  }
+  return out;
+}
+
+function formatCustomHostSummary(
+  hostCatalog: ReturnType<typeof buildHostProviderCatalog>,
+  provider: string,
+  model: string,
+  t: TranslateFn,
+): string {
+  const modelLabel =
+    hostCatalog.providers.find((p) => p.id === provider)?.models.find((x) => x.id === model)?.label ||
+    model ||
+    t("common.pendingSelect");
+  return t("roleEdit.customSummaryLine", {
+    provider: formatProviderLabel(provider),
+    model: modelLabel,
+  });
+}
+
+function describeRoleHostRow({
+  m,
+  rs,
+  draft,
+  hostCatalog,
+  defaultAvailOnHost,
+  defaultConfigChanged,
+  isDirtyHost,
+  isTouched,
+  colors,
+  t,
+}: {
+  m: HostViewModel;
+  rs: RoleInspection | undefined;
+  draft: HostOverrideDraft;
+  hostCatalog: ReturnType<typeof buildHostProviderCatalog>;
+  defaultAvailOnHost: boolean;
+  defaultConfigChanged: boolean;
+  isDirtyHost: boolean;
+  isTouched: boolean;
+  colors: PluginTheme["colors"];
+  t: TranslateFn;
+}) {
+  const isBlockedOrDrifted = Boolean(rs && (rs.state === "blocked" || rs.state === "drifted"));
+  const isMissingRole = Boolean(rs && rs.state === "missing");
+  const isSkippedPreset = draft.mode === "default" && !defaultAvailOnHost && rs?.state === "skipped";
+  const defaultNeedsOverride = draft.mode === "default" && !defaultAvailOnHost && !isSkippedPreset;
+  const willFollowNewDefault =
+    defaultConfigChanged && draft.mode === "default" && defaultAvailOnHost && !isBlockedOrDrifted && !isMissingRole;
+  const dotColor = !m.online || isSkippedPreset
+    ? colors.foregroundMuted
+    : (isBlockedOrDrifted && !isDirtyHost) || defaultNeedsOverride
+      ? colors.statusDanger
+      : draft.mode === "custom"
+        ? colors.statusWarning
+        : isMissingRole || willFollowNewDefault
+          ? colors.accent
+          : colors.statusSuccess;
+  let summaryText = t("roleEdit.followDefaultMode");
+  if (!m.online) summaryText = t("roles.fleetSummary.offline");
+  else if (!m.live) summaryText = t("roles.fleetSummary.checkingStatus");
+  else if (isBlockedOrDrifted && !isTouched) {
+    summaryText = rs?.state === "drifted" ? t("roles.fleetSummary.modelInvalid") : t("devices.row.noModelsAvailable");
+  } else if (isSkippedPreset) summaryText = t("roleEdit.presetSkippedOnHost");
+  else if (defaultNeedsOverride) {
+    summaryText = t(defaultConfigChanged ? "roleEdit.newDefaultUnavailable" : "roleEdit.curDefaultUnavailable");
+  } else if (draft.mode === "custom") {
+    summaryText = formatCustomHostSummary(hostCatalog, draft.config.provider, draft.config.model, t);
+  } else if (isMissingRole) summaryText = t("roles.fleetSummary.pendingSync");
+  else if (willFollowNewDefault) summaryText = t("roleEdit.willSyncNewDefault");
+  return { isBlockedOrDrifted, defaultNeedsOverride, dotColor, summaryText };
 }
 
 export function findOtherBlockedRoles(
@@ -272,14 +360,12 @@ export function RoleHostsSection({
     thinkingOptionId: modelValue.thinkingOptionId.trim() || null,
   };
 
-  const incompatibleHosts: HostViewModel[] = [];
-  for (const m of managedHosts) {
-    if (!m.online || !m.host.hasRealServerId || !m.live) continue;
-    const draft = hostDrafts[m.host.serverId] ?? { mode: "default" as const };
-    if (draft.mode === "default" && !isModelConfigAvailableOnHost(defaultCfgForCheck, m.live)) {
-      incompatibleHosts.push(m);
-    }
-  }
+  const incompatibleHosts = findIncompatibleDefaultHosts(
+    managedHosts,
+    hostDrafts,
+    existingRole.id,
+    defaultCfgForCheck,
+  );
   const collapsedIncompatibleIds = incompatibleHosts
     .filter((m) => !expandedHosts[m.host.serverId])
     .map((m) => m.host.serverId);
@@ -344,10 +430,6 @@ export function RoleHostsSection({
           const draft = hostDrafts[sid] ?? { mode: "default" as const };
           const isDirtyHost = dirtyHostServerIds.includes(sid);
           const isTouched = Boolean(touchedHostIds[sid]);
-          const isBlockedOrDrifted = Boolean(
-            rs && (rs.state === "blocked" || rs.state === "drifted"),
-          );
-          const isMissingRole = Boolean(rs && rs.state === "missing");
           const hostCatalog = hostCatalogsById.get(sid) ?? buildHostProviderCatalog(m.live, t);
           const otherBlockedRoles = findOtherBlockedRoles(m, existingRole.id);
           const allOthersHaveSuggestion =
@@ -367,51 +449,19 @@ export function RoleHostsSection({
             draft.mode === "custom" &&
             (draft.config.provider.trim() !== modelValue.provider.trim() ||
               hostExpectedModeIncompatible);
-          const defaultNeedsOverride = draft.mode === "default" && !defaultAvailOnHost;
-          const willFollowNewDefault =
-            defaultConfigChanged &&
-            draft.mode === "default" &&
-            defaultAvailOnHost &&
-            !isBlockedOrDrifted &&
-            !isMissingRole;
-
-          const dotColor = !m.online
-            ? colors.foregroundMuted
-            : (isBlockedOrDrifted && !isDirtyHost) || defaultNeedsOverride
-              ? colors.statusDanger
-              : draft.mode === "custom"
-                ? colors.statusWarning
-                : isMissingRole || willFollowNewDefault
-                  ? colors.accent
-                  : colors.statusSuccess;
-
-          const summaryText = !m.online
-            ? t("roles.fleetSummary.offline")
-            : !m.live
-              ? t("roles.fleetSummary.checkingStatus")
-              : isBlockedOrDrifted && !isTouched
-                ? rs?.state === "drifted"
-                  ? t("roles.fleetSummary.modelInvalid")
-                  : t("devices.row.noModelsAvailable")
-                : defaultNeedsOverride
-                  ? defaultConfigChanged
-                    ? t("roleEdit.newDefaultUnavailable")
-                    : t("roleEdit.curDefaultUnavailable")
-                  : draft.mode === "custom"
-                    ? t("roleEdit.customSummaryLine", {
-                        provider: formatProviderLabel(draft.config.provider),
-                        model:
-                          hostCatalog.providers
-                            .find((p) => p.id === draft.config.provider)
-                            ?.models.find((x) => x.id === draft.config.model)?.label ||
-                          draft.config.model ||
-                          t("common.pendingSelect"),
-                      })
-                    : isMissingRole
-                      ? t("roles.fleetSummary.pendingSync")
-                      : willFollowNewDefault
-                        ? t("roleEdit.willSyncNewDefault")
-                        : t("roleEdit.followDefaultMode");
+          const { isBlockedOrDrifted, defaultNeedsOverride, dotColor, summaryText } =
+            describeRoleHostRow({
+              m,
+              rs,
+              draft,
+              hostCatalog,
+              defaultAvailOnHost,
+              defaultConfigChanged,
+              isDirtyHost,
+              isTouched,
+              colors,
+              t,
+            });
 
           return (
             <View

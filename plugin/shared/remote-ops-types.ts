@@ -29,7 +29,8 @@ export interface RoleInspection {
   actualModel: string | null;
   actualThinking: string | null;
   actualModeId?: string | null;
-  state: "synced" | "adapted" | "drifted" | "missing" | "blocked";
+  state: "synced" | "adapted" | "drifted" | "missing" | "blocked" | "skipped";
+  optionalPreset?: boolean;
   defaultAvailable?: boolean;
   currentAvailable?: boolean;
   autoMatch?: AutoModelMatch | null;
@@ -107,6 +108,7 @@ export interface HostInspectionResult {
 
 export interface InspectHostOptions {
   overrideRecord?: HostOverrideRecord | null;
+  routedProfileIds?: ReadonlySet<string> | null;
   refreshProviders?: string[];
   refreshTimeoutMs?: number;
   snapshotTimeoutMs?: number;

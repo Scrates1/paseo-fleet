@@ -14,7 +14,7 @@ import type { EnrollmentPolicy } from "../shared/settings.ts";
 import { buildCompressedPushPayload, readCachedMirrorSummary } from "./hub-sync.ts";
 import type { HubSnapshot } from "./hub-sync.ts";
 
-import type { KitProfileOverride } from "../shared/kit-profile.ts";
+import { collectRoutedProfileIds, type KitProfileOverride } from "../shared/kit-profile.ts";
 import type { PaseoApi, HubHostItem } from "./hub-manager-types.ts";
 import {
   sanitizeErrorMessage,
@@ -241,6 +241,7 @@ export abstract class HubHostService extends HubKitService {
       inspectHostViaRpc(api, kit.profiles, kit.skills, {
         refreshProviders,
         overrideRecord: this.overrideStore.get(input.targetServerId),
+        routedProfileIds: collectRoutedProfileIds(kit.roleRoutes),
       }),
     );
     const inspectedAt = startedAt ?? new Date().toISOString();
@@ -338,8 +339,10 @@ export abstract class HubHostService extends HubKitService {
     this.assertPushHostActive(input.targetServerId, gen);
     return this.withHostClient(paseo, input.targetServerId, async (api) => {
       const mirroredRecord = this.overrideStore.get(input.targetServerId);
+      const routedProfileIds = collectRoutedProfileIds(snapshot.roleRoutes);
       const inspection = await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills, {
         overrideRecord: mirroredRecord,
+        routedProfileIds,
       });
       this.assertPushHostActive(input.targetServerId, gen);
       const explicitOverrides = input.profileOverrides ?? {};
@@ -385,6 +388,7 @@ export abstract class HubHostService extends HubKitService {
         !this.disposed && this.hostGen(input.targetServerId) === gen
           ? await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills, {
               overrideRecord: this.overrideStore.get(input.targetServerId),
+              routedProfileIds,
               cachedCatalog: { catalog: inspection.catalog, providers: inspection.providers },
             }).catch(() => null)
           : null;
@@ -466,6 +470,7 @@ export abstract class HubHostService extends HubKitService {
             fetchedAt: null,
             error: null,
             ...(cached.profiles ? { profiles: cached.profiles } : {}),
+            ...(cached.roleRoutes ? { roleRoutes: cached.roleRoutes } : {}),
             ...(cached.skills ? { skills: cached.skills } : {}),
             ...(cached.enablePaseoTools !== undefined ? { enablePaseoTools: cached.enablePaseoTools } : {}),
             ...(cached.extends !== undefined ? { extends: cached.extends } : {}),

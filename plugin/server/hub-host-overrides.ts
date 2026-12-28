@@ -137,7 +137,7 @@ export function validateRoleAvailability(
   // Guard explicit null reset when default model is unavailable on this host.
   for (const role of inspection.roleStatuses) {
     const explicitForRole = Object.hasOwn(explicitOverrides, role.id) ? explicitOverrides[role.id] : undefined;
-    if (explicitForRole === null && role.defaultAvailable === false) {
+    if (explicitForRole === null && role.defaultAvailable === false && !role.optionalPreset) {
       throw Error(`默认模型 ${role.expectedModel} 在该设备上暂不可用，无法为「${role.name}」恢复默认`);
     }
   }

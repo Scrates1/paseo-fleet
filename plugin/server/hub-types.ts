@@ -129,6 +129,7 @@ export interface CachedMirrorSummary {
   sourceRevision: string | null;
   privateRevision?: string | null;
   profiles?: HubProfile[];
+  roleRoutes?: RoleRoutes;
   skills?: string[];
   enablePaseoTools?: boolean;
   extends?: ExtendsConfig | null;

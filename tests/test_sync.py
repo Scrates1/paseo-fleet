@@ -1306,6 +1306,106 @@ sync.install(**p, apply=True)
         self.assertEqual(calls.count(("daemon", "status")), 2)
         self.assertEqual(calls.count(("provider", "ls")), 2)
 
+    def test_optional_base_model_presets_skipped_on_unsupported_host_while_personal_agents_required(self):
+        bundle = {
+            "version": 1,
+            "enable_paseo_tools": True,
+            "source_revision": "b" * 40,
+            "profiles": [
+                {
+                    "id": "gemini_carbon",
+                    "name": "Gemini 4 Carbon",
+                    "provider": "antigravity",
+                    "model": "gemini-4-carbon",
+                    "modeId": "full-access",
+                    "thinkingOptionId": "high",
+                },
+                {
+                    "id": "codex_astra",
+                    "name": "Codex Astra",
+                    "provider": "codex",
+                    "model": "test-model",
+                    "thinkingOptionId": "high",
+                },
+                {
+                    "id": "fp_critic",
+                    "name": "第一性原理审校官",
+                    "provider": "antigravity",
+                    "model": "gemini-4-carbon",
+                    "thinkingOptionId": "high",
+                    "systemPrompt": "从根本性原理核实机理。",
+                },
+                {
+                    "id": "product_verifier",
+                    "name": "产品实证验收官",
+                    "provider": "antigravity",
+                    "model": "gemini-4-carbon",
+                    "thinkingOptionId": "high",
+                    "systemPrompt": "从最终产品入口实测。",
+                },
+            ],
+            "files": {"oss-showcase/SKILL.md": "# Showcase\n"},
+        }
+        # 1. Without overrides for the two Personal Agents, Codex-only host still rejects missing antigravity.
+        with patch.object(sync, "call_cli", self.fake_cli):
+            with self.assertRaisesRegex(RuntimeError, "Provider unavailable: antigravity"):
+                sync.install(bundle, self.host, apply=True)
+
+        # 2. Once Personal Agents are mapped to Codex, unmapped Gemini base preset is skipped cleanly.
+        adapted_host = {
+            **self.host,
+            "profile_overrides": {
+                "fp_critic": {"provider": "codex", "model": "test-model", "thinkingOptionId": "high"},
+                "product_verifier": {"provider": "codex", "model": "test-model", "thinkingOptionId": "high"},
+            },
+        }
+        with patch.object(sync, "call_cli", self.fake_cli):
+            preview = sync.install(bundle, adapted_host, apply=False)
+            self.assertEqual(preview["status"], "preview")
+            report = sync.install(bundle, adapted_host, apply=True)
+        self.assertEqual(report["status"], "applied")
+        cfg = sync.read_json(self.config)
+        installed_ids = [p["id"] for p in cfg["daemon"]["agentProfiles"]]
+        self.assertEqual(installed_ids, ["custom", "codex_astra", "fp_critic", "product_verifier"])
+        marker = sync.read_json(self.home / "shared-config/installed.json")
+        self.assertEqual(marker["managed_profile_ids"], ["codex_astra", "fp_critic", "product_verifier"])
+        prompt = cfg["daemon"]["appendSystemPrompt"]
+        self.assertIn("&第一性原理审校官 (id: fp_critic)", prompt)
+        self.assertIn("&产品实证验收官 (id: product_verifier)", prompt)
+        self.assertNotIn("gemini_carbon", prompt)
+
+        # 3. If a preset was explicitly overridden and later unpinned on that host, re-sync removes it.
+        pinned_host = copy.deepcopy(adapted_host)
+        pinned_host["profile_overrides"]["gemini_carbon"] = {
+            "provider": "codex",
+            "model": "test-model",
+            "thinkingOptionId": "high",
+        }
+        with patch.object(sync, "call_cli", self.fake_cli):
+            sync.install(bundle, pinned_host, apply=True)
+        self.assertIn(
+            "gemini_carbon",
+            [p["id"] for p in sync.read_json(self.config)["daemon"]["agentProfiles"]],
+        )
+        with patch.object(sync, "call_cli", self.fake_cli):
+            sync.install(bundle, adapted_host, apply=True)
+        self.assertNotIn(
+            "gemini_carbon",
+            [p["id"] for p in sync.read_json(self.config)["daemon"]["agentProfiles"]],
+        )
+
+        # 4. Profiles referenced by active role-routes.json remain mandatory even without systemPrompt.
+        routed_bundle = copy.deepcopy(bundle)
+        routed_bundle["files"][sync.ROUTE_FILE] = json.dumps(
+            {
+                "version": 1,
+                "roles": {r: ["gemini_carbon"] for r in sync.ROUTE_ROLES},
+            }
+        )
+        with patch.object(sync, "call_cli", self.fake_cli):
+            with self.assertRaisesRegex(RuntimeError, "Provider unavailable: antigravity"):
+                sync.install(routed_bundle, adapted_host, apply=True)
+
 
 class RoleRoutesTests(unittest.TestCase):
     def setUp(self):

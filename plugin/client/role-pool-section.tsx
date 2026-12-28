@@ -4,7 +4,6 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { DisabledUpstreamProfile, HubKitGetOutput } from "../shared/contracts.ts";
 import { formatProviderLabel } from "../shared/remote-ops.ts";
-import type { RoleRoutes, RouteRole } from "../shared/role-routes.ts";
 import type { HostViewModel } from "./fleet-model.ts";
 import type { RemoteKitUpdateNotice } from "./kit-store.ts";
 import type { TranslateFn } from "./i18n-resources.ts";
@@ -17,7 +16,6 @@ import {
   type FleetCatalogAggregate,
   type KitProfile,
 } from "./kit-model.ts";
-import { profileRoleReferences } from "./role-candidate-model.ts";
 import type { HiddenUpstreamController } from "./use-hidden-upstream.ts";
 import type { RoleReorderController } from "./use-role-reorder.ts";
 import {
@@ -25,7 +23,6 @@ import {
   HairlineList,
   InlineBanner,
   ListRow,
-  QuietTag,
   StatusIndicator,
   provenanceTagForOrigin,
 } from "./ui-primitives.tsx";
@@ -347,124 +344,6 @@ export function HiddenUpstreamRolesSection({
               );
             })}
           </HairlineList>
-        </View>
-      )}
-    </View>
-  );
-}
-
-export interface RolePoolSectionProps {
-  t: TranslateFn;
-  colors: PluginTheme["colors"];
-  compact: boolean;
-  kit: HubKitGetOutput;
-  reorder: RoleReorderController;
-  profiles: readonly KitProfile[];
-  routes: RoleRoutes;
-  hiddenRestore?: HiddenUpstreamController;
-  writable: boolean;
-  syncableTargetsCount: number;
-  poolLocked: boolean;
-  hiddenRestoreBusy: boolean;
-  onOpenEditRole: (id: string) => void;
-  onOpenCreateRole: () => void;
-}
-
-function usedByText(
-  refs: ReadonlyMap<string, readonly RouteRole[]>,
-  profileId: string,
-  t: TranslateFn,
-): string {
-  const roles = refs.get(profileId) ?? [];
-  if (roles.length === 0) return t("routing.unassignedStandalone");
-  return t("routing.usedByRoles", { roles: roles.map((role) => t(`routing.${role}`)).join(t("common.listSeparator")) });
-}
-
-/** Stateless collapsible bottom pool: every profile, display-order entry, and hidden-upstream restore. */
-export function RolePoolSection(props: RolePoolSectionProps) {
-  const { t, colors, compact, kit, reorder, profiles, routes, hiddenRestore, writable } = props;
-  const priority = reorder.priority;
-  const expanded = priority.poolExpanded;
-  const refs = profileRoleReferences(routes);
-  const standaloneCount = profiles.filter((profile) => (refs.get(profile.id) ?? []).length === 0).length;
-  const hiddenProfiles = kit.disabledUpstreamProfiles ?? [];
-  const hasUpstream = Boolean(kit.extends || kit.upstream);
-  const title = t("routing.poolSectionTitle", { count: profiles.length });
-  return (
-    <View style={{ gap: 8 }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        onPress={priority.togglePool}
-        style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingVertical: 4 }}
-      >
-        <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={13} color={colors.foregroundMuted} />
-        <Text style={{ fontSize: 12, fontWeight: "600", color: colors.foregroundMuted }}>{title}</Text>
-        {standaloneCount > 0 && (
-          <QuietTag text={t("routing.poolStandaloneCount", { count: standaloneCount })} colors={colors} />
-        )}
-        {hiddenProfiles.length > 0 && (
-          <QuietTag text={t("provenance.countHidden", { count: hiddenProfiles.length })} colors={colors} />
-        )}
-      </Pressable>
-      {expanded && (
-        <View style={{ gap: 10 }}>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            <ActionButton
-              label={t("roles.reorderRoles")}
-              testActionLabel={t("roles.reorderA11y")}
-              variant="secondary"
-              size="sm"
-              disabled={props.poolLocked || props.hiddenRestoreBusy || !writable || profiles.length < 2}
-              onPress={reorder.enter}
-              colors={colors}
-            />
-            <ActionButton
-              label={t("routing.addStandaloneBtn")}
-              variant="secondary"
-              size="sm"
-              disabled={props.poolLocked || props.hiddenRestoreBusy || !writable}
-              onPress={props.onOpenCreateRole}
-              colors={colors}
-            />
-          </View>
-          <HairlineList colors={colors}>
-            {profiles.map((profile, index) => {
-              const modelLabel = profile.model;
-              const tag = provenanceTagForOrigin(kit.profileOrigins?.[profile.id], hasUpstream, t);
-              const subtitle = `${formatProviderLabel(profile.provider)} · ${modelLabel} · ${usedByText(refs, profile.id, t)}`;
-              const rowLocked = props.poolLocked || props.hiddenRestoreBusy;
-              const profileName = profile.name || profile.id;
-              return (
-                <ListRow
-                  key={profile.id}
-                  index={index}
-                  title={profileName}
-                  tag={tag}
-                  subtitle={subtitle}
-                  showChevron={!rowLocked}
-                  accessibilityLabel={
-                    writable
-                      ? t("roles.editRoleA11y", { name: profileName })
-                      : t("roles.viewRoleA11y", { name: profileName })
-                  }
-                  onPress={rowLocked ? undefined : () => props.onOpenEditRole(profile.id)}
-                  compact={compact}
-                  colors={colors}
-                />
-              );
-            })}
-          </HairlineList>
-          <HiddenUpstreamRolesSection
-            t={t}
-            colors={colors}
-            compact={compact}
-            writable={writable}
-            syncableTargetsCount={props.syncableTargetsCount}
-            hiddenRestore={hiddenRestore}
-            hiddenProfiles={hiddenProfiles}
-            locked={props.poolLocked}
-          />
         </View>
       )}
     </View>

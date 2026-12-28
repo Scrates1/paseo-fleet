@@ -436,20 +436,21 @@ function WorkflowDagCanvas(props: {
   return (
     <View
       style={{
-        flex: sideBySide ? 1 : undefined,
+        flexShrink: 0,
+        maxWidth: sideBySide ? "58%" : "100%",
         minWidth: 0,
         borderRadius: 10,
         backgroundColor: colors.surface0,
         borderWidth: 1,
         borderColor: colors.border,
         paddingVertical: 6,
+        paddingHorizontal: 8,
       }}
     >
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{
-          flexGrow: 1,
           justifyContent: "center",
           alignItems: "flex-start",
         }}
@@ -619,7 +620,7 @@ export function SkillWorkflowCard(props: SkillWorkflowCardProps) {
           onSelectDuty={onSelectDuty}
         />
 
-        <View style={{ width: sideBySide ? 364 : "100%", flexShrink: 0 }}>
+        <View style={sideBySide ? { flex: 1, minWidth: 320 } : { width: "100%" }}>
           <WorkflowNodeInspector
             skillName={skillName}
             skillEnabled={skillEnabled}

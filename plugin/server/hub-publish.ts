@@ -498,10 +498,18 @@ function writePublishOverlay(
   const { nextPrivateProfilesArray, workingDisabledProfiles, finalProfileOrder } = buildProfileOverlay(edits, layers);
   const skillOverlay = applySkillOverlay(edits, layers, skillsRoot);
 
-  const routes = edits.roleRoutes === undefined ? layers.prevPrivateLayer?.roleRoutes : edits.roleRoutes;
   const sortedDisabledProfiles = [...workingDisabledProfiles].sort();
   const sortedDisabledPrivateSkills = [...skillOverlay.workingDisabledPrivateSkills].sort();
   const sortedDisabledSkills = [...skillOverlay.workingDisabledSkills].sort();
+  const engDisabled =
+    sortedDisabledPrivateSkills.includes("paseo-engineering") ||
+    Boolean(nextExtends && sortedDisabledSkills.includes("paseo-engineering"));
+  const routes =
+    edits.roleRoutes === undefined
+      ? engDisabled
+        ? null
+        : layers.prevPrivateLayer?.roleRoutes
+      : edits.roleRoutes;
   const nextProfilesSanitized = nextPrivateProfilesArray.map((p) => {
     const copy = { ...p };
     delete copy.notes;

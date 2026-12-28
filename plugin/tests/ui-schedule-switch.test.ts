@@ -418,13 +418,33 @@ test('Dispatch priorities preserve ordered references through conflicts, commit 
   }
 });
 
-test('Dispatch priorities offer only eligible IDs, support compact navigation, undo and confirm dirty exits', () => {
+test('Workflow dispatch priorities offer only eligible IDs, support node navigation, repair broken references, and respect read-only state', async () => {
+  const { SkillWorkflowCard } = await import('../client/skill-workflow-card.tsx');
   const kit = routeFixture();
   const routes = kit.roleRoutes;
   let compact = false;
   let edited = '';
+  let selectedStageId = 'build';
   const previous = uiHook.locale;
-  function Harness() {
+  const wf = {
+    version: 1 as const,
+    skill: 'paseo-engineering',
+    roles: [
+      { id: 'worker', writable: true, name: { en: 'Isolated Worker', 'zh-CN': '隔离执行员' }, summary: 'Builds' },
+      { id: 'triage', writable: false, name: { en: 'Essence Triage', 'zh-CN': '本质分流官' }, summary: 'Triages' },
+    ],
+    modes: [
+      {
+        id: 'gear-1',
+        name: 'Gear 1',
+        stages: [
+          { id: 'triage', name: { en: 'Root Triage', 'zh-CN': '本质分流' }, role: 'triage' },
+          { id: 'build', name: { en: 'Build', 'zh-CN': '隔离实现' }, role: 'worker' },
+        ],
+      },
+    ],
+  };
+  function RolesOnlyHarness() {
     const reorder = useRoleReorderController({
       kit, writable: kit.writable, hostModels: [], rpc: uiHook.rpc,
       onPublishBusyChange: () => {}, onGitPublished: () => {},
@@ -440,16 +460,47 @@ test('Dispatch priorities offer only eligible IDs, support compact navigation, u
       onApplyRemoteUpdate: () => {}, onDismissRemoteUpdate: () => {}, onReloadKit: async () => true,
     });
   }
+  function WorkflowHarness() {
+    const locale = uiHook.locale === 'zh-CN' ? 'zh-CN' : 'en';
+    const reorder = useRoleReorderController({
+      kit, writable: kit.writable, hostModels: [], rpc: uiHook.rpc,
+      onPublishBusyChange: () => {}, onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    return SkillWorkflowCard({
+      skillName: 'paseo-engineering',
+      workflow: wf,
+      skillEnabled: true,
+      kit,
+      reorder,
+      fleetCatalog: makeSampleFleetCatalog(),
+      hostModels: [],
+      writable: kit.writable,
+      busy: false,
+      syncableTargetsCount: 2,
+      selectedStageId,
+      onSelectStage: (id) => { selectedStageId = id; },
+      onSelectDuty: (duty) => reorder.priority.selectRole(duty),
+      onOpenEditRole: (id) => { edited = id; },
+      locale,
+      compact,
+      colors: FALLBACK_COLORS,
+      t: createStaticTranslator(locale),
+    });
+  }
   states = [];
   expectedHookOrder = null;
   uiHook.locale = 'en';
   try {
-    kit.roleRoutes = undefined;
-    assert.doesNotMatch(textOf(render(Harness)), /Add Candidate Model/);
-    expectedHookOrder = [...hookOrderLog];
-    kit.roleRoutes = routes;
+    // RolesView never renders skill-internal candidate panels even when roleRoutes is present!
+    assert.doesNotMatch(textOf(render(RolesOnlyHarness)), /Add Candidate/);
+    assert.match(textOf(render(RolesOnlyHarness)), /Builder.*Codex · gpt-5/);
+
+    states = [];
+    expectedHookOrder = null;
     const button = (name: string) => {
-      const item = collect(render(Harness), (el) => el.type === 'Pressable' && el.props.accessibilityLabel === name);
+      const item = collect(render(WorkflowHarness), (el) => el.type === 'Pressable' && el.props.accessibilityLabel === name);
       assert.equal(item.length, 1, 'Expected a unique button for ' + name);
       return item[0].props;
     };
@@ -458,65 +509,55 @@ test('Dispatch priorities offer only eligible IDs, support compact navigation, u
       assert.ok(!item.disabled, name);
       item.onPress();
     };
-    const initial = textOf(render(Harness));
+    kit.roleRoutes = routes;
+    const initial = textOf(render(WorkflowHarness));
+    expectedHookOrder = [...hookOrderLog];
     assert.deepEqual(kit.roleRoutes.roles.worker, ['coder', 'review']);
+    assert.match(initial, /Execution Priority \(Isolated Worker\)/);
     assert.match(initial, /gpt-5/);
-    assert.match(initial, /Mode auto-review.*Reasoning high/);
     assert.doesNotMatch(initial, /[\u4e00-\u9fff]/);
     assert.ok(button('Move up coder').disabled);
-    assert.ok(button('Save & Sync (2)').disabled);
     // Inline add reuses only selectable existing profiles not already in this duty.
-    press('+ Add Candidate Model');
-    const [picker] = collect(render(Harness), (el) => el.type === FormSelectRow);
+    press('+ Add Candidate');
+    const [picker] = collect(render(WorkflowHarness), (el) => el.type === FormSelectRow);
     assert.deepEqual(picker.props.options.map((option: {value: string}) => option.value), ['backup']);
     picker.props.onSelect('backup');
-    assert.match(textOf(render(Harness)), /gemini-lab/);
-    assert.ok(button('Open per-device overrides and details for coder').disabled);
+    assert.match(textOf(render(WorkflowHarness)), /gemini-lab/);
     press('Move up backup');
-    const panel = collect(render(Harness), (el) => el.props?.testID === 'role-candidate-panel')[0];
+    const panel = collect(render(WorkflowHarness), (el) => el.props?.testID === 'workflow-inspector-candidates')[0];
     assert.ok(textOf(panel).indexOf('gemini-lab') < textOf(panel).indexOf('gemini-pro'));
     press('Remove backup from this priority list');
-    assert.ok(button('Save to Repo').disabled);
-    press('Triage · 1 candidate');
+    // Click triage node on flowchart -> switches inspector to Essence Triage (1 candidate, remove disabled)
+    const triageNode = collect(render(WorkflowHarness), (el) => el.props?.testID === 'workflow-stage-node-triage')[0];
+    triageNode.props.onPress();
     assert.ok(button('Remove review from this priority list').disabled);
     compact = true;
     uiHook.locale = 'zh-CN';
-    press('执行 · 2 个候选');
+    const buildNode = collect(render(WorkflowHarness), (el) => el.props?.testID === 'workflow-stage-node-build')[0];
+    buildNode.props.onPress();
     press('上移角色 review');
-    assert.ok(!button('保存并同步（2 台）').disabled);
-    press('恢复技能默认值');
-    assert.match(textOf(render(Harness)), /六个职责都会恢复/);
-    press('撤销恢复');
-    assert.ok(button('上移角色 review').disabled);
+    assert.ok(!button('保存并同步 (2)').disabled);
     press('取消');
-    press('继续编辑');
-    assert.ok(!button('仅保存到仓库').disabled);
-    press('取消');
-    press('放弃并返回');
     uiHook.locale = 'en';
     press('Change model for candidate #1');
-    assert.equal(collect(render(Harness), (el) => el.type === ModelConfigForm).length, 1);
-    const cancelButtons = collect(render(Harness), (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Cancel');
-    assert.equal(cancelButtons.length, 1, 'only the inline editor exposes Cancel while clean');
-    cancelButtons[0].props.onPress();
-    press('Open per-device overrides and details for coder');
+    assert.equal(collect(render(WorkflowHarness), (el) => el.type === ModelConfigForm).length, 1);
+    press('Cancel');
+    press('Edit configuration for coder');
     assert.equal(edited, 'coder');
     // A new upstream skill may reference a profile hidden in the overlay before this editor existed.
     kit.roleRoutesOverridden = false;
     kit.roleRoutes = { ...routes, roles: { ...routes.roles, worker: ['hidden', 'coder', 'review'] } };
-    assert.match(textOf(render(Harness)), /Missing or ineligible configuration \(hidden\)/);
-    assert.ok(button('Save to Repo').disabled);
+    assert.match(textOf(render(WorkflowHarness)), /Missing or ineligible configuration \(hidden\)/);
     press('Remove hidden from this priority list');
-    assert.doesNotMatch(textOf(render(Harness)), /Missing or ineligible configuration/);
-    assert.ok(!button('Save to Repo').disabled);
+    assert.doesNotMatch(textOf(render(WorkflowHarness)), /Missing or ineligible configuration/);
+    assert.ok(!button('Save Models').disabled);
     press('Cancel');
-    press('Discard & Back');
     kit.roleRoutes = routes;
     kit.roleRoutesOverridden = true;
     uiHook.locale = 'zh-CN';
     kit.writable = false;
     assert.ok(button('上移角色 review').disabled);
-    assert.ok(button('+ 添加候选模型').disabled);
+    assert.ok(button('+ 添加备选模型').disabled);
   } finally {
     uiHook.locale = previous;
     states = [];
@@ -9066,7 +9107,8 @@ test('role editor fallback pre-selects DeepSeek default models cleanly', () => {
   assert.equal(catalog.openai.length, 2);
 });
 
-test('RolePriorities picker offers DeepSeek and Claude profiles and saves cleanly', async () => {
+test('SkillWorkflowCard candidate picker offers DeepSeek and Claude profiles and saves cleanly', async () => {
+  const { SkillWorkflowCard } = await import('../client/skill-workflow-card.tsx');
   const baseKit = routeFixture();
   const kit = makeSampleKit({
     ...baseKit,
@@ -9076,6 +9118,12 @@ test('RolePriorities picker offers DeepSeek and Claude profiles and saves cleanl
       { id: 'claude_rev', name: 'Claude Reviewer', provider: 'claude', model: 'claude-opus-4-8[1m]' },
     ],
   });
+  const wf = {
+    version: 1 as const,
+    skill: 'paseo-engineering',
+    roles: [{ id: 'worker', writable: true, name: 'Isolated Worker', summary: 'Builds' }],
+    modes: [{ id: 'gear-1', name: 'Gear 1', stages: [{ id: 'build', name: 'Build', role: 'worker' }] }],
+  };
   const payloads: Record<string, unknown>[] = [];
   let ctrl!: ReturnType<typeof useRoleReorderController>;
   function Harness() {
@@ -9086,13 +9134,21 @@ test('RolePriorities picker offers DeepSeek and Claude profiles and saves cleanl
       onPushHost: async () => ({ ok: true, message: 'ok' }),
       toast: { show: () => {}, error: () => {} },
     });
-    return RolesView({
-      kit, writable: kit.writable, profiles: kit.profiles, loading: false, revalidating: false,
-      loadError: null, isCheckingWritable: false, hubSupported: true, hostModels: [],
-      fleetCatalog: makeSampleFleetCatalog(), remoteUpdateNotice: null, syncableTargetsCount: 0,
-      reorder: ctrl, compact: false, colors: FALLBACK_COLORS, onOpenCreateRole: () => {},
-      onOpenEditRole: () => {}, onDuplicateRole: () => {}, onRetryLoad: () => {},
-      onApplyRemoteUpdate: () => {}, onDismissRemoteUpdate: () => {}, onReloadKit: async () => true,
+    return SkillWorkflowCard({
+      skillName: 'paseo-engineering',
+      workflow: wf,
+      skillEnabled: true,
+      kit,
+      reorder: ctrl,
+      fleetCatalog: makeSampleFleetCatalog(),
+      hostModels: [],
+      writable: kit.writable,
+      busy: false,
+      syncableTargetsCount: 0,
+      locale: 'en',
+      compact: false,
+      colors: FALLBACK_COLORS,
+      t: createStaticTranslator('en'),
     });
   }
   rpcHandler = (name, data) => {
@@ -9109,13 +9165,13 @@ test('RolePriorities picker offers DeepSeek and Claude profiles and saves cleanl
   uiHook.locale = 'en';
   try {
     render(Harness);
-    ctrl.priority.startAdd();
+    ctrl.priority.startAdd('worker');
     const [picker] = collect(render(Harness), (el) => el.type === FormSelectRow);
     const values = picker.props.options.map((option: { value: string }) => option.value);
     assert.deepEqual(values, ['backup', 'ds_worker', 'claude_rev']);
     picker.props.onSelect('ds_worker');
     render(Harness);
-    ctrl.priority.startAdd();
+    ctrl.priority.startAdd('worker');
     const [picker2] = collect(render(Harness), (el) => el.type === FormSelectRow);
     picker2.props.onSelect('claude_rev');
     render(Harness);
@@ -9331,61 +9387,9 @@ test('RolesView and SkillsView render Personal Agents, disabled-skill Agent Flow
   const enText = textOf(enTree);
   assert.doesNotMatch(enText, /[\u4e00-\u9fff]/, 'Zero CJK leaks in English RolesView');
   assert.match(enText, /Personal Agents.*Root Architect.*Think from root invariants/);
+  assert.match(enText, /Model Presets.*Gemini 4 Carbon/);
   assert.match(enText, /Import Local Paseo Profiles.*Local Coder/);
-  assert.match(enText, /Disabled · Configurable.*Isolated Worker.*Writable/);
-
-  // Verify vertical Bézier connector SVG is rendered via Icon
-  const svgIcons = collect(enTree, (el) => typeof el.props?.icon?.svg === 'string');
-  assert.ok(svgIcons.length >= 1, 'Expected vertical Bézier workflow SVG connector icon');
-  assert.match(String(svgIcons[0].props.icon.svg), /\bC\s+\d+/);
-
-  // Switch workflow diagram mode from Gear 1 to Gear 2 while paseo-engineering stays disabled
-  const gear2Btn = collect(enTree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Gear 2 · Deep Solve')[0];
-  assert.ok(gear2Btn);
-  gear2Btn.props.onPress();
-  const gear2Tree = render(RolesHarness);
-  assert.match(textOf(gear2Tree), /Selected Node.*1\. User Align.*Human Gate/);
-
-  // Click second stage node ("Isolated Build") -> inspector switches to node #2 ("Parallel") with 0 hook drift
-  const buildNode = collect(
-    gear2Tree,
-    (el) => el.type === 'Pressable' && el.props.testID === 'workflow-stage-node-implement',
-  )[0];
-  assert.ok(buildNode, 'Expected clickable stage node implement');
-  buildNode.props.onPress();
-  const afterStageSelectTree = render(RolesHarness);
-  assert.match(textOf(afterStageSelectTree), /Selected Node.*2\. Isolated Build.*Parallel/);
-
-  // Click "Edit Node Text", rename node, and save -> publishes workflow CoW with preserveDisabled: true
-  const editNodeBtn = collect(
-    afterStageSelectTree,
-    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Edit Node Text',
-  )[0];
-  assert.ok(editNodeBtn, 'Expected Edit Node Text button in Node Inspector');
-  editNodeBtn.props.onPress();
-  const editingNodeTree = render(RolesHarness);
-  const nameInput = collect(
-    editingNodeTree,
-    (el) => el.type === 'TextInput' && el.props.accessibilityLabel === 'Node Name',
-  )[0];
-  assert.ok(nameInput);
-  nameInput.props.onChangeText('Worktree Build v2');
-  const saveNodeTree = render(RolesHarness);
-  const saveNodeBtn = collect(
-    saveNodeTree,
-    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Save Node',
-  )[0];
-  assert.ok(saveNodeBtn);
-  saveNodeBtn.props.onPress();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(publishedPayloads.length, 1);
-  assert.equal(publishedPayloads[0].upsertedSkills[0].name, 'paseo-engineering');
-  assert.equal(publishedPayloads[0].upsertedSkills[0].preserveDisabled, true);
-  assert.equal(
-    publishedPayloads[0].upsertedSkills[0].workflow.modes[1].stages[1].name.en,
-    'Worktree Build v2',
-  );
-  publishedPayloads.length = 0;
+  assert.doesNotMatch(enText, /Isolated Worker/, 'RolesView must not leak disabled skill workflows');
 
   // Toggle Personal Agent OFF via CompactSwitch -> publishes enabled:false and cleanly resets publish.isActive
   const toggleAgentSwitch = collect(
@@ -9407,12 +9411,23 @@ test('RolesView and SkillsView render Personal Agents, disabled-skill Agent Flow
     },
   ]);
   assert.equal(hiddenCtrl.publish.isActive, false, 'publish controller must reset cleanly after toggle');
+  publishedPayloads.length = 0;
 
-  // Verify SkillsView switch toggles private skill OFF via disabledSkills without deleting files
+  // Verify SkillsView hosts the expandable Skill Workflow Studio (under collapsed Hidden Upstream Skills when disabled) and toggles private skills OFF
   states = [];
   expectedHookOrder = null;
-  uiHook.locale = 'zh-CN';
+  uiHook.locale = 'en';
   function SkillsHarness() {
+    const reorder = useRoleReorderController({
+      kit,
+      writable: true,
+      hostModels: [],
+      rpc: uiHook.rpc,
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
     hiddenCtrl = useHiddenUpstreamController({
       kit,
       writable: true,
@@ -9433,6 +9448,8 @@ test('RolesView and SkillsView render Personal Agents, disabled-skill Agent Flow
       isCheckingWritable: false,
       hubSupported: true,
       hostModels: [],
+      fleetCatalog: makeSampleFleetCatalog(),
+      reorder,
       remoteUpdateNotice: null,
       hiddenRestore: hiddenCtrl,
       syncableTargetsCount: 0,
@@ -9446,6 +9463,77 @@ test('RolesView and SkillsView render Personal Agents, disabled-skill Agent Flow
       onReloadKit: async () => true,
     });
   }
+  const initialSkillsTree = render(SkillsHarness);
+  expectedHookOrder = [...hookOrderLog];
+  assert.doesNotMatch(textOf(initialSkillsTree), /Isolated Worker/, 'Hidden disabled skill workflow stays collapsed initially');
+
+  // Expand Hidden Upstream Skills (1) -> click Agent Flow (2) on paseo-engineering
+  const hiddenSectionToggle = collect(
+    initialSkillsTree,
+    (el) => el.type === 'Pressable' && textOf(el).includes('Hidden Upstream Skills'),
+  )[0];
+  assert.ok(hiddenSectionToggle);
+  hiddenSectionToggle.props.onPress();
+  const expandedHiddenTree = render(SkillsHarness);
+  const openFlowBtn = collect(
+    expandedHiddenTree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Toggle agent flow diagram for paseo-engineering',
+  )[0];
+  assert.ok(openFlowBtn);
+  openFlowBtn.props.onPress();
+  const flowTree = render(SkillsHarness);
+  assert.match(textOf(flowTree), /Disabled.*Isolated Worker.*Writable/);
+
+  const svgIcons = collect(flowTree, (el) => typeof el.props?.icon?.svg === 'string');
+  assert.ok(svgIcons.length >= 1, 'Expected vertical Bézier workflow SVG connector icon in SkillsView');
+  assert.match(String(svgIcons[0].props.icon.svg), /\bC\s+\d+/);
+
+  const gear2Btn = collect(flowTree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Gear 2 · Deep Solve')[0];
+  assert.ok(gear2Btn);
+  gear2Btn.props.onPress();
+  const gear2Tree = render(SkillsHarness);
+  assert.match(textOf(gear2Tree), /Selected Node.*1\. User Align.*Human Gate/);
+
+  const buildNode = collect(
+    gear2Tree,
+    (el) => el.type === 'Pressable' && el.props.testID === 'workflow-stage-node-implement',
+  )[0];
+  assert.ok(buildNode);
+  buildNode.props.onPress();
+  const afterStageSelectTree = render(SkillsHarness);
+  assert.match(textOf(afterStageSelectTree), /Selected Node.*2\. Isolated Build.*Parallel/);
+
+  const editNodeBtn = collect(
+    afterStageSelectTree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Edit Node Text',
+  )[0];
+  assert.ok(editNodeBtn);
+  editNodeBtn.props.onPress();
+  const editingNodeTree = render(SkillsHarness);
+  const nameInput = collect(
+    editingNodeTree,
+    (el) => el.type === 'TextInput' && el.props.accessibilityLabel === 'Node Name',
+  )[0];
+  assert.ok(nameInput);
+  nameInput.props.onChangeText('Worktree Build v2');
+  const saveNodeTree = render(SkillsHarness);
+  const saveNodeBtn = collect(
+    saveNodeTree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Save Node',
+  )[0];
+  assert.ok(saveNodeBtn);
+  saveNodeBtn.props.onPress();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(publishedPayloads.length, 1);
+  assert.equal(publishedPayloads[0].upsertedSkills[0].name, 'paseo-engineering');
+  assert.equal(publishedPayloads[0].upsertedSkills[0].preserveDisabled, true);
+  assert.equal(
+    publishedPayloads[0].upsertedSkills[0].workflow.modes[1].stages[1].name.en,
+    'Worktree Build v2',
+  );
+
+  // Toggle private skill OFF via CompactSwitch
+  uiHook.locale = 'zh-CN';
   const skillsTree = render(SkillsHarness);
   const toggleSkillSwitch = collect(
     skillsTree,

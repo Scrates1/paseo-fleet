@@ -187,6 +187,7 @@ registerHooks({
 
 const { useRoleReorderController } = await import("../client/use-role-reorder.ts");
 const { RolesView } = await import("../client/roles-view.tsx");
+const { SkillWorkflowCard } = await import("../client/skill-workflow-card.tsx");
 const { PublishProgressPanel } = await import("../client/publish-progress-panel.tsx");
 const { FALLBACK_COLORS } = await import("../client/ui-primitives.tsx");
 const { buildNavigationItems } = await import("../client/dashboard-model.ts");
@@ -576,6 +577,72 @@ function makeRolesHarness(options: RolesViewHarnessOptions) {
     return { tree, ctrl: handle.ctrl as RoleReorderController };
   }
   return { redraw, setNotice: (notice: RemoteKitUpdateNotice | null) => { mutable.notice = notice; } };
+}
+
+const SAMPLE_SKILL_WORKFLOW = {
+  version: 1 as const,
+  skill: "paseo-engineering",
+  roles: [
+    { id: "worker", tag: "[Worker]", writable: true, name: "Isolated Worker", summary: "Builds" },
+    { id: "reviewer", tag: "[Reviewer]", writable: false, name: "Independent Reviewer", summary: "Audits" },
+  ],
+  modes: [
+    {
+      id: "gear-1",
+      name: "Gear 1",
+      stages: [
+        { id: "implement", name: "Isolated Fix", role: "worker", count: "1" },
+        { id: "review", name: "Post-Review", role: "reviewer", count: "1" },
+      ],
+    },
+  ],
+};
+
+function makeWorkflowHarness(options: RolesViewHarnessOptions & { selectedStageId?: string }) {
+  const handle: { ctrl?: RoleReorderController } = {};
+  function Harness() {
+    const t = options.t ?? createStaticTranslator("en");
+    const ctrl = useRoleReorderController({
+      kit: options.kit,
+      writable: options.writable ?? true,
+      hostModels: options.hostModels ?? [],
+      fleetCatalog: options.catalog ?? makeCatalog(),
+      remoteChanged: options.remoteChanged ?? false,
+      rpc: testRpc(),
+      onPublishBusyChange: () => {},
+      onGitPublished: options.onGitPublished ?? (() => {}),
+      onPushHost: options.onPushHost ?? (async () => ({ ok: true, message: "ok" })),
+      isProgressVisible: () => true,
+      toast: { show: () => {}, error: () => {} },
+      t,
+    });
+    handle.ctrl = ctrl;
+    return SkillWorkflowCard({
+      skillName: "paseo-engineering",
+      workflow: SAMPLE_SKILL_WORKFLOW,
+      skillEnabled: true,
+      kit: options.kit,
+      reorder: ctrl,
+      fleetCatalog: options.catalog ?? makeCatalog(),
+      hostModels: options.hostModels ?? [],
+      writable: options.writable ?? true,
+      busy: Boolean(options.hiddenRestore?.confirmRoleId || options.hiddenRestore?.publish.isActive),
+      syncableTargetsCount: 2,
+      selectedStageId: options.selectedStageId ?? "implement",
+      onOpenEditRole: options.onOpenEditRole,
+      canvasWidth: options.canvasWidth,
+      locale: "en",
+      compact: options.compact ?? false,
+      colors: FALLBACK_COLORS,
+      t,
+    });
+  }
+  return {
+    redraw() {
+      const tree = renderComponent(Harness, {});
+      return { tree, ctrl: handle.ctrl as RoleReorderController };
+    },
+  };
 }
 
 function resetState(): void {
@@ -1045,51 +1112,45 @@ test("Unicode model IDs mint deterministic single-underscore route IDs and persi
   assert.equal(Object.hasOwn(staged, "thinkingOptionId"), false);
   });
 
-test("Workbench renders provider coverage hint, responsive layouts and keeps detail buttons clickable when read-only", () => {
+test("Workflow studio renders provider coverage hint, unified role naming, and RolesView keeps rows clickable when read-only", () => {
   resetState();
   const catalog = makeCatalog();
   const opened: string[] = [];
-  const harness = makeRolesHarness({ kit: makeKit(), catalog, onOpenEditRole: (id) => opened.push(id) });
-  let { tree, ctrl } = harness.redraw();
-  assert.ok(byTestId(tree, "role-workbench-wide"));
-  ctrl.priority.startAdd();
+  const wfHarness = makeWorkflowHarness({ kit: makeKit(), catalog, onOpenEditRole: (id) => opened.push(id) });
+  let { tree, ctrl } = wfHarness.redraw();
+  // Unified role display name from workflow.json ("Isolated Worker") instead of mismatched generic duty key
+  assert.match(textOf(tree), /Execution Priority \(Isolated Worker\)/);
+  ctrl.priority.startAdd("worker");
   ctrl.priority.setInlineForm({ provider: "antigravity", model: "gemini-2.5-pro", modeId: "full-access", thinkingOptionId: "" });
-  tree = harness.redraw().tree;
+  tree = wfHarness.redraw().tree;
   assert.match(textOf(tree), /1\/3 online devices have Antigravity enabled/);
   ctrl.priority.cancelInline();
-  tree = harness.redraw().tree;
-  pressButton(tree, "Open per-device overrides and details for p_priv");
+  tree = wfHarness.redraw().tree;
+  pressButton(tree, "Edit configuration for p_priv");
   assert.deepEqual(opened, ["p_priv"]);
-  for (const width of [undefined, 0, 860]) {
-    resetState();
-    const wideTree = makeRolesHarness({ kit: makeKit(), canvasWidth: width }).redraw().tree;
-    assert.ok(byTestId(wideTree, "role-workbench-wide"), `expected wide layout at ${width}`);
-  }
-  for (const variant of [{ canvasWidth: 700, compact: false }, { canvasWidth: 1000, compact: true }]) {
-    resetState();
-    const compactTree = makeRolesHarness({ kit: makeKit(), ...variant }).redraw().tree;
-    assert.ok(byTestId(compactTree, "role-workbench-compact"), `expected compact layout for ${variant.canvasWidth}/${variant.compact}`);
-  }
-  // Read-only trial: Details stays clickable and RoleEditBody can still open.
+
+  // RolesView stays unified (never hijacked into a six-duty workbench) and keeps rows clickable in read-only modes
   resetState();
   const trialKit = makeKit({ writable: false, readOnlyCode: "TRIAL_UPSTREAM_ONLY", readOnlyReason: "Trial" });
   const trialOpened: string[] = [];
   const trialTree = makeRolesHarness({ kit: trialKit, writable: false, onOpenEditRole: (id) => trialOpened.push(id) }).redraw().tree;
-  const details = buttonByLabel(trialTree, "Open per-device overrides and details for p_priv");
-  assert.equal(details.props.disabled, false);
-  assert.match(textOf(details), /Details/);
-  (details.props.onPress as () => void)();
+  assert.equal(byTestId(trialTree, "role-workbench-wide"), undefined);
+  pressButton(trialTree, "View role Private Worker");
   assert.deepEqual(trialOpened, ["p_priv"]);
-  // Protected branch: Device Overrides stays clickable as well.
+
   resetState();
   const protectedKit = makeKit({ writable: false, readOnlyCode: "PROTECTED_BRANCH", readOnlyReason: "Protected" });
-  const protectedTree = makeRolesHarness({ kit: protectedKit, writable: false }).redraw().tree;
-  const adapt = buttonByLabel(protectedTree, "Open per-device overrides and details for p_priv");
-  assert.equal(adapt.props.disabled, false);
-  assert.match(textOf(adapt), /Device Overrides/);
-  });
+  const protectedOpened: string[] = [];
+  const protectedTree = makeRolesHarness({
+    kit: protectedKit,
+    writable: false,
+    onOpenEditRole: (id) => protectedOpened.push(id),
+  }).redraw().tree;
+  pressButton(protectedTree, "View role Private Worker");
+  assert.deepEqual(protectedOpened, ["p_priv"]);
+});
 
-test("Bidirectional mutual exclusion locks workbench and pool editing while allowing clean inline close", () => {
+test("Busy hidden-restore locks RolesView reorder/add actions and WorkflowNodeInspector candidate mutations", () => {
   resetState();
   const hiddenPublish = { isActive: false, isRunning: false } as unknown as HiddenUpstreamController["publish"];
   const hiddenRestore = {
@@ -1103,37 +1164,17 @@ test("Bidirectional mutual exclusion locks workbench and pool editing while allo
     dismiss: () => {},
     reset: () => {},
   } as unknown as HiddenUpstreamController;
-  const harness = makeRolesHarness({ kit: makeKit(), hiddenRestore });
-  let { tree, ctrl } = harness.redraw();
-  assert.equal(buttonByLabel(tree, "+ Add Candidate Model").props.disabled, true);
-  assert.equal(buttonByLabel(tree, "Move up p_over").props.disabled, true);
-  ctrl.priority.togglePool();
-  tree = harness.redraw().tree;
-  assert.equal(buttonByLabel(tree, "Reorder roles").props.disabled, true);
-  // Forward lock: a workbench draft locks all pool write/reorder triggers.
-  resetState();
-  const harness2 = makeRolesHarness({ kit: makeKit() });
-  ({ tree, ctrl } = harness2.redraw());
-  ctrl.priority.change({ type: "move", id: "p_over", delta: -1 });
-  ctrl.priority.togglePool();
-  tree = harness2.redraw().tree;
-  assert.equal(buttonByLabel(tree, "Reorder roles").props.disabled, true);
-  assert.equal(buttonByLabel(tree, "+ Add Standalone Profile").props.disabled, true);
-  // Clean open inline editor also locks the pool, and clean same-role select keeps selectedRole.
-  resetState();
-  const harness3 = makeRolesHarness({ kit: makeKit() });
-  ({ tree, ctrl } = harness3.redraw());
-  ctrl.priority.selectRole("reviewer");
-  ctrl.priority.togglePool();
-  ctrl.priority.startAdd();
-  tree = harness3.redraw().tree;
-  assert.equal(buttonByLabel(tree, "Reorder roles").props.disabled, true);
-  ctrl.priority.cancelInline();
-  ctrl = harness3.redraw().ctrl;
-  assert.equal(ctrl.priority.selectedRole, "reviewer");
-  });
+  const rolesTree = makeRolesHarness({ kit: makeKit(), hiddenRestore }).redraw().tree;
+  assert.equal(buttonByLabel(rolesTree, "Reorder roles").props.disabled, true);
+  assert.equal(buttonByLabel(rolesTree, "Add shared role").props.disabled, true);
 
-test("Cold-boot nav badge waits for paseo-engineering kits and reports six roles or profile count", () => {
+  resetState();
+  const wfTree = makeWorkflowHarness({ kit: makeKit(), hiddenRestore }).redraw().tree;
+  assert.equal(buttonByLabel(wfTree, "+ Add Candidate").props.disabled, true);
+  assert.equal(buttonByLabel(wfTree, "Move up p_over").props.disabled, true);
+});
+
+test("Sidebar Agent Roles badge always reports actual profile count without special-casing paseo-engineering", () => {
   resetState();
   const t = createStaticTranslator("en");
   const fleet = { hubLoaded: true } as unknown as ReturnType<typeof useFleetController>;
@@ -1160,14 +1201,14 @@ test("Cold-boot nav badge waits for paseo-engineering kits and reports six roles
       fleetObsSettled: true,
       attentionCount: 0,
     }).find((item) => item.id === "roles")?.count;
-  assert.equal(rolesCount(null, hubSource(["paseo-engineering"])), undefined);
-  assert.equal(rolesCount(makeKit(), hubSource(["paseo-engineering"])), 6);
+  assert.equal(rolesCount(null, hubSource(["paseo-engineering"], [profile("a", "A", "codex", "gpt-5")])), 1);
+  assert.equal(rolesCount(makeKit(), hubSource(["paseo-engineering"])), 5);
   assert.equal(rolesCount(makeKit({ roleRoutes: undefined }), null), 5);
   assert.equal(rolesCount(null, hubSource(["code-review"], [profile("a", "A", "codex", "gpt-5")])), 1);
   assert.equal(rolesCount(null, null), undefined);
-  });
+});
 
-test("Legacy RolesView partial mocks fall back to the classic list and keep hook order stable", async () => {
+test("RolesView always renders unified role/preset list regardless of roleRoutes and keeps hook order stable across transitions", async () => {
   resetState();
   const kit = makeKit({ roleRoutes: undefined });
   const legacyReorder = {
@@ -1208,7 +1249,7 @@ test("Legacy RolesView partial mocks fall back to the classic list and keep hook
   const tree = renderComponent(LegacyHarness, {});
   assert.match(textOf(tree), /Private Worker/);
   assert.equal(byTestId(tree, "role-workbench-wide"), undefined);
-  // Even with roleRoutes present, a mock without `priority` keeps the classic fallback.
+  // Even with roleRoutes present, RolesView renders the unified list cleanly without workbench takeover.
   resetState();
   const routeKit = makeKit();
   function RouteMockHarness() {
@@ -1240,45 +1281,25 @@ test("Legacy RolesView partial mocks fall back to the classic list and keep hook
   const routeMockTree = renderComponent(RouteMockHarness, {});
   assert.match(textOf(routeMockTree), /Private Worker/);
   assert.equal(byTestId(routeMockTree, "role-workbench-wide"), undefined);
-  // Real workbench hook order stays constant across every interactive transition.
+
+  // Hook order stays constant across reorder & publish recovery transitions.
   resetState();
   const harness = makeRolesHarness({ kit: makeKit() });
   harness.redraw();
   expectedHookOrder = [...hookOrderLog];
   let firstDraw = harness.redraw();
   let ctrl = firstDraw.ctrl;
-  let workbenchTree = firstDraw.tree;
   const draw = () => {
     firstDraw = harness.redraw();
     ctrl = firstDraw.ctrl;
-    workbenchTree = firstDraw.tree;
     return firstDraw;
   };
-  ctrl.priority.selectRole("reviewer");
-  draw();
-  ctrl.priority.startAdd();
-  draw();
-  ctrl.priority.toggleInlineReuse();
-  draw();
-  ctrl.priority.setInlineForm({ provider: "claude", model: "claude-opus-4", modeId: "", thinkingOptionId: "high" });
-  draw();
-  ctrl.priority.confirmInline();
-  draw();
-  assert.deepEqual(ctrl.priority.draft?.routes.roles.reviewer, ["p_shared", "p_over", "p_free"]);
-  ctrl.priority.togglePool();
-  draw();
-  ctrl.priority.togglePool();
-  draw();
-  ctrl.cancel();
-  draw();
-  // Display-order reorder lifecycle inside the same hook-order assertion chain.
   ctrl.enter();
   draw();
   ctrl.move(0, 1);
   draw();
   ctrl.cancel();
   draw();
-  // CONFLICT recovery inside the same hook-order assertion chain.
   ctrl.priority.change({ type: "move", id: "p_over", delta: -1 });
   draw();
   rpcHandler = () => ({ ok: false, code: "CONFLICT", message: "Changed upstream" });
@@ -1287,9 +1308,9 @@ test("Legacy RolesView partial mocks fall back to the classic list and keep hook
   assert.equal(ctrl.publish.state.gitError?.code, "CONFLICT");
   ctrl.publish.reset();
   draw();
-  assert.ok(byTestId(workbenchTree, "role-workbench-wide"));
+  assert.match(textOf(firstDraw.tree), /Private Worker/);
   expectedHookOrder = null;
-  });
+});
 
 test("Recovery banner shows Copy Backup and Load Latest, hides Dismiss on stale-only, and survives failed reload", async () => {
   resetState();
@@ -1419,7 +1440,7 @@ test("Recovery banner hides during active Stage-2 publish and CONFLICT progress 
   assert.deepEqual(backup.roleRoutes.roles.worker, ["p_over", "p_priv", "p_up"]);
   });
 
-test("Workbench hidden-upstream restore renders its progress panel and locks pool rows", () => {
+test("Hidden-upstream role restore renders its progress panel and locks RolesView actions", () => {
   resetState();
   let dismissed = 0;
   const publish = {
@@ -1444,58 +1465,21 @@ test("Workbench hidden-upstream restore renders its progress panel and locks poo
     reset: () => {},
   } as unknown as HiddenUpstreamController;
   const harness = makeRolesHarness({ kit: makeKit(), hiddenRestore });
-  let { tree, ctrl } = harness.redraw();
-  assert.ok(byTestId(tree, "role-workbench-wide"));
-  ctrl.priority.togglePool();
-  tree = harness.redraw().tree;
+  const { tree } = harness.redraw();
   const progress = collect(tree, (el) => el.type === PublishProgressPanel)[0];
-  assert.ok(progress, "workbench must render the hidden-restore progress panel");
-  assert.ok(buttonByLabel(tree, "Open per-device overrides and details for p_priv").props.disabled);
+  assert.ok(progress, "RolesView must render the hidden-restore progress panel");
   assert.equal(buttonByLabel(tree, "Reorder roles").props.disabled, true);
-  const poolRow = collect(
-    tree,
-    (el) => el.type === "Pressable" && el.props.accessibilityLabel === "Edit role Private Worker",
-  );
-  assert.equal(poolRow.length, 0, "locked pool rows must not be pressable");
+  assert.equal(buttonByLabel(tree, "Add shared role").props.disabled, true);
   (progress.props.onDoneClose as () => void)();
   assert.equal(dismissed, 1);
-  });
+});
 
-test("Duty grid uses a 2x3 wrap layout on narrow desktop canvases", () => {
-  resetState();
-  const narrow = makeRolesHarness({ kit: makeKit(), compact: false, canvasWidth: 700 }).redraw().tree;
-  assert.ok(byTestId(narrow, "role-workbench-compact"));
-  const narrowGrid = byTestId(narrow, "role-duty-grid");
-  assert.ok(narrowGrid);
-  const narrowStyle = narrowGrid.props.style as { flexDirection?: string; flexWrap?: string; width?: unknown };
-  assert.equal(narrowStyle.flexDirection, "row");
-  assert.equal(narrowStyle.flexWrap, "wrap");
-  assert.equal(narrowStyle.width, "100%");
-  const dutyButton = pressables(narrow).find((el) =>
-    String(el.props.accessibilityLabel ?? "").startsWith("Worker · "),
-  );
-  assert.ok(dutyButton);
-  assert.equal((dutyButton.props.style as { flexBasis?: string }).flexBasis, "31%");
-  resetState();
-  const wide = makeRolesHarness({ kit: makeKit(), compact: false, canvasWidth: 860 }).redraw().tree;
-  assert.ok(byTestId(wide, "role-workbench-wide"));
-  const wideGrid = byTestId(wide, "role-duty-grid");
-  const wideStyle = wideGrid?.props.style as { flexDirection?: string; flexWrap?: string; width?: unknown };
-  assert.equal(wideStyle.flexDirection, "column");
-  assert.equal(wideStyle.flexWrap, "nowrap");
-  assert.equal(wideStyle.width, 220);
-  resetState();
-  const compactTree = makeRolesHarness({ kit: makeKit(), compact: true, canvasWidth: 1000 }).redraw().tree;
-  const compactGrid = byTestId(compactTree, "role-duty-grid");
-  assert.equal((compactGrid?.props.style as { flexDirection?: string }).flexDirection, "row");
-  });
-
-test("English candidate minting keeps generated profile names and UI free of CJK", () => {
+test("English candidate minting in WorkflowNodeInspector keeps generated profile names and UI free of CJK", () => {
   resetState();
   uiEnv.locale = "en";
-  const harness = makeRolesHarness({ kit: makeKit() });
+  const harness = makeWorkflowHarness({ kit: makeKit() });
   let { tree, ctrl } = harness.redraw();
-  ctrl.priority.startAdd();
+  ctrl.priority.startAdd("worker");
   ({ tree, ctrl } = harness.redraw());
   ctrl.priority.setInlineForm({ provider: "openrouter", model: "qwen/qwen3-coder", modeId: "full-access", thinkingOptionId: "high" });
   ({ tree, ctrl } = harness.redraw());
@@ -1506,12 +1490,10 @@ test("English candidate minting keeps generated profile names and UI free of CJK
   assert.ok(staged);
   assert.match(staged.name, /High/);
   assert.doesNotMatch(staged.name, /[\u4e00-\u9fff]/);
-  ctrl.priority.togglePool();
-  tree = harness.redraw().tree;
   const rendered = textOf(tree);
   assert.match(rendered, /qwen\/qwen3-coder \(Full Access · High\)/);
   assert.doesNotMatch(rendered, /[\u4e00-\u9fff]/);
-  });
+});
 
 test("Inline add reuses an existing idle profile by fingerprint without minting", () => {
   resetState();
@@ -1599,16 +1581,16 @@ test("Adapted hosts without overrideSource keep in-place edits while untouched u
   assert.ok(ctrl.priority.draft?.stagedProfiles.p_priv);
   // Untouched upstream with device overrides must promise a rebind, not an in-place update.
   resetState();
-  const upstreamView = makeRolesHarness({ kit: makeKit(), hostModels: [makeHostWithOverride("p_up")] });
+  const upstreamView = makeWorkflowHarness({ kit: makeKit(), hostModels: [makeHostWithOverride("p_up")] });
   const first = upstreamView.redraw();
-  first.ctrl.priority.startEdit(2);
+  first.ctrl.priority.startEdit(2, "worker");
   const upstreamTree = upstreamView.redraw().tree;
   assert.match(textOf(upstreamTree), /will not carry over/);
   assert.doesNotMatch(textOf(upstreamTree), /Updates this configuration in place/);
   resetState();
-  const privateView = makeRolesHarness({ kit: makeKit(), hostModels: [makeHostWithOverride("p_priv")] });
+  const privateView = makeWorkflowHarness({ kit: makeKit(), hostModels: [makeHostWithOverride("p_priv")] });
   const second = privateView.redraw();
-  second.ctrl.priority.startEdit(0);
+  second.ctrl.priority.startEdit(0, "worker");
   const privateTree = privateView.redraw().tree;
   assert.match(textOf(privateTree), /Updates this configuration in place/);
   });

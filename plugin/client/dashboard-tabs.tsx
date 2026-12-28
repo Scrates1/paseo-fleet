@@ -14,7 +14,6 @@ export function DashboardRoles(page: DashboardPageProps) {
     toast,
     t,
     setRoleEditor,
-    setSkillEditor,
     nextCreateKeyRef,
     policy,
   } = page.workspace;
@@ -78,13 +77,6 @@ export function DashboardRoles(page: DashboardPageProps) {
           return;
         }
         setRoleEditor({ open: true, mode: "edit", roleId });
-      }}
-      onOpenEditSkill={(skillName) => {
-        if (!kitStore.kit) {
-          toast.show(t("nav.loadingKitWait"));
-          return;
-        }
-        setSkillEditor({ open: true, originalName: skillName });
       }}
       onDuplicateRole={openDuplicateRole}
       onConnectPrivateRepo={openConnectPrivateRepo}

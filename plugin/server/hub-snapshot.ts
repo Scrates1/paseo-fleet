@@ -19,7 +19,7 @@ import { KitValidationError, composeRevision } from "./hub-types.ts";
 import type { HubSnapshotBundle, HubSnapshot, HubProfile, RawLayerData, UpstreamMirrorResult } from "./hub-types.ts";
 import { extractSkillDescription, extractSkillCompanionFiles, extractReferencedSkillsFromPrompt } from "./hub-files.ts";
 import { readRawLayerFromCheckout } from "./hub-layer.ts";
-import { applyRoleRoutes, ROLE_ROUTES_FILE } from "./hub-role-routes.ts";
+import { applyRoleRoutes } from "./hub-role-routes.ts";
 
 const CJK_PROMPT_RE = /[\u4e00-\u9fff]/;
 
@@ -99,18 +99,7 @@ export function composeLayeredSnapshot(
   const knownProfiles = inherited
     ? [...cleanProfiles, ...disabledUpstreamProfiles.filter(p => !p.missingFromUpstream)]
     : cleanProfiles;
-  const disabledFallbackRoleRoutes =
-    effectiveFiles[ROLE_ROUTES_FILE] === undefined
-      ? (privateLayer.skills.includes("paseo-engineering")
-          ? privateLayer.files[ROLE_ROUTES_FILE]
-          : upstreamResult?.layer.files[ROLE_ROUTES_FILE])
-      : undefined;
-  const routes = applyRoleRoutes(
-    effectiveFiles,
-    knownProfiles,
-    privateLayer.roleRoutes,
-    disabledFallbackRoleRoutes,
-  );
+  const routes = applyRoleRoutes(effectiveFiles, knownProfiles, privateLayer.roleRoutes);
   const effectiveSkillSet = new Set(effectiveSkills);
   let effectivePrompt: string | undefined;
   let promptDroppedWarning: { warning: string; warningCode: "UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED" } | undefined;

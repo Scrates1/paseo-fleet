@@ -21,7 +21,12 @@ import {
 } from "./kit-model.ts";
 import { buildFleetProviderCatalog } from "./model-config-form.tsx";
 import { RoleCandidateEditor } from "./role-candidate-editor.tsx";
-import { isSelectableCandidate } from "./role-candidate-model.ts";
+import {
+  countHostOverrides,
+  isSelectableCandidate,
+  profileRoleReferences,
+  type InlineEditorState,
+} from "./role-candidate-model.ts";
 import { ActionButton, CompactSwitch, HairlineList, QuietTag } from "./ui-primitives.tsx";
 import type { WorkflowNodeDraft } from "./use-hidden-upstream.ts";
 import type { RoleReorderController } from "./use-role-reorder.ts";
@@ -179,6 +184,7 @@ function InspectorCandidateRow(props: {
   } = props;
   const priority = reorder.priority;
   const headline = formatProfileHeadline(profile, id, fleetCatalog);
+  const invalidCandidate = !profile || !isSelectableCandidate(profile);
   return (
     <View
       style={{
@@ -191,7 +197,7 @@ function InspectorCandidateRow(props: {
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <QuietTag
           text={idx === 0 ? t("routing.rankPrimary") : t("routing.rankFallback", { rank: idx + 1 })}
-          tone={idx === 0 ? "accent" : "outlined"}
+          tone={invalidCandidate ? "danger" : idx === 0 ? "accent" : "outlined"}
           colors={colors}
         />
         <Text
@@ -201,6 +207,11 @@ function InspectorCandidateRow(props: {
           {headline}
         </Text>
       </View>
+      {invalidCandidate ? (
+        <Text style={{ fontSize: 11, color: colors.statusDanger }}>
+          {t("routing.missingWithId", { id })}
+        </Text>
+      ) : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
         <ActionButton
           label="↑"
@@ -230,6 +241,7 @@ function InspectorCandidateRow(props: {
         {onOpenEditRole && profile && !priority.hasDraftChanges ? (
           <ActionButton
             label={t("common.edit")}
+            testActionLabel={t("routing.edit", { id })}
             size="sm"
             variant="ghost"
             disabled={busy}
@@ -298,11 +310,47 @@ function InspectorSaveRoutesBar(props: {
   );
 }
 
+function buildCandidateEditorNotices(options: {
+  t: TranslateFn;
+  kit: HubKitGetOutput;
+  editor: InlineEditorState;
+  profile?: KitProfile;
+  refRoles: readonly RouteRole[];
+  roleLabel: string;
+  hostModels: readonly HostViewModel[];
+}): string[] {
+  const { t, kit, editor, profile, refRoles, roleLabel, hostModels } = options;
+  if (editor.mode !== "edit" || !profile) return [];
+  if (refRoles.length > 1) {
+    const others = refRoles.filter((r) => r !== editor.role).map((r) => t(`routing.${r}`));
+    return [
+      t("routing.sharedForkNotice", {
+        count: refRoles.length - 1,
+        roles: others.join(t("common.listSeparator")),
+        currentRole: roleLabel,
+      }),
+    ];
+  }
+  const overrides = countHostOverrides(profile.id, hostModels);
+  if (overrides === 0) return [];
+  const same =
+    editor.form.provider.trim().toLowerCase() === profile.provider.trim().toLowerCase() &&
+    editor.form.model.trim() === profile.model.trim();
+  const untouchedUpstream = Boolean(kit.extends || kit.upstream) && kit.profileOrigins?.[profile.id] === "upstream";
+  return [
+    same && isSelectableCandidate(profile) && !untouchedUpstream
+      ? t("routing.exclusiveKeepOverrides", { count: overrides })
+      : t("routing.rebindOverridesNotice", { count: overrides }),
+  ];
+}
+
 function CandidateQuickList(props: {
   dutyRole: RouteRole;
+  roleDisplayName: string;
   kit: HubKitGetOutput;
   reorder: RoleReorderController;
   fleetCatalog: FleetCatalogAggregate;
+  hostModels: readonly HostViewModel[];
   sharedStageCount: number;
   writable: boolean;
   busy: boolean;
@@ -314,9 +362,11 @@ function CandidateQuickList(props: {
 }) {
   const {
     dutyRole,
+    roleDisplayName,
     kit,
     reorder,
     fleetCatalog,
+    hostModels,
     sharedStageCount,
     writable,
     busy,
@@ -331,7 +381,8 @@ function CandidateQuickList(props: {
   if (!routes) return null;
   const ids = routes.roles[dutyRole];
   const byId = new Map(priority.effectiveProfiles.map((p) => [p.id, p]));
-  const roleLabel = t(`routing.${dutyRole}`);
+  const refs = profileRoleReferences(routes);
+  const roleLabel = roleDisplayName.trim() || t(`routing.${dutyRole}`);
   const locked = !priority.canEdit || Boolean(priority.draft?.discarding) || busy || !writable;
   const editor = priority.inlineEditor?.role === dutyRole ? priority.inlineEditor : null;
   const catalog = buildFleetProviderCatalog(fleetCatalog, t);
@@ -342,6 +393,10 @@ function CandidateQuickList(props: {
       label: p.name && p.name !== p.id ? `${p.name} · ${p.id}` : p.id,
       sublabel: [p.model, p.modeId || t("common.default")].join(" · "),
     }));
+  const targetProfile =
+    editor && editor.mode === "edit" && editor.targetIndex !== null
+      ? byId.get(ids[editor.targetIndex])
+      : undefined;
   const editorCard = editor ? (
     <RoleCandidateEditor
       t={t}
@@ -358,7 +413,15 @@ function CandidateQuickList(props: {
       catalog={catalog}
       fleetCatalog={fleetCatalog}
       reuseOptions={reuseOptions}
-      notices={[]}
+      notices={buildCandidateEditorNotices({
+        t,
+        kit,
+        editor,
+        profile: targetProfile,
+        refRoles: targetProfile ? (refs.get(targetProfile.id) ?? []) : [],
+        roleLabel,
+        hostModels,
+      })}
       disabled={locked}
       onChangeForm={priority.setInlineForm}
       onToggleReuse={priority.toggleInlineReuse}
@@ -645,6 +708,7 @@ export function WorkflowNodeInspector(props: WorkflowNodeInspectorProps) {
     kit,
     reorder,
     fleetCatalog,
+    hostModels = [],
     writable,
     busy,
     syncableTargetsCount,
@@ -713,12 +777,14 @@ export function WorkflowNodeInspector(props: WorkflowNodeInspectorProps) {
         ) : null}
       </View>
 
-      {kit?.roleRoutes && reorder && fleetCatalog && isWorkflowRouteRole(stage.role) ? (
+      {skillEnabled && kit?.roleRoutes && reorder && fleetCatalog && isWorkflowRouteRole(stage.role) ? (
         <CandidateQuickList
           dutyRole={stage.role}
+          roleDisplayName={roleName}
           kit={kit}
           reorder={reorder}
           fleetCatalog={fleetCatalog}
+          hostModels={hostModels}
           sharedStageCount={sharedStageCount}
           writable={writable}
           busy={busy}

@@ -1,4 +1,4 @@
-import { ROUTE_ROLES, RoleRoutesSchema, validateRoleRoutes } from "../shared/role-routes.ts";
+import { RoleRoutesSchema, validateRoleRoutes } from "../shared/role-routes.ts";
 import type { RoleRoutes } from "../shared/role-routes.ts";
 import { composeRevision, KitValidationError } from "./hub-types.ts";
 import type { HubProfile, PublishHubKitOptions, PublishLayers } from "./hub-types.ts";
@@ -12,29 +12,12 @@ export function parseRoleRoutes(raw: unknown): RoleRoutes {
   return parsed.data;
 }
 
-function adaptDisabledDefaultsToActiveProfiles(
-  defaults: RoleRoutes,
-  activeProfiles: readonly HubProfile[],
-): RoleRoutes {
-  const activeIds = new Set(activeProfiles.map((p) => p.id));
-  const fallbackId = activeProfiles[0]?.id;
-  if (!fallbackId) return defaults;
-  const nextRoles = {} as RoleRoutes["roles"];
-  for (const role of ROUTE_ROLES) {
-    const kept = defaults.roles[role].filter((id) => activeIds.has(id));
-    nextRoles[role] = kept.length > 0 ? kept : [fallbackId];
-  }
-  return { version: 1, roles: nextRoles };
-}
-
 export function applyRoleRoutes(
   files: Record<string, string>,
   profiles: HubProfile[],
   override?: RoleRoutes,
-  disabledFallbackSource?: string,
 ) {
-  const mountedSource = files[ROLE_ROUTES_FILE];
-  const source = mountedSource ?? disabledFallbackSource;
+  const source = files[ROLE_ROUTES_FILE];
   if (source === undefined) {
     if (override === undefined) return {};
     throw new KitValidationError("当前工程技能不支持候选配置。请恢复该技能或先清除候选覆盖。");
@@ -45,20 +28,14 @@ export function applyRoleRoutes(
   } catch {
     throw new KitValidationError("工程技能的 role-routes.json 默认配置无效。");
   }
-  const effectiveBase =
-    mountedSource === undefined && override === undefined
-      ? adaptDisabledDefaultsToActiveProfiles(defaults, profiles)
-      : defaults;
   let roleRoutes: RoleRoutes;
   try {
-    roleRoutes = validateRoleRoutes(override ?? effectiveBase, profiles);
+    roleRoutes = validateRoleRoutes(override ?? defaults, profiles);
   } catch (err) {
     throw new KitValidationError(err instanceof Error ? err.message : "角色候选配置无效");
   }
-  // Only mutate the composed file map when the skill itself is mounted in effectiveFiles.
-  if (mountedSource !== undefined && override !== undefined) {
-    files[ROLE_ROUTES_FILE] = JSON.stringify(roleRoutes, null, 2) + "\n";
-  }
+  // Only mutate the composed file map. Inherited files remain byte-identical after a reset.
+  if (override !== undefined) files[ROLE_ROUTES_FILE] = JSON.stringify(roleRoutes, null, 2) + "\n";
   return { roleRoutes, roleRoutesOverridden: override !== undefined };
 }
 

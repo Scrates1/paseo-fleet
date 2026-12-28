@@ -972,7 +972,7 @@ test("Vertical DAG workflow edges, Bézier layout engine, and disabled-skill rol
   assert.match(svg, /stroke-dasharray="5 4"/, "Expected dashed feedback arc");
   assert.ok(Buffer.byteLength(svg, "utf8") < 32768);
 
-  // 3. Disabled paseo-engineering still exposes editable roleRoutes (0 bundle leakage) & preserveDisabled CoW workflow edits
+  // 3. Disabled paseo-engineering NEVER fabricates roleRoutes (preserving optional presets), supports preserveDisabled CoW workflow edits, and activates roleRoutes cleanly when enabled
   const work = mkdtempSync(join(tmpdir(), "fleet-dag-studio-"));
   try {
     clearHubSnapshotCache();
@@ -1061,39 +1061,13 @@ test("Vertical DAG workflow edges, Bézier layout engine, and disabled-skill rol
       Object.keys(snap0.bundle.files).some((k) => k.startsWith("paseo-engineering/")),
       false,
     );
-    assert.ok(snap0.roleRoutes, "roleRoutes must remain configurable even while paseo-engineering is disabled");
-    assert.deepEqual(snap0.roleRoutes.roles.redteam, ["gemini_carbon"]);
-
-    // Bind &我的红队专家 to redteam while paseo-engineering stays disabled
-    const nextRoutes = {
-      version: 1 as const,
-      roles: {
-        ...snap0.roleRoutes.roles,
-        redteam: ["my_redteam", "gemini_carbon"],
-      },
-    };
-    const pubRoutes = await publishHubKit({
-      repository: privateRepo.barePath,
-      branch: "main",
-      baseRevision: privateRepo.head,
-      enablePaseoTools: true,
-      roleRoutes: nextRoutes,
-      roleRoutesBaseRevision: snap0.sourceRevision,
-      upsertedSkills: [],
-      deletedSkills: [],
-      mirrorRoot,
-      allowLocalForTesting: true,
-    });
-    assert.equal(pubRoutes.ok, true);
-    if (!pubRoutes.ok) throw Error(pubRoutes.message);
-    assert.deepEqual(pubRoutes.snapshot.roleRoutes?.roles.redteam, ["my_redteam", "gemini_carbon"]);
-    assert.equal(pubRoutes.snapshot.skills.includes("paseo-engineering"), false);
     assert.equal(
-      Object.keys(pubRoutes.snapshot.bundle.files).some((k) => k.startsWith("paseo-engineering/")),
-      false,
+      snap0.roleRoutes,
+      undefined,
+      "Disabled skill must NOT fabricate roleRoutes or hijack base model presets",
     );
 
-    // Edit node text in workflow.json via CoW with preserveDisabled: true -> stays disabled!
+    // Edit node text in workflow.json via CoW with preserveDisabled: true -> stays disabled and unmounted!
     const customizedWf = {
       ...validDagWf,
       modes: validDagWf.modes.map((m) => ({
@@ -1106,7 +1080,7 @@ test("Vertical DAG workflow edges, Bézier layout engine, and disabled-skill rol
     const pubNode = await publishHubKit({
       repository: privateRepo.barePath,
       branch: "main",
-      baseRevision: pubRoutes.newRevision,
+      baseRevision: privateRepo.head,
       enablePaseoTools: true,
       upsertedSkills: [
         {
@@ -1122,14 +1096,69 @@ test("Vertical DAG workflow edges, Bézier layout engine, and disabled-skill rol
     assert.equal(pubNode.ok, true);
     if (!pubNode.ok) throw Error(pubNode.message);
     assert.equal(pubNode.snapshot.skills.includes("paseo-engineering"), false);
-    assert.equal(
-      Object.keys(pubNode.snapshot.bundle.files).some((k) => k.startsWith("paseo-engineering/")),
-      false,
-    );
+    assert.equal(pubNode.snapshot.roleRoutes, undefined);
     assert.equal(
       pubNode.snapshot.skillWorkflows?.["paseo-engineering"]?.modes[0].stages[0].name,
       "深度根因定位",
     );
+
+    // Re-enable paseo-engineering + upstream profile -> roleRoutes activates cleanly and binds &我的红队专家
+    const pubEnable = await publishHubKit({
+      repository: privateRepo.barePath,
+      branch: "main",
+      baseRevision: pubNode.newRevision,
+      enablePaseoTools: true,
+      disabledSkills: [],
+      disabledUpstreamSkills: [],
+      disabledUpstreamProfiles: [],
+      upsertedSkills: [],
+      deletedSkills: [],
+      mirrorRoot,
+      allowLocalForTesting: true,
+    });
+    assert.equal(pubEnable.ok, true);
+    if (!pubEnable.ok) throw Error(pubEnable.message);
+    assert.ok(pubEnable.snapshot.roleRoutes);
+
+    const nextRoutes = {
+      version: 1 as const,
+      roles: {
+        ...pubEnable.snapshot.roleRoutes.roles,
+        redteam: ["my_redteam", "gemini_carbon"],
+      },
+    };
+    const pubRoutes = await publishHubKit({
+      repository: privateRepo.barePath,
+      branch: "main",
+      baseRevision: pubEnable.newRevision,
+      enablePaseoTools: true,
+      roleRoutes: nextRoutes,
+      roleRoutesBaseRevision: pubEnable.snapshot.sourceRevision,
+      upsertedSkills: [],
+      deletedSkills: [],
+      mirrorRoot,
+      allowLocalForTesting: true,
+    });
+    assert.equal(pubRoutes.ok, true);
+    if (!pubRoutes.ok) throw Error(pubRoutes.message);
+    assert.deepEqual(pubRoutes.snapshot.roleRoutes?.roles.redteam, ["my_redteam", "gemini_carbon"]);
+
+    // Turning paseo-engineering OFF again clears stale role_routes cleanly without validation errors
+    const pubDisableAgain = await publishHubKit({
+      repository: privateRepo.barePath,
+      branch: "main",
+      baseRevision: pubRoutes.newRevision,
+      enablePaseoTools: true,
+      disabledSkills: ["paseo-engineering"],
+      disabledUpstreamSkills: ["paseo-engineering"],
+      upsertedSkills: [],
+      deletedSkills: [],
+      mirrorRoot,
+      allowLocalForTesting: true,
+    });
+    assert.equal(pubDisableAgain.ok, true);
+    if (!pubDisableAgain.ok) throw Error(pubDisableAgain.message);
+    assert.equal(pubDisableAgain.snapshot.roleRoutes, undefined);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

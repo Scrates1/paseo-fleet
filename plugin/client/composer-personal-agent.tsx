@@ -73,6 +73,7 @@ const useOptionalWorkspaceLayout = (
 ).useWorkspaceLayout ?? (() => undefined);
 
 interface ExtendedPluginClientContext extends PluginClientContext {
+  composers?: (selector: { agentId: string }) => readonly RuntimeComposerHandle[];
   workspaceLayout?: (workspaceId: string) => Layout;
   addComposerPillItem?: (contribution: {
     id: string;
@@ -220,7 +221,7 @@ interface PopoverProps extends RuntimeComposerPillPopoverProps {
 }
 
 function useStandaloneChat(
-  { client, workspaceId, close }: PopoverProps,
+  { client, workspaceId, agentId, close }: PopoverProps,
   composer: RuntimeComposerHandle | null,
   t: ComposerAgentTranslateFn,
 ) {
@@ -230,6 +231,23 @@ function useStandaloneChat(
   const [opening, setOpening] = useState<string | null>(null);
   const [error, setError] = useState("");
   const pending = useRef(false);
+  const latestComposer = useRef(composer);
+  latestComposer.current = composer;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  function currentComposer() {
+    if (mounted.current) return latestComposer.current;
+    // The picker no longer receives snapshots once dismissed.
+    try {
+      return client.composers?.({ agentId })?.[0];
+    } catch {
+      return undefined;
+    }
+  }
 
   async function openNewChat(profile: PersonalAgentSummary) {
     if (!composer || pending.current) return;
@@ -244,13 +262,15 @@ function useStandaloneChat(
       if (!res.ok) throw new Error(res.message);
     } catch (err) {
       pending.current = false;
+      if (!mounted.current) return;
       setOpening(null);
       setError(t("composerAgent.newChatFailed", { message: err instanceof Error ? err.message : String(err) }));
       return;
     }
 
-    if (initialPrompt && composer.prompt === initialPrompt) composer.setPrompt("");
-    close();
+    const live = initialPrompt ? currentComposer() : null;
+    if (live && live.prompt === initialPrompt) live.setPrompt("");
+    if (mounted.current) close();
     const showStandaloneToast = () => toast.show(t("composerAgent.standaloneToast", { name: res.profileName }));
     try {
       const workspaceLayout = layout ?? client.workspaceLayout?.(workspaceId);

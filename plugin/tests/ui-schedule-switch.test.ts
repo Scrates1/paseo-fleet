@@ -10162,11 +10162,12 @@ async function setupPicker(ctx: import('node:test').TestContext, prompt: string,
   const focused: unknown[] = [];
   const panels: unknown[] = [];
   const calls: unknown[] = [];
-  const composer = {
-    prompt,
-    setPrompt(value: string) { this.prompt = value; },
-    async focus(options?: unknown) { focused.push(options); },
-  };
+  async function focus(options?: unknown) { focused.push(options); }
+  function setPrompt(value: string) {
+    composer = Object.freeze({ prompt: value, setPrompt, focus });
+    uiHook.composers = [composer];
+  }
+  let composer = Object.freeze({ prompt, setPrompt, focus });
   const props = {
     workspaceId: 'demo', agentId: 'current', theme: { colors: FALLBACK_COLORS }, layout: { compact },
     openPopover(component: typeof popup) { popup = component; events.opened++; },
@@ -10175,6 +10176,7 @@ async function setupPicker(ctx: import('node:test').TestContext, prompt: string,
   };
   const client = {
     i18n: { locale: 'zh-CN' },
+    composers: undefined as undefined | ((selector: { agentId: string }) => readonly unknown[]),
     addSlashCommand() { assert.fail('Unexpected command registration'); },
     addComposerPillItem(item: { id: string; Component: typeof pill }) {
       assert.equal(item.id, 'personal-agent');
@@ -10215,10 +10217,16 @@ async function setupPicker(ctx: import('node:test').TestContext, prompt: string,
   uiHook.composers = [composer];
   const manual = () => collect(drawPill(), (el) => el.type === 'Pressable')[0].props.onPress();
   const draw = () => render(() => popup(props));
+  let cleanups: Array<() => void> = [];
+  function unmount() {
+    for (const cleanup of cleanups) cleanup();
+    cleanups = [];
+  }
   async function load() {
+    unmount();
     states = [];
     draw();
-    effectCallbacks[0]();
+    cleanups = effectCallbacks.map((run) => run()).filter((fn) => typeof fn === 'function');
     await settlePicker();
     return draw();
   }
@@ -10230,13 +10238,16 @@ async function setupPicker(ctx: import('node:test').TestContext, prompt: string,
     if (key === 'Enter') input.onSubmitEditing();
     return prevented;
   }
-  return { host, drawPill, manual, draw, load, search, key, composer, events, focused, panels, calls, install };
+  return {
+    host, client, drawPill, manual, draw, load, unmount, search, key, events, focused, panels, calls, install,
+    get composer() { return composer; },
+  };
 }
 
 test('Composer auto-opens once per trigger, restores edits on Escape and deletes an empty trigger on Backspace', async (ctx) => {
   const p = await setupPicker(ctx, '＆');
   assert.match(textOf(p.drawPill()), /& 个人 Agent/);
-  p.composer.prompt = '＆Co';
+  p.composer.setPrompt('＆Co');
   p.drawPill();
   assert.equal(p.events.opened, 1);
   const tree = await p.load();
@@ -10254,9 +10265,9 @@ test('Composer auto-opens once per trigger, restores edits on Escape and deletes
   assert.equal(p.composer.prompt, '&missing');
   p.drawPill();
   assert.equal(p.events.opened, 1);
-  p.composer.prompt = '';
+  p.composer.setPrompt('');
   p.drawPill();
-  p.composer.prompt = '&';
+  p.composer.setPrompt('&');
   p.drawPill();
   assert.equal(p.events.opened, 2);
   await p.load();
@@ -10345,7 +10356,7 @@ test('Ctrl+Enter opens a blank chat once, Meta+Enter sends the draft and prefers
       hookPanels.push(input);
     } };
   };
-  p.composer.prompt = '&「Code Review」 检查';
+  p.composer.setPrompt('&「Code Review」 检查');
   p.manual();
   await p.load();
   p.key('ArrowDown');
@@ -10365,13 +10376,44 @@ test('Opening a chat preserves edits made in the main composer while the RPC is 
   p.manual();
   await p.load();
   p.key('Enter', { ctrlKey: true });
-  p.composer.setPrompt('后来写的草稿');
+  const original = p.composer;
+  original.setPrompt('后来写的草稿');
+  assert.ok(Object.isFrozen(original));
+  assert.notEqual(original, p.composer);
+  assert.equal(original.prompt, '原来的任务');
+  p.draw();
   request.resolve(success());
   await settlePicker();
   assert.deepEqual(p.calls, [{ workspaceId: 'demo', profileId: 'check', task: '原来的任务' }]);
   assert.equal(p.panels.length, 1);
   assert.equal(p.composer.prompt, '后来写的草稿');
 });
+
+for (const [lookup, draft, expected] of [
+  ['live', '新草稿', '新草稿'],
+  ['live', '原任务', ''],
+  ['missing', '原任务', '原任务'],
+  ['empty', '新草稿', '新草稿'],
+  ['throws', '新草稿', '新草稿'],
+] as const) {
+  test('After picker unmount only a current, unchanged snapshot can be cleared: ' + lookup + '/' + draft, async (ctx) => {
+    const p = await setupPicker(ctx, '原任务');
+    if (lookup !== 'missing') {
+      p.client.composers = ({ agentId }) => {
+        if (lookup === 'throws') throw Error('Composer unavailable');
+        return lookup === 'live' && agentId === 'current' ? [p.composer] : [];
+      };
+    }
+    p.manual();
+    await p.load();
+    p.key('Enter', { ctrlKey: true });
+    p.unmount();
+    p.composer.setPrompt(draft);
+    await settlePicker();
+    assert.equal(p.composer.prompt, expected);
+    assert.equal(p.panels.length, 1);
+  });
+}
 
 test('IME confirmation including WebKit keyCode 229 leaves the picker and composer untouched', async (ctx) => {
   const p = await setupPicker(ctx, '&');
@@ -10431,14 +10473,14 @@ test('Picker follows the main composer, supports row presses and distinguishes m
   const p = await setupPicker(ctx, '&');
   p.drawPill();
   await p.load();
-  p.composer.prompt = '&Rev';
+  p.composer.setPrompt('&Rev');
   assert.equal(p.search().value, 'Rev');
   catalogButton(p.draw(), '&Code Review').onPress();
   assert.equal(p.composer.prompt, '&「Code Review」 ');
   assert.equal(p.focused.length, 1);
-  p.composer.prompt = '';
+  p.composer.setPrompt('');
   p.draw();
-  effectCallbacks[0]();
+  for (const run of effectCallbacks) run();
   assert.equal(p.events.closed, 2);
   p.host.profiles = [];
   p.manual();

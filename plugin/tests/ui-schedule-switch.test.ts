@@ -166,6 +166,7 @@ registerHooks({
         url:
           'data:text/javascript,' +
           encodeURIComponent(`
+   export function useWorkspaceLayout(id){return globalThis.__uiHook.workspaceLayout?.(id);}
    export function useComposers(){return globalThis.__uiHook.composers;}
    export function useSettings(){return globalThis.__uiHook.settings();}
    export function useRpc(c){return input=>globalThis.__uiHook.rpc(c,input);}
@@ -220,6 +221,7 @@ const copiedTexts: string[] = [];
 
 const uiHook = {
   composers: [] as unknown[],
+  workspaceLayout: undefined as undefined | ((id: string) => { open(input: unknown): unknown }),
   locale: 'zh-CN',
   resolveTranslation: (messages: any, key: string, options: any, locale?: string) =>
     resolveFromResources(messages?.resources ?? {}, key, options, locale),
@@ -9524,6 +9526,10 @@ test('RolesView and SkillsView render Personal Agents, disabled-skill Agent Flow
   const enText = textOf(enTree);
   assert.doesNotMatch(enText, /[\u4e00-\u9fff]/, 'Zero CJK leaks in English RolesView');
   assert.match(enText, /Personal Agents.*Root Architect.*Think from root invariants/);
+  assert.match(enText, /Type & in a chat.*New chat.*model menu at bottom-left/);
+  uiHook.locale = 'zh-CN';
+  assert.match(textOf(render(RolesHarness)), /已有对话输入 & 点名派活.*新会话.*左下角模型菜单/);
+  uiHook.locale = 'en';
   assert.match(enText, /Model Presets.*Gemini 4 Carbon/);
   assert.match(enText, /Import Local Paseo Profiles.*Local Coder/);
   assert.doesNotMatch(enText, /Isolated Worker/, 'RolesView must not leak disabled skill workflows');
@@ -9684,176 +9690,6 @@ test('RolesView and SkillsView render Personal Agents, disabled-skill Agent Flow
   assert.deepEqual(publishedPayloads[1].disabledSkills, ['article-publisher']);
   assert.deepEqual(publishedPayloads[1].deletedSkills, []);
   assert.equal(hiddenCtrl.publish.isActive, false);
-});
-
-test('Composer & Personal Agent pill, popover, and /agent slash command summon synced personal agents', async () => {
-  const { registerPersonalAgentComposer } = await import('../client/composer-personal-agent.tsx');
-  type SlashContrib = {
-    context: 'workspace' | 'agent';
-    name: string;
-    onSubmit: (ctx: Record<string, unknown>) => Promise<void>;
-  };
-  type PillContrib = {
-    id: string;
-    Component: (props: Record<string, unknown>) => unknown;
-  };
-  const slashes = new Map<string, SlashContrib>();
-  let registeredPill: PillContrib | null = null;
-  const mockClient = {
-    i18n: { locale: 'zh-CN' },
-    addSlashCommand(contrib: SlashContrib) {
-      slashes.set(contrib.name, contrib);
-      return () => {
-        slashes.delete(contrib.name);
-      };
-    },
-    addComposerPillItem(contrib: PillContrib) {
-      registeredPill = contrib;
-      return () => {
-        registeredPill = null;
-      };
-    },
-  };
-
-  const cleanups = registerPersonalAgentComposer(mockClient as never);
-  assert.equal(cleanups.length, 3);
-  const registeredSlash = slashes.get('agent');
-  assert.equal(slashes.get('agent-new')?.name, 'agent-new');
-  assert.equal(registeredPill?.id, 'personal-agent');
-  if (!registeredSlash || !registeredPill) throw Error('Expected slash and pill contributions');
-  const slash = registeredSlash as SlashContrib;
-  const pill = registeredPill as PillContrib;
-
-  const invokedPayloads: Array<Record<string, unknown>> = [];
-  const fakeRpc = async (contract: { name: string }, input: Record<string, unknown>) => {
-    if (contract.name === 'paseoshared.personal.list') {
-      return {
-        profiles: [
-          {
-            id: 'rust_auditor',
-            name: 'Rust 安全审计员',
-            provider: 'codex',
-            model: 'gpt-5.4',
-            thinkingOptionId: 'high',
-            systemPrompt: '只读审计并发安全。',
-          },
-        ],
-      };
-    }
-    if (contract.name === 'paseoshared.personal.invoke') {
-      invokedPayloads.push(input);
-      return {
-        ok: true,
-        childAgentId: 'agt_child_1',
-        profileId: 'rust_auditor',
-        profileName: 'Rust 安全审计员',
-        mode: typeof input.mode === 'string' ? input.mode : 'delegate',
-      };
-    }
-    throw Error(`Unexpected RPC ${contract.name}`);
-  };
-
-  // 1. /agent with no args throws localized usage hint listing active &Name (id)
-  await assert.rejects(
-    () =>
-      slash.onSubmit({
-        context: 'agent',
-        workspace: { id: 'wks_1' },
-        agent: { id: 'agt_parent_1' },
-        args: '',
-        rpc: fakeRpc,
-      }),
-    /&Rust 安全审计员 \(rust_auditor\)/,
-  );
-
-  // 2. /agent &rust_auditor <task> invokes personalAgentInvokeRpc in delegate mode
-  await slash.onSubmit({
-    context: 'agent',
-    workspace: { id: 'wks_1' },
-    agent: { id: 'agt_parent_1' },
-    args: '&rust_auditor 帮我检查刚写的锁顺序',
-    rpc: fakeRpc,
-  });
-  assert.equal(invokedPayloads.length, 1);
-  assert.deepEqual(invokedPayloads[0], {
-    workspaceId: 'wks_1',
-    parentAgentId: 'agt_parent_1',
-    profileId: 'rust_auditor',
-    task: '帮我检查刚写的锁顺序',
-    mode: 'delegate',
-    includeRecentContext: true,
-  });
-
-  const newChat = slashes.get('agent-new')!;
-  assert.equal(newChat.context, 'workspace');
-  assert.equal(slash.context, 'agent');
-  const panels: unknown[] = [];
-  const workspace = { id: 'wks_1' };
-  const workspaceLayout = { open: (panel: unknown) => { panels.push(panel); } };
-  await newChat.onSubmit({ context: 'workspace', workspace, workspaceLayout, args: '&「Rust 安全审计员」 检查', rpc: fakeRpc });
-  assert.deepEqual(invokedPayloads.at(-1), {
-    workspaceId: 'wks_1', profileId: 'Rust 安全审计员', task: '检查', mode: 'standalone', includeRecentContext: false,
-  });
-  assert.deepEqual(panels, [{ panelId: 'paseo/agent', params: { agentId: 'agt_child_1' } }]);
-  const current = { context: 'agent', workspace, agent: { id: 'parent' }, workspaceLayout, rpc: fakeRpc };
-  await slash.onSubmit({ ...current, args: '--new &writer 任务' });
-  assert.equal(panels.length, 2);
-  assert.equal(invokedPayloads.at(-1)?.parentAgentId, 'parent');
-  assert.equal(invokedPayloads.at(-1)?.includeRecentContext, true);
-  const messages: string[] = [];
-  const toast = { show: (message: string) => messages.push(message) };
-  await slash.onSubmit({ ...current, args: '--new --no-context &writer 任务', workspaceLayout: undefined, toast });
-  assert.equal(invokedPayloads.at(-1)?.includeRecentContext, false);
-  assert.match(messages[0], /会话列表最上面/);
-  const composer = { prompt: '/agent &writer 任务', setPrompt(value: string) { this.prompt = value; } };
-  await assert.rejects(slash.onSubmit({
-    ...current, args: '&writer 任务', composers: () => [composer],
-    rpc: async () => {
-      composer.prompt = '';
-      return { ok: false, code: 'LAUNCH_FAILED', message: 'Launch failed' };
-    },
-  }), /Launch failed/);
-  assert.equal(composer.prompt, '/agent &writer 任务');
-  assert.equal(panels.length, 2);
-  Object.assign(mockClient, { workspaceLayout: (id: string) => {
-    assert.equal(id, workspace.id);
-    return workspaceLayout;
-  } });
-  await newChat.onSubmit({ context: 'workspace', workspace, args: '&writer 检查', rpc: fakeRpc });
-  assert.deepEqual(panels[2], { panelId: 'paseo/agent', params: { agentId: 'agt_child_1' } });
-  await slash.onSubmit({
-    ...current, args: '--new &writer 任务', toast,
-    workspaceLayout: { open: async () => { throw new Error('Unsupported'); } },
-  });
-  assert.match(messages[1], /会话列表最上面/);
-
-  // 3. Composer pill renders and opens popover cleanly
-  states = [];
-  expectedHookOrder = null;
-  uiHook.locale = 'zh-CN';
-  let PopoverComp: unknown = null;
-  const pillTree = render(() =>
-    pill.Component({
-      workspaceId: 'wks_1',
-      agentId: 'agt_parent_1',
-      theme: { colors: FALLBACK_COLORS },
-      layout: { compact: false, platform: 'web' },
-      host: { id: 'srv_1', label: 'Hub' },
-      openScreen: () => {},
-      openPopover: (Comp: unknown) => {
-        PopoverComp = Comp;
-      },
-    }),
-  );
-  const pillBtn = collect(pillTree, (el) => el.type === 'Pressable')[0];
-  assert.ok(pillBtn);
-  assert.ok(textOf(pillTree).includes('& 个人 Agent'));
-  pillBtn.props.onPress();
-  assert.equal(typeof PopoverComp, 'function');
-
-  for (const fn of cleanups) fn();
-  assert.equal(slashes.size, 0);
-  assert.equal(registeredPill, null);
 });
 
 function beginRedesignTest(ctx: import('node:test').TestContext) {
@@ -10314,87 +10150,274 @@ test('Legacy instance counts survive unrelated edits, but changed invalid counts
   assert.equal(skills[0].workflow.modes[0].stages[0].name, '本地名称');
 });
 
-test('Popover auto-close, manual dismissal, filtering, selection and empty states use the main composer', async (ctx) => {
+const settlePicker = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function setupPicker(ctx: import('node:test').TestContext, prompt: string, compact = false) {
   beginRedesignTest(ctx);
   const { registerPersonalAgentComposer } = await import('../client/composer-personal-agent.tsx');
   let pill!: (props: object) => unknown;
   let popup!: (props: object) => unknown;
-  let opened = 0;
-  let closed = 0;
-  let focused = 0;
-  let screen: unknown;
+  let cleaned = false;
+  const events = { opened: 0, closed: 0, screen: null as unknown };
+  const focused: unknown[] = [];
+  const panels: unknown[] = [];
+  const calls: unknown[] = [];
   const composer = {
-    prompt: '&',
+    prompt,
     setPrompt(value: string) { this.prompt = value; },
-    async focus() { focused++; },
+    async focus(options?: unknown) { focused.push(options); },
   };
-  uiHook.composers = [composer];
   const props = {
-    workspaceId: 'demo', agentId: 'current', theme: { colors: FALLBACK_COLORS },
-    openPopover(component: typeof popup) { popup = component; opened++; },
-    openScreen(input: unknown) { screen = input; },
-    close() { closed++; },
+    workspaceId: 'demo', agentId: 'current', theme: { colors: FALLBACK_COLORS }, layout: { compact },
+    openPopover(component: typeof popup) { popup = component; events.opened++; },
+    openScreen(input: unknown) { events.screen = input; },
+    close() { events.closed++; },
+  };
+  const client = {
+    i18n: { locale: 'zh-CN' },
+    addSlashCommand() { assert.fail('Unexpected command registration'); },
+    addComposerPillItem(item: { id: string; Component: typeof pill }) {
+      assert.equal(item.id, 'personal-agent');
+      pill = item.Component;
+      return () => { cleaned = true; };
+    },
+    workspaceLayout(id: string) {
+      assert.equal(id, 'demo');
+      return { open(panel: unknown) { panels.push(panel); } };
+    },
   };
   function install(canOpenStudio: boolean) {
-    registerPersonalAgentComposer({
-      addComposerPillItem(item: { Component: typeof pill }) {
-        pill = item.Component;
-        return () => {};
-      },
-    } as never, { canOpenStudio });
+    const cleanups = registerPersonalAgentComposer(client as never, { canOpenStudio });
+    assert.equal(cleanups.length, 1);
+    ctx.after(() => { cleanups[0](); assert.ok(cleaned); });
   }
+  ctx.after(() => { uiHook.workspaceLayout = undefined; });
   const profile = { id: 'check', name: 'Code Review', provider: 'codex', model: 'sample', systemPrompt: 'One\nline' };
-  rpcHandler = () => ({ profiles: [profile] });
+  const host = {
+    profiles: [profile, { ...profile, id: 'second', name: 'Writer' }],
+    invoke: (): unknown => ({ ok: true, childAgentId: 'child', profileId: 'check', profileName: 'Code Review' }),
+  };
+  rpcHandler = (name, input) => {
+    if (name === 'paseoshared.personal.list') return { profiles: host.profiles };
+    assert.equal(name, 'paseoshared.personal.invoke');
+    calls.push(input);
+    return host.invoke();
+  };
   install(true);
-  const drawPill = () => render(() => pill(props));
-  drawPill();
-  effectCallbacks[0]();
-  assert.equal(opened, 1);
-  composer.prompt = '&Co';
-  drawPill();
-  effectCallbacks[0]();
-  assert.equal(opened, 1);
   const pillSlots = states;
+  function drawPill() {
+    states = pillSlots;
+    const tree = render(() => pill(props));
+    effectCallbacks[0]();
+    return tree;
+  }
+  assert.equal(drawPill(), null);
+  uiHook.composers = [composer];
+  const manual = () => collect(drawPill(), (el) => el.type === 'Pressable')[0].props.onPress();
   const draw = () => render(() => popup(props));
   async function load() {
     states = [];
     draw();
     effectCallbacks[0]();
-    await new Promise((resolve) => setImmediate(resolve));
+    await settlePicker();
     return draw();
   }
-  const tree = await load();
-  assert.match(textOf(tree), /Code Review.*codex \/ sample.*One line/);
-  const filters = collect(tree, (el) => el.type === 'TextInput');
-  assert.equal(filters.length, 1);
-  assert.ok(!filters[0].props.multiline);
-  assert.equal(filters[0].props.value, 'Co');
-  filters[0].props.onChangeText('missing');
-  assert.match(textOf(draw()), /没有叫「missing」的个人 Agent/);
-  composer.prompt = '&Rev';
-  catalogButton(draw(), '&Code Review').onPress();
-  assert.equal(composer.prompt, '/agent &「Code Review」 ');
-  assert.equal(focused, 1);
-  composer.prompt = '';
-  draw();
+  const search = () => field(draw(), '召唤名或 ID');
+  function key(key: string, modifiers = {}) {
+    let prevented = false;
+    const input = search();
+    input.onKeyPress({ nativeEvent: { key, ...modifiers }, preventDefault() { prevented = true; } });
+    if (key === 'Enter') input.onSubmitEditing();
+    return prevented;
+  }
+  return { host, drawPill, manual, draw, load, search, key, composer, events, focused, panels, calls, install };
+}
+
+test('Composer auto-opens once per trigger, restores edits on Escape and deletes an empty trigger on Backspace', async (ctx) => {
+  const p = await setupPicker(ctx, '＆');
+  assert.match(textOf(p.drawPill()), /& 个人 Agent/);
+  p.composer.prompt = '＆Co';
+  p.drawPill();
+  assert.equal(p.events.opened, 1);
+  const tree = await p.load();
+  assert.match(textOf(tree), /Code Review.*sample · One line/);
+  assert.doesNotMatch(textOf(tree), /召唤个人 Agent|codex/);
+  assert.equal(p.search().autoFocus, true);
+  assert.equal(p.search().value, 'Co');
+  assert.equal(p.key('Backspace'), false);
+  p.search().onChangeText('missing');
+  assert.match(textOf(p.draw()), /没有叫「missing」的个人 Agent/);
+  assert.ok(p.key('Enter'));
+  assert.equal(p.events.closed, 0);
+  assert.equal(p.composer.prompt, '＆Co');
+  assert.ok(p.key('Escape'));
+  assert.equal(p.composer.prompt, '&missing');
+  p.drawPill();
+  assert.equal(p.events.opened, 1);
+  p.composer.prompt = '';
+  p.drawPill();
+  p.composer.prompt = '&';
+  p.drawPill();
+  assert.equal(p.events.opened, 2);
+  await p.load();
+  assert.ok(p.key('Backspace'));
+  assert.equal(p.composer.prompt, '');
+  assert.equal(p.events.closed, 2);
+  assert.deepEqual(p.focused, [undefined, undefined]);
+  assert.deepEqual(p.calls, []);
+});
+
+test('Picker arrows, hover, filter, Enter and submit fallback share one selection and never send', async (ctx) => {
+  const p = await setupPicker(ctx, '帮我审一下');
+  p.manual();
+  const tree = await p.load();
+  assert.match(textOf(tree), /带这段话开新会话/);
+  assert.equal(collect(tree, (el) => el.type === 'Pressable' && textOf(el) === '新会话').length, 1);
+  const active = () => collect(p.draw(), (el) => el.props?.accessibilityState?.selected).map((el) => el.props.accessibilityLabel);
+  assert.deepEqual(active(), ['&Code Review']);
+  assert.ok(p.key('ArrowUp'));
+  assert.deepEqual(active(), ['&Writer']);
+  assert.ok(p.key('ArrowDown'));
+  assert.deepEqual(active(), ['&Code Review']);
+  catalogButton(p.draw(), '&Writer').onHoverIn();
+  assert.deepEqual(active(), ['&Writer']);
+  p.search().onChangeText('check');
+  assert.deepEqual(active(), ['&Code Review']);
+  p.search().onChangeText('');
+  assert.equal(p.key('Backspace'), false);
+  p.key('ArrowDown');
+  assert.ok(p.key('Enter'));
+  assert.equal(p.composer.prompt, '&Writer 帮我审一下');
+  const end = p.composer.prompt.length;
+  assert.deepEqual(p.focused, [{ selection: { start: end, end } }]);
+  assert.equal(p.events.closed, 1);
+  p.manual();
+  await p.load();
+  p.search().onSubmitEditing();
+  assert.equal(p.composer.prompt, '&「Code Review」 帮我审一下');
+  assert.equal(p.events.closed, 2);
+  assert.deepEqual(p.calls, []);
+});
+
+test('Keyboard selection scrolls beyond five rows and search resets to the first result', async (ctx) => {
+  const p = await setupPicker(ctx, '');
+  for (let n = 3; n <= 7; n++) {
+    p.host.profiles.push({ ...p.host.profiles[0], id: 'id' + n, name: 'Name' + n });
+  }
+  p.manual();
+  const tree = await p.load();
+  const list = collect(tree, (el) => el.type === 'ScrollView')[0].props;
+  assert.equal(list.style.maxHeight, 240);
+  const offsets: number[] = [];
+  list.ref.current = { scrollTo({ y }: { y: number }) { offsets.push(y); } };
+  p.key('ArrowUp');
+  assert.deepEqual(offsets, [96]);
+  assert.ok(catalogButton(p.draw(), '&Name7').accessibilityState.selected);
+  list.onScroll({ nativeEvent: { contentOffset: { y: 96 } } });
+  p.search().onChangeText('Name');
+  assert.deepEqual(offsets, [96, 0]);
+  assert.ok(catalogButton(p.draw(), '&Name3').accessibilityState.selected);
+  p.key('Escape');
+  assert.equal(p.composer.prompt, '');
+  assert.deepEqual(p.focused, [undefined]);
+});
+
+test('Ctrl+Enter opens a blank chat once, Meta+Enter sends the draft and prefers the layout hook', async (ctx) => {
+  const p = await setupPicker(ctx, '&Co');
+  p.drawPill();
+  await p.load();
+  assert.ok(p.key('Enter', { ctrlKey: true }));
+  assert.match(textOf(p.draw()), /正在开…/);
+  p.key('Enter', { ctrlKey: true });
+  assert.equal(p.composer.prompt, '&Co');
+  await settlePicker();
+  assert.deepEqual(p.calls, [{ workspaceId: 'demo', profileId: 'check' }]);
+  assert.equal(p.composer.prompt, '');
+  assert.equal(p.events.closed, 1);
+  const panel = { panelId: 'paseo/agent', params: { agentId: 'child' } };
+  assert.deepEqual(p.panels, [panel]);
+  const hookPanels: unknown[] = [];
+  uiHook.workspaceLayout = (id) => {
+    assert.equal(id, 'demo');
+    return { open(input) {
+      assert.equal(p.events.closed, 2);
+      assert.equal(p.composer.prompt, '');
+      hookPanels.push(input);
+    } };
+  };
+  p.composer.prompt = '&「Code Review」 检查';
+  p.manual();
+  await p.load();
+  p.key('ArrowDown');
+  assert.ok(p.key('Enter', { metaKey: true }));
+  await settlePicker();
+  assert.deepEqual(p.calls[1], { workspaceId: 'demo', profileId: 'second', task: '检查' });
+  assert.deepEqual(hookPanels, [panel]);
+  assert.deepEqual(p.panels, [panel]);
+  assert.deepEqual(p.focused, []);
+});
+
+test('Compact picker keeps draft and stays open on failure, then supports retry and navigation fallback', async (ctx) => {
+  const p = await setupPicker(ctx, '保留任务', true);
+  const before = toasts.length;
+  uiHook.workspaceLayout = () => ({ open() { throw Error('Navigation unavailable'); } });
+  p.manual();
+  const tree = await p.load();
+  assert.equal(p.search().autoFocus, false);
+  assert.match(textOf(tree), /点一行填入 &召唤名/);
+  const buttons = () => collect(p.draw(), (el) => el.type === 'Pressable' && textOf(el) === '新会话');
+  assert.equal(buttons().length, 2);
+  const success = p.host.invoke;
+  p.host.invoke = () => ({ ok: false, code: 'LAUNCH_FAILED', message: 'Host busy' });
+  buttons()[1].props.onPress();
+  await settlePicker();
+  assert.match(textOf(p.draw()), /没开成：Host busy/);
+  assert.equal(p.events.closed, 0);
+  assert.equal(p.composer.prompt, '保留任务');
+  assert.deepEqual(p.calls, [{ workspaceId: 'demo', profileId: 'second', task: '保留任务' }]);
+  p.host.invoke = () => { throw Error('Offline'); };
+  buttons()[0].props.onPress();
+  await settlePicker();
+  assert.match(textOf(p.draw()), /没开成：Offline/);
+  assert.equal(p.composer.prompt, '保留任务');
+  assert.equal(p.events.closed, 0);
+  assert.equal(toasts.length, before);
+  p.host.invoke = success;
+  buttons()[0].props.onPress();
+  await settlePicker();
+  assert.equal(p.composer.prompt, '');
+  assert.equal(p.events.closed, 1);
+  assert.match(toasts[before][1], /会话列表最上面/);
+  uiHook.workspaceLayout = () => ({ open: async () => { throw Error('Unsupported'); } });
+  p.manual();
+  await p.load();
+  buttons()[0].props.onPress();
+  await settlePicker();
+  assert.match(toasts[before + 1][1], /会话列表最上面/);
+  toasts.length = before;
+});
+
+test('Picker follows the main composer, supports row presses and distinguishes managed empty states', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load();
+  p.composer.prompt = '&Rev';
+  assert.equal(p.search().value, 'Rev');
+  catalogButton(p.draw(), '&Code Review').onPress();
+  assert.equal(p.composer.prompt, '&「Code Review」 ');
+  assert.equal(p.focused.length, 1);
+  p.composer.prompt = '';
+  p.draw();
   effectCallbacks[0]();
-  assert.equal(closed, 2);
-  states = pillSlots;
-  composer.prompt = '保留任务';
-  const manual = collect(drawPill(), (el) => el.type === 'Pressable')[0].props;
-  manual.onPress();
-  const manualTree = await load();
-  collect(manualTree, (el) => el.type === 'Pressable' && textOf(el).trim() === '新开')[0].props.onPress();
-  assert.equal(composer.prompt, '/agent --new &「Code Review」 保留任务');
-  assert.equal(focused, 2);
-  rpcHandler = () => ({ profiles: [] });
-  const empty = await load();
+  assert.equal(p.events.closed, 2);
+  p.host.profiles = [];
+  p.manual();
+  const empty = await p.load();
   catalogButton(empty, '去新建个人 Agent').onPress();
-  assert.deepEqual(screen, { screenId: 'manager', params: { tab: 'roles', create: 'personal' } });
-  states = [];
-  install(false);
-  collect(drawPill(), (el) => el.type === 'Pressable')[0].props.onPress();
-  const managed = await load();
+  assert.deepEqual(p.events.screen, { screenId: 'manager', params: { tab: 'roles', create: 'personal' } });
+  p.install(false);
+  p.manual();
+  const managed = await p.load();
   assert.match(textOf(managed), /主控设备.*共享配置 › Agent 角色/);
   assert.doesNotMatch(textOf(managed), /Paseo Fleet|去新建个人 Agent/);
 });

@@ -64,7 +64,6 @@ export default function contribute(server: PluginServerContext) {
         // Ignore hook cleanup failure on teardown.
       }
     }
-    invoker.dispose();
     hub.dispose();
     leases.clear();
   };

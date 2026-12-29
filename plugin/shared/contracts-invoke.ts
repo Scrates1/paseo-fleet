@@ -31,27 +31,22 @@ export const PersonalAgentSummarySchema = z.strictObject({
 
 export type PersonalAgentSummary = z.infer<typeof PersonalAgentSummarySchema>;
 
-export const PersonalAgentInvokeModeSchema = z.enum(["delegate", "standalone"]);
-export type PersonalAgentInvokeMode = z.infer<typeof PersonalAgentInvokeModeSchema>;
-
 const PersonalAgentTargetSchema = z
   .string()
   .min(1)
   .max(128)
   .refine((s) => !/[\0\r\n]/.test(s), "Invalid target agent identifier");
 
-const PersonalAgentTaskSchema = z
+const OptionalPersonalAgentTaskSchema = z
   .string()
-  .transform((s) => s.replace(/\r\n?/g, "\n").trim())
-  .refine((s) => s.length >= 1 && s.length <= 16384 && !s.includes("\0"), "Task must be 1..16384 chars");
+  .transform((s) => s.replace(/\r\n?/g, "\n").trim() || undefined)
+  .pipe(z.string().min(1).max(16384).refine((s) => !s.includes("\0"), "Task contains NUL").optional())
+  .optional();
 
 export const PersonalAgentInvokeInputSchema = z.strictObject({
   workspaceId: contractIdSchema,
-  parentAgentId: contractIdSchema.optional(),
   profileId: PersonalAgentTargetSchema,
-  task: PersonalAgentTaskSchema,
-  mode: PersonalAgentInvokeModeSchema.default("delegate"),
-  includeRecentContext: z.boolean().default(true),
+  task: OptionalPersonalAgentTaskSchema,
 });
 
 export type PersonalAgentInvokeInput = z.infer<typeof PersonalAgentInvokeInputSchema>;
@@ -67,7 +62,6 @@ export const PersonalAgentInvokeOutputSchema = z.discriminatedUnion("ok", [
     childAgentId: contractIdSchema,
     profileId: contractIdSchema,
     profileName: z.string().min(1).max(128),
-    mode: PersonalAgentInvokeModeSchema,
   }),
   z.strictObject({
     ok: z.literal(false),
@@ -93,50 +87,6 @@ export const personalAgentInvokeRpc = defineRpc({
   output: PersonalAgentInvokeOutputSchema,
 });
 
-export type ParsedSlashAgentCommand =
-  | {
-      ok: true;
-      target: string;
-      task: string;
-      mode: PersonalAgentInvokeMode;
-      includeRecentContext: boolean;
-    }
-  | {
-      ok: false;
-      reason: "missing_target" | "missing_task";
-      target?: string;
-    };
-
-function consumeLeadingToken(input: string): { token: string; rest: string } | null {
-  const trimmed = input.trimStart();
-  if (!trimmed) return null;
-  const pairs: ReadonlyArray<readonly [string, string]> = [
-    ['"', '"'],
-    ["'", "'"],
-    ["「", "」"],
-  ];
-  const first = trimmed[0];
-  const quotedPrefix =
-    (first === "&" || first === "@") && trimmed.length > 1 ? trimmed.slice(1) : trimmed;
-  for (const [open, close] of pairs) {
-    if (quotedPrefix.startsWith(open)) {
-      const endIdx = quotedPrefix.indexOf(close, open.length);
-      if (endIdx > open.length) {
-        return {
-          token: quotedPrefix.slice(open.length, endIdx).trim(),
-          rest: quotedPrefix.slice(endIdx + close.length).trim(),
-        };
-      }
-    }
-  }
-  const wsMatch = /\s/.exec(trimmed);
-  if (!wsMatch) return { token: trimmed.replace(/^[&@]+/, "").trim(), rest: "" };
-  return {
-    token: trimmed.slice(0, wsMatch.index).replace(/^[&@]+/, "").trim(),
-    rest: trimmed.slice(wsMatch.index).trim(),
-  };
-}
-
 export interface AmpersandTriggerMatch {
   start: number;
   end: number;
@@ -144,55 +94,22 @@ export interface AmpersandTriggerMatch {
 }
 
 export function findActiveAmpersandTrigger(text: string): AmpersandTriggerMatch | null {
-  const match = /^\s*&([^\s&]*)$/.exec(text);
-  return match ? { start: text.indexOf("&"), end: text.length, query: match[1] } : null;
+  const match = /^\s*[&＆]([^\s&＆]*)$/.exec(text);
+  return match ? { start: text.search(/[&＆]/), end: text.length, query: match[1] } : null;
 }
 
 export function formatSummonName(name: string): string {
   return /\s/.test(name) ? `&「${name}」` : `&${name}`;
 }
 
-export function composeAgentCommand(text: string, name: string, newChat: boolean): string {
-  const prefix = newChat ? "/agent --new " : "/agent ";
-  const task = findActiveAmpersandTrigger(text)
-    ? ""
-    : text.replace(/^\s*\/agent(?:-new)?(?:\s+--(?:new|no-context))*\s+&(?:「[^」]+」|"[^"]+"|'[^']+'|\S+)\s*/i, "");
-  return prefix + formatSummonName(name) + " " + task;
+export function extractStandaloneTask(text: string): string | undefined {
+  if (findActiveAmpersandTrigger(text)) return undefined;
+  const prefix = /^\s*[&＆](?:「[^」]+」|"[^"]+"|'[^']+'|(?![&＆])\S+)(?:\s+|$)/;
+  return text.replace(prefix, "").trim() || undefined;
 }
 
-export function parseSlashAgentCommand(rawArgs: string): ParsedSlashAgentCommand {
-  let cursor = rawArgs.replace(/\r\n?/g, "\n").trim();
-  let mode: PersonalAgentInvokeMode = "delegate";
-  let includeRecentContext = true;
-
-  while (cursor.startsWith("--")) {
-    const flagPart = consumeLeadingToken(cursor);
-    if (!flagPart) break;
-    if (flagPart.token === "--new") {
-      mode = "standalone";
-      cursor = flagPart.rest;
-    } else if (flagPart.token === "--no-context") {
-      includeRecentContext = false;
-      cursor = flagPart.rest;
-    } else {
-      break;
-    }
-  }
-
-  const targetPart = consumeLeadingToken(cursor);
-  if (!targetPart || !targetPart.token) {
-    return { ok: false, reason: "missing_target" };
-  }
-  if (!targetPart.rest) {
-    return { ok: false, reason: "missing_task", target: targetPart.token };
-  }
-  return {
-    ok: true,
-    target: targetPart.token,
-    task: targetPart.rest,
-    mode,
-    includeRecentContext,
-  };
+export function composePersonalAgentMention(text: string, name: string): string {
+  return formatSummonName(name) + " " + (extractStandaloneTask(text) ?? "");
 }
 
 export function extractPersonalAgentSummary(rec: Record<string, unknown>): PersonalAgentSummary | null {

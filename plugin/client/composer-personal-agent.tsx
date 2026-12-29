@@ -1,9 +1,7 @@
 import React, { type ComponentType, useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import * as pluginClient from "@getpaseo/plugin/client";
 import type {
-  PluginAgentCommandContext,
-  PluginWorkspaceCommandContext,
   PluginClientContext,
   PluginHostProps,
   PluginOpenScreenInput,
@@ -19,9 +17,9 @@ import {
   type ComposerAgentTranslateFn,
 } from "../shared/composer-agent-resources.ts";
 import {
-  composeAgentCommand,
+  composePersonalAgentMention,
+  extractStandaloneTask,
   findActiveAmpersandTrigger,
-  parseSlashAgentCommand,
   personalAgentInvokeRpc,
   personalAgentsListRpc,
   type PersonalAgentSummary,
@@ -64,12 +62,18 @@ interface RuntimeComposerPillItemProps extends PluginHostProps {
 interface RuntimeComposerHandle {
   readonly prompt: string;
   setPrompt(text: string): void;
-  focus?: (options: { selection: { start: number; end: number } }) => Promise<void>;
+  focus?: (options?: { selection: { start: number; end: number } }) => Promise<void>;
 }
+
+type Layout = { open(input: { panelId: "paseo/agent"; params: { agentId: string } }): unknown };
+
+// Resolve optional hooks once per host so every render calls the same hooks in the same order.
+const useOptionalWorkspaceLayout = (
+  pluginClient as unknown as { useWorkspaceLayout?: (workspaceId: string) => Layout }
+).useWorkspaceLayout ?? (() => undefined);
 
 interface ExtendedPluginClientContext extends PluginClientContext {
   workspaceLayout?: (workspaceId: string) => Layout;
-  toast?: Notice;
   addComposerPillItem?: (contribution: {
     id: string;
     title: PluginText;
@@ -81,16 +85,14 @@ const NativeComposerPill = (
   pluginUi as unknown as { ComposerPill?: ComponentType<RuntimeComposerPillProps> }
 ).ComposerPill;
 
-const useComposersHook = (
+const useComposers = (
   pluginClient as unknown as {
     useComposers?: (selector: { agentId: string }) => readonly RuntimeComposerHandle[];
   }
-).useComposers;
+).useComposers ?? (() => []);
 
 function useOptionalAgentComposer(agentId: string): RuntimeComposerHandle | null {
-  if (typeof useComposersHook !== "function") return null;
-  const list = useComposersHook({ agentId });
-  return Array.isArray(list) && list.length > 0 ? (list[0] ?? null) : null;
+  return useComposers({ agentId })?.[0] ?? null;
 }
 
 function summarizeSystemPrompt(prompt: string): string {
@@ -106,41 +108,6 @@ function filterProfilesByQuery(
   if (!needle) return [...profiles];
   return profiles.filter(
     (p) => p.name.toLowerCase().includes(needle) || p.id.toLowerCase().includes(needle),
-  );
-}
-
-function PersonalAgentOptionList({ profiles, onSelect, colors, t }: {
-  profiles: readonly PersonalAgentSummary[];
-  onSelect: (name: string, newChat: boolean) => void;
-  colors: PluginTheme["colors"];
-  t: ComposerAgentTranslateFn;
-}) {
-  return (
-    <ScrollView style={{ maxHeight: 240 }} keyboardShouldPersistTaps="handled">
-      {profiles.map((profile) => (
-        <View key={profile.id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`&${profile.name}`}
-            onPress={() => onSelect(profile.name, false)}
-            style={{ flex: 1, gap: 3, paddingVertical: 8 }}
-          >
-            <Text style={{ fontSize: 13, fontWeight: "600", color: colors.foreground }} numberOfLines={1}>
-              &{profile.name}
-              <Text style={{ fontSize: 11, color: colors.foregroundMuted }}>
-                {` · ${profile.provider} / ${profile.model}`}
-              </Text>
-            </Text>
-            <Text style={{ fontSize: 11, color: colors.foregroundMuted }} numberOfLines={1}>
-              {summarizeSystemPrompt(profile.systemPrompt)}
-            </Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" onPress={() => onSelect(profile.name, true)} hitSlop={6}>
-            <Text style={{ fontSize: 12, color: colors.accent }}>{t("composerAgent.newChat")}</Text>
-          </Pressable>
-        </View>
-      ))}
-    </ScrollView>
   );
 }
 
@@ -180,52 +147,237 @@ function PersonalAgentEmptyCard({
   );
 }
 
-function PersonalAgentPopover({
-  agentId, theme, close, openScreen, canOpenStudio, automatic,
-}: RuntimeComposerPillPopoverProps & { canOpenStudio: boolean; automatic: boolean }) {
+const ROW_HEIGHT = 48;
+const LIST_HEIGHT = ROW_HEIGHT * 5;
+
+function PersonalAgentRow({
+  profile, active, compact, opening, colors, t, onHover, onSelect, onOpen,
+}: {
+  profile: PersonalAgentSummary;
+  active: boolean;
+  compact: boolean;
+  opening: string | null;
+  colors: PluginTheme["colors"];
+  t: ComposerAgentTranslateFn;
+  onHover(): void;
+  onSelect(): void;
+  onOpen(): void;
+}) {
+  const busy = opening !== null;
+  const pending = opening === profile.id;
+  return (
+    <View style={{
+      flexDirection: "row", alignItems: "center", height: ROW_HEIGHT,
+      borderLeftWidth: 2, borderLeftColor: active ? colors.accent : "transparent",
+      backgroundColor: active ? colors.surface2 : "transparent",
+    }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`&${profile.name}`}
+        accessibilityState={{ selected: active, disabled: busy }}
+        disabled={busy}
+        onHoverIn={onHover}
+        onPress={onSelect}
+        style={{ flex: 1, height: "100%", justifyContent: "center", gap: 2, paddingHorizontal: 8 }}
+      >
+        <Text style={{ fontSize: 13, fontWeight: "600", color: colors.foreground }} numberOfLines={1}>
+          &{profile.name}
+        </Text>
+        <Text style={{ fontSize: 11, color: colors.foregroundMuted }} numberOfLines={1}>
+          {`${profile.model} · ${summarizeSystemPrompt(profile.systemPrompt)}`}
+        </Text>
+      </Pressable>
+      {compact || active || pending ? (
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onHoverIn={onHover}
+          onPress={onOpen}
+          style={{ paddingHorizontal: 8, height: "100%", justifyContent: "center" }}
+        >
+          <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>
+            {t(pending ? "composerAgent.opening" : "composerAgent.newChat")}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function footerHint(t: ComposerAgentTranslateFn, compact: boolean, prompt: string) {
+  if (compact) return t("composerAgent.footerTouch");
+  const platform = globalThis.navigator?.platform || globalThis.navigator?.userAgent || "";
+  const shortcut = /mac/i.test(platform) ? "⌘↵" : "Ctrl+↵";
+  return t(extractStandaloneTask(prompt) ? "composerAgent.footerKeysWithText" : "composerAgent.footerKeys", {
+    shortcut,
+  });
+}
+
+interface PopoverProps extends RuntimeComposerPillPopoverProps {
+  client: ExtendedPluginClientContext;
+  canOpenStudio: boolean;
+  automatic: boolean;
+}
+
+function useStandaloneChat(
+  { client, workspaceId, close }: PopoverProps,
+  composer: RuntimeComposerHandle | null,
+  t: ComposerAgentTranslateFn,
+) {
+  const invokeRpc = pluginClient.useRpc(personalAgentInvokeRpc);
+  const layout = useOptionalWorkspaceLayout(workspaceId);
+  const toast = useToast();
+  const [opening, setOpening] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+
+  async function openNewChat(profile: PersonalAgentSummary) {
+    if (!composer || pending.current) return;
+    pending.current = true;
+    setOpening(profile.id);
+    setError("");
+    const task = extractStandaloneTask(composer.prompt);
+    let res;
+    try {
+      res = await invokeRpc({ workspaceId, profileId: profile.id, ...(task ? { task } : {}) });
+      if (!res.ok) throw new Error(res.message);
+    } catch (err) {
+      pending.current = false;
+      setOpening(null);
+      setError(t("composerAgent.newChatFailed", { message: err instanceof Error ? err.message : String(err) }));
+      return;
+    }
+
+    if (composer.prompt) composer.setPrompt("");
+    close();
+    const showStandaloneToast = () => toast.show(t("composerAgent.standaloneToast", { name: res.profileName }));
+    try {
+      const workspaceLayout = layout ?? client.workspaceLayout?.(workspaceId);
+      if (!workspaceLayout) return showStandaloneToast();
+      const result = workspaceLayout.open({ panelId: "paseo/agent", params: { agentId: res.childAgentId } });
+      void Promise.resolve(result).catch(showStandaloneToast);
+    } catch {
+      showStandaloneToast();
+    }
+  }
+
+  return { openNewChat, opening, pending, error };
+}
+
+type SearchKeyEvent = {
+  nativeEvent: {
+    key: string;
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+    altKey?: boolean;
+    shiftKey?: boolean;
+    isComposing?: boolean;
+  };
+  preventDefault?(): void;
+};
+
+function PersonalAgentPopover(props: PopoverProps) {
+  const { agentId, layout, theme, close, openScreen, canOpenStudio, automatic } = props;
   const colors = theme?.colors ?? COMPOSER_FALLBACK_COLORS;
+  const compact = Boolean(layout?.compact);
   const { t } = useComposerAgentTranslation();
   const listAgents = pluginClient.useRpc(personalAgentsListRpc);
   const composer = useOptionalAgentComposer(agentId);
+  const { openNewChat, opening, pending, error } = useStandaloneChat(props, composer, t);
   const [profiles, setProfiles] = useState<PersonalAgentSummary[] | null>(null);
-  const [filter, setFilter] = useState<{ prompt: string; value: string } | null>(null);
-  const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [filter, setFilter] = useState<{ prompt: string; value: string; index: number } | null>(null);
+  const suppressSubmit = useRef(false);
+  const scroll = useRef<NativeScrollView>(null);
+  const offset = useRef(0);
   const prompt = composer?.prompt ?? "";
   const trigger = findActiveAmpersandTrigger(prompt);
-  const query = filter?.prompt === prompt ? filter.value : trigger?.query ?? "";
+  const current = filter?.prompt === prompt ? filter : null;
+  const query = current?.value ?? trigger?.query ?? "";
   const visible = filterProfilesByQuery(profiles ?? [], query);
+  const activeIndex = Math.min(current?.index ?? 0, Math.max(0, visible.length - 1));
+  const selected = visible[activeIndex];
+  const dismiss = !composer || (automatic && !trigger);
 
   useEffect(() => {
-    if (automatic && !trigger) {
+    if (dismiss) {
       close();
       return;
     }
     let alive = true;
     void listAgents({}).then(
       (res) => { if (alive) setProfiles(res.profiles); },
-      (err: unknown) => { if (alive) setError(err instanceof Error ? err.message : String(err)); },
+      (err: unknown) => { if (alive) setLoadError(err instanceof Error ? err.message : String(err)); },
     );
     return () => { alive = false; };
-  }, [agentId, listAgents, automatic, Boolean(trigger), close]);
+  }, [agentId, listAgents, dismiss, close]);
 
-  function select(name: string, newChat: boolean) {
-    if (!composer) return;
-    const next = composeAgentCommand(composer.prompt, name, newChat);
+  function select(profile: PersonalAgentSummary) {
+    if (!composer || pending.current) return;
+    const next = composePersonalAgentMention(composer.prompt, profile.name);
     composer.setPrompt(next);
     close();
-    void composer.focus?.({ selection: { start: next.length, end: next.length } })?.catch(() => {
-      // The host may already have switched tabs. Keep the completed prompt.
-    });
+    void composer.focus?.({ selection: { start: next.length, end: next.length } })?.catch(() => undefined);
+  }
+
+  function highlight(index: number) {
+    setFilter({ prompt, value: query, index });
+    const top = index * ROW_HEIGHT;
+    const bottom = top + ROW_HEIGHT;
+    if (top < offset.current || bottom > offset.current + LIST_HEIGHT) {
+      scroll.current?.scrollTo({ y: top < offset.current ? top : bottom - LIST_HEIGHT, animated: false });
+    }
+  }
+
+  function onKeyPress(event: SearchKeyEvent) {
+    const { key, ctrlKey, metaKey, isComposing } = event.nativeEvent;
+    suppressSubmit.current = key === "Enter";
+    if (isComposing || !composer || pending.current) return;
+    if (key === "ArrowDown" || key === "ArrowUp") {
+      event.preventDefault?.();
+      if (selected) highlight((activeIndex + (key === "ArrowDown" ? 1 : -1) + visible.length) % visible.length);
+    } else if (key === "Enter") {
+      event.preventDefault?.();
+      if (!selected) return;
+      if (ctrlKey || metaKey) void openNewChat(selected);
+      else if (!event.nativeEvent.shiftKey && !event.nativeEvent.altKey) select(selected);
+    } else if (key === "Escape" || (key === "Backspace" && automatic && !query)) {
+      event.preventDefault?.();
+      if (automatic) composer.setPrompt(key === "Escape" ? "&" + query : "");
+      close();
+      void composer.focus?.()?.catch(() => undefined);
+    }
   }
 
   return (
-    <View style={{ width: 352, maxWidth: "100%", padding: 14, gap: 10 }}>
-      <Text style={{ fontSize: 14, fontWeight: "700", color: colors.foreground }}>
-        {t("composerAgent.popoverTitle")}
-      </Text>
-      {error ? (
-        <Text style={{ color: colors.statusDanger }}>{error}</Text>
-      ) : !profiles ? (
+    <View accessibilityLabel={t("composerAgent.popoverTitle")} style={{ width: 352, maxWidth: "100%", padding: 12, gap: 8 }}>
+      <View style={{
+        height: 34, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8,
+        borderRadius: 7, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1,
+      }}>
+        <Text style={{ fontSize: 13, color: colors.foregroundMuted }}>&amp;</Text>
+        <TextInput
+          autoFocus={!compact}
+          editable={!opening}
+          value={query}
+          onChangeText={(value) => {
+            suppressSubmit.current = false;
+            setFilter({ prompt, value: value.replace(/^[&＆]+/, ""), index: 0 });
+            scroll.current?.scrollTo({ y: 0, animated: false });
+          }}
+          accessibilityLabel={t("composerAgent.search")}
+          placeholder={t("composerAgent.search")}
+          placeholderTextColor={colors.foregroundMuted}
+          onKeyPress={onKeyPress}
+          onSubmitEditing={() => {
+            if (!suppressSubmit.current && selected) select(selected);
+            suppressSubmit.current = false;
+          }}
+          style={{ flex: 1, height: 32, padding: 0, fontSize: 13, color: colors.foreground }}
+        />
+      </View>
+      {error || loadError ? <Text style={{ fontSize: 12, color: colors.statusDanger }}>{error || loadError}</Text> : null}
+      {loadError ? null : !profiles ? (
         <Text style={{ color: colors.foregroundMuted }}>{t("composerAgent.loading")}</Text>
       ) : !profiles.length ? (
         <PersonalAgentEmptyCard
@@ -236,50 +388,48 @@ function PersonalAgentPopover({
             openScreen({ screenId: "manager", params: { tab: "roles", create: "personal" } });
           } : undefined}
         />
+      ) : visible.length ? (
+        <ScrollView
+          ref={scroll}
+          style={{ maxHeight: LIST_HEIGHT }}
+          keyboardShouldPersistTaps="handled"
+          scrollEventThrottle={16}
+          onScroll={(event) => { offset.current = event.nativeEvent.contentOffset.y; }}
+        >
+          {visible.map((profile, index) => (
+            <PersonalAgentRow
+              key={profile.id}
+              profile={profile}
+              active={index === activeIndex}
+              compact={compact}
+              opening={opening}
+              colors={colors}
+              t={t}
+              onHover={() => highlight(index)}
+              onSelect={() => select(profile)}
+              onOpen={() => void openNewChat(profile)}
+            />
+          ))}
+        </ScrollView>
       ) : (
-        <>
-          <TextInput
-            value={query}
-            onChangeText={(value) => setFilter({ prompt, value })}
-            placeholder={t("composerAgent.search")}
-            placeholderTextColor={colors.foregroundMuted}
-            onSubmitEditing={() => { if (visible[0]) select(visible[0].name, false); }}
-            style={{
-              paddingHorizontal: 10, paddingVertical: 7, borderRadius: 7, borderWidth: 1,
-              borderColor: colors.border, backgroundColor: colors.surface1, color: colors.foreground,
-            }}
-          />
-          {visible.length ? (
-            <PersonalAgentOptionList profiles={visible} onSelect={select} colors={colors} t={t} />
-          ) : (
-            <Text style={{ color: colors.foregroundMuted }}>{t("composerAgent.noMatchHint", { query })}</Text>
-          )}
-          <Text style={{ fontSize: 11, color: colors.foregroundMuted }}>{t("composerAgent.footer")}</Text>
-        </>
+        <Text style={{ color: colors.foregroundMuted }}>{t("composerAgent.noMatchHint", { query })}</Text>
       )}
+      {profiles?.length ? (
+        <Text style={{ fontSize: 11, color: colors.foregroundMuted }}>{footerHint(t, compact, prompt)}</Text>
+      ) : null}
     </View>
   );
 }
 
-type Notice = { show(message: string): void };
-type Layout = { open(input: { panelId: "paseo/agent"; params: { agentId: string } }): unknown };
-type SlashContext = (PluginAgentCommandContext | PluginWorkspaceCommandContext) & {
-  args: string;
-  workspaceLayout?: Layout;
-  toast?: Notice;
-  composers?: (selector: { agentId: string }) => readonly RuntimeComposerHandle[];
-};
-
 function createPersonalAgentComposerPill(
   client: PluginClientContext,
   canOpenStudio: boolean,
-  notices: Map<string, Notice>,
 ) {
   const ManualPopover = (props: RuntimeComposerPillPopoverProps) => (
-    <PersonalAgentPopover {...props} canOpenStudio={canOpenStudio} automatic={false} />
+    <PersonalAgentPopover {...props} client={client} canOpenStudio={canOpenStudio} automatic={false} />
   );
   const AutoPopover = (props: RuntimeComposerPillPopoverProps) => (
-    <PersonalAgentPopover {...props} canOpenStudio={canOpenStudio} automatic />
+    <PersonalAgentPopover {...props} client={client} canOpenStudio={canOpenStudio} automatic />
   );
   return function PersonalAgentComposerPill(props: RuntimeComposerPillItemProps) {
     const t = createComposerAgentTranslator(client.i18n?.locale);
@@ -287,19 +437,17 @@ function createPersonalAgentComposerPill(
     const composer = useOptionalAgentComposer(props.agentId);
     const trigger = Boolean(composer && findActiveAmpersandTrigger(composer.prompt));
     const opened = useRef<string | null>(null);
-    const toast = useToast();
     const openPopoverFn = props.openPopover;
 
     useEffect(() => {
-      notices.set(props.agentId, toast);
       if (!trigger) opened.current = null;
       else if (opened.current !== props.agentId) {
         opened.current = props.agentId;
         openPopoverFn(AutoPopover);
       }
-      return () => { if (notices.get(props.agentId) === toast) notices.delete(props.agentId); };
-    }, [trigger, openPopoverFn, props.agentId, toast]);
+    }, [trigger, openPopoverFn, props.agentId]);
 
+    if (!composer) return null;
     const open = () => openPopoverFn(ManualPopover);
     if (NativeComposerPill) {
       return (
@@ -336,108 +484,18 @@ function createPersonalAgentComposerPill(
   };
 }
 
-async function openChild(ctx: SlashContext, client: ExtendedPluginClientContext, agentId: string) {
-  try {
-    const layout = typeof ctx.workspaceLayout?.open === "function"
-      ? ctx.workspaceLayout
-      : client.workspaceLayout?.(ctx.workspace.id);
-    if (typeof layout?.open !== "function") return false;
-    const result = await layout.open({ panelId: "paseo/agent", params: { agentId } });
-    return result !== false && result !== null;
-  } catch {
-    return false;
-  }
-}
-
-async function runPersonalAgentSlashCommand(
-  ctx: SlashContext,
-  client: ExtendedPluginClientContext,
-  canOpenStudio: boolean,
-  notices: Map<string, Notice>,
-): Promise<void> {
-  const t = createComposerAgentTranslator(client.i18n?.locale);
-  const parentAgentId = ctx.context === "agent" ? ctx.agent.id : undefined;
-  const command = parentAgentId ? "agent" : "agent-new";
-  const empty = t(canOpenStudio ? "composerAgent.emptyHint" : "composerAgent.managedHint");
-  const parsed = parseSlashAgentCommand(ctx.args);
-  if (!parsed.ok) {
-    const listed = await ctx.rpc(personalAgentsListRpc, {});
-    if (!listed.profiles.length) throw new Error(empty);
-    const agents = listed.profiles.map((p) => `&${p.name} (${p.id})`).join(", ");
-    throw new Error(t("composerAgent.slashUsageError", { agents, command }));
-  }
-
-  const res = await ctx.rpc(personalAgentInvokeRpc, {
-    workspaceId: ctx.workspace.id,
-    ...(parentAgentId ? { parentAgentId } : {}),
-    profileId: parsed.target,
-    task: parsed.task,
-    mode: parentAgentId ? parsed.mode : "standalone",
-    includeRecentContext: Boolean(parentAgentId && parsed.includeRecentContext),
-  });
-  if (!res.ok) {
-    if (res.code === "NO_PERSONAL_AGENTS") throw new Error(empty);
-    if (res.code === "PROFILE_NOT_FOUND") {
-      const agents = (res.availableProfiles ?? []).map((p) => `&${p.name} (${p.id})`).join(", ");
-      throw new Error(t("composerAgent.profileNotFoundError", { target: parsed.target, agents }));
-    }
-    throw new Error(res.message);
-  }
-  const standalone = res.mode === "standalone";
-  if (standalone && await openChild(ctx, client, res.childAgentId)) return;
-  const message = t(standalone ? "composerAgent.standaloneToast" : "composerAgent.delegatedToast", {
-    name: res.profileName,
-  });
-  const notice = ctx.toast ?? client.toast ?? notices.get(parentAgentId ?? "") ?? notices.values().next().value;
-  if (notice) notice.show(message);
-  else if (typeof globalThis.alert === "function") globalThis.alert(message);
-}
-
 export function registerPersonalAgentComposer(
   client: PluginClientContext,
   options?: { canOpenStudio?: boolean },
 ): Array<() => void> {
   const canOpenStudio = options?.canOpenStudio ?? true;
-  const notices = new Map<string, Notice>();
-  const PillComponent = createPersonalAgentComposerPill(client, canOpenStudio, notices);
-  const submit = async (ctx: SlashContext) => {
-    const composer = ctx.context === "agent" ? ctx.composers?.({ agentId: ctx.agent.id })[0] : undefined;
-    const original = composer?.prompt;
-    try {
-      await runPersonalAgentSlashCommand(ctx, client, canOpenStudio, notices);
-    } catch (err) {
-      if (composer && original && !composer.prompt) composer.setPrompt(original);
-      throw err;
-    }
-  };
-  const cleanups: Array<() => void> = [];
-  if (typeof client.addSlashCommand === "function") {
-    cleanups.push(
-      client.addSlashCommand({
-        name: "agent",
-        context: "agent",
-        description: composerAgentMessages.message("composerAgent.slashDescription"),
-        argumentHint: composerAgentMessages.message("composerAgent.slashArgHint"),
-        onSubmit: submit,
-      }),
-      client.addSlashCommand({
-        name: "agent-new",
-        context: "workspace",
-        description: composerAgentMessages.message("composerAgent.newDescription"),
-        argumentHint: composerAgentMessages.message("composerAgent.newArgHint"),
-        onSubmit: submit,
-      }),
-    );
-  }
   const extended = client as ExtendedPluginClientContext;
-  if (typeof extended.addComposerPillItem === "function") {
-    cleanups.push(
-      extended.addComposerPillItem({
-        id: "personal-agent",
-        title: composerAgentMessages.message("composerAgent.pillTitle"),
-        Component: PillComponent,
-      }),
-    );
-  }
-  return cleanups;
+  if (typeof extended.addComposerPillItem !== "function") return [];
+  return [
+    extended.addComposerPillItem({
+      id: "personal-agent",
+      title: composerAgentMessages.message("composerAgent.pillTitle"),
+      Component: createPersonalAgentComposerPill(client, canOpenStudio),
+    }),
+  ];
 }

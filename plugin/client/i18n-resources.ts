@@ -1478,7 +1478,7 @@ export const en = {
 
   personalAgents: {
     sectionTitle: "Personal Agents",
-    sectionSubtitle: "Roles with their own system prompt. Summon with &name in chat.",
+    sectionSubtitle: "Type & in a chat to summon (or press Ctrl+↵ / New chat for a separate session); in a new chat, pick it from the model menu at bottom-left.",
     addBtn: "+ New Personal Agent",
     addA11y: "Add personal agent",
     tag: "Personal Agent",
@@ -2926,7 +2926,7 @@ export const zhCN = {
 
   personalAgents: {
     sectionTitle: "个人 Agent",
-    sectionSubtitle: "带专属系统提示词，在对话里用 &名字 召唤。",
+    sectionSubtitle: "已有对话输入 & 点名派活（或按 Ctrl+↵ / 点「新会话」开独立会话）；空白新对话可在左下角模型菜单直接选择。",
     addBtn: "+ 新建个人 Agent",
     addA11y: "新建个人 Agent",
     tag: "个人 Agent",

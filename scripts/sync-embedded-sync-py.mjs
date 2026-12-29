@@ -34,7 +34,7 @@ const companionManifest = `${JSON.stringify(
     id: "paseo-personal-agents",
     name: "Paseo Personal Agents",
     description:
-      "Fleet-managed composer (&) summon pill and /agent launcher for synced Personal Agents",
+      "Summon synced Personal Agents with & or open a separate chat",
     requirements: {
       paseo: ">=0.15.2",
     },
@@ -68,9 +68,6 @@ const companionServerEntry = [
   "  const invoker = new PersonalAgentInvoker();",
   "  server.handle(personalAgentsListRpc, (_q, ctx) => invoker.list(ctx.paseo));",
   "  server.handle(personalAgentInvokeRpc, (q, ctx) => invoker.invoke(ctx.paseo, q));",
-  "  return () => {",
-  "    invoker.dispose();",
-  "  };",
   "}",
   "",
 ].join("\n");

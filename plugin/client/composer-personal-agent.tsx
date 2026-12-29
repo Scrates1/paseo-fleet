@@ -220,10 +220,86 @@ interface PopoverProps extends RuntimeComposerPillPopoverProps {
   automatic: boolean;
 }
 
+function getLiveComposer(client: ExtendedPluginClientContext, agentId: string) {
+  try {
+    return client.composers?.({ agentId })?.[0];
+  } catch {
+    return undefined;
+  }
+}
+
+function usePickerLifecycle(
+  { client, agentId, automatic }: PopoverProps,
+  composer: RuntimeComposerHandle | null,
+  query: string,
+) {
+  const mounted = useRef(true);
+  const exitAction = useRef<"none" | "selected" | "new-chat" | "escaped">("none");
+  const latestComposer = useRef(composer);
+  const latestQuery = useRef(query);
+  const userTypedRef = useRef(false);
+  latestComposer.current = composer;
+  latestQuery.current = query;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      // The host can capture Escape or dismiss the backdrop without calling onKeyPress.
+      if (!automatic || exitAction.current !== "none") return;
+      const live = getLiveComposer(client, agentId) ?? latestComposer.current;
+      if (!live) return;
+      let next = live.prompt;
+      if (userTypedRef.current && findActiveAmpersandTrigger(next)) {
+        next = "&" + latestQuery.current;
+        live.setPrompt(next);
+      }
+      // Let the host restore its trigger first. Ignore React's effect replay.
+      queueMicrotask(() => {
+        if (mounted.current || exitAction.current !== "none") return;
+        void live.focus?.({ selection: { start: next.length, end: next.length } })?.catch(() => undefined);
+      });
+    };
+  }, [agentId, automatic, client]);
+
+  return { mounted, exitAction, latestComposer, latestQuery, userTypedRef };
+}
+
+type SearchInputHandle = React.ComponentRef<typeof TextInput> & {
+  ownerDocument?: { readonly activeElement: unknown };
+  setSelectionRange?(start: number, end: number): void;
+};
+
+function useSearchFocus(enabled: boolean, latestQuery: React.RefObject<string>) {
+  const search = useRef<SearchInputHandle>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    function focusSearch() {
+      const input = search.current;
+      if (!input) return;
+      const owner = input.ownerDocument ?? globalThis.document;
+      const focused = owner ? owner.activeElement === input : input.isFocused?.();
+      if (!focused) input.focus?.();
+    }
+    focusSearch();
+    const end = latestQuery.current.length;
+    if (end) search.current?.setSelectionRange?.(end, end);
+    // MenuOverlay may focus the backdrop on its first animation frame.
+    if (typeof requestAnimationFrame === "function") {
+      const frame = requestAnimationFrame(focusSearch);
+      return () => globalThis.cancelAnimationFrame?.(frame);
+    }
+    const timer = setTimeout(focusSearch, 0);
+    return () => clearTimeout(timer);
+  }, [enabled, latestQuery]);
+  return search;
+}
+
 function useStandaloneChat(
   { client, workspaceId, agentId, close }: PopoverProps,
   composer: RuntimeComposerHandle | null,
   t: ComposerAgentTranslateFn,
+  { mounted, exitAction, latestComposer }: ReturnType<typeof usePickerLifecycle>,
 ) {
   const invokeRpc = pluginClient.useRpc(personalAgentInvokeRpc);
   const layout = useOptionalWorkspaceLayout(workspaceId);
@@ -231,23 +307,6 @@ function useStandaloneChat(
   const [opening, setOpening] = useState<string | null>(null);
   const [error, setError] = useState("");
   const pending = useRef(false);
-  const latestComposer = useRef(composer);
-  latestComposer.current = composer;
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-
-  function currentComposer() {
-    if (mounted.current) return latestComposer.current;
-    // The picker no longer receives snapshots once dismissed.
-    try {
-      return client.composers?.({ agentId })?.[0];
-    } catch {
-      return undefined;
-    }
-  }
 
   async function openNewChat(profile: PersonalAgentSummary) {
     if (!composer || pending.current) return;
@@ -268,8 +327,11 @@ function useStandaloneChat(
       return;
     }
 
-    const live = initialPrompt ? currentComposer() : null;
-    if (live && live.prompt === initialPrompt) live.setPrompt("");
+    exitAction.current = "new-chat";
+    if (initialPrompt) {
+      const live = mounted.current ? latestComposer.current : getLiveComposer(client, agentId);
+      if (live?.prompt === initialPrompt) live.setPrompt("");
+    }
     if (mounted.current) close();
     const showStandaloneToast = () => toast.show(t("composerAgent.standaloneToast", { name: res.profileName }));
     try {
@@ -305,7 +367,7 @@ function PersonalAgentPopover(props: PopoverProps) {
   const { t } = useComposerAgentTranslation();
   const listAgents = pluginClient.useRpc(personalAgentsListRpc);
   const composer = useOptionalAgentComposer(agentId);
-  const { openNewChat, opening, pending, error } = useStandaloneChat(props, composer, t);
+  const [focused, setFocused] = useState(false);
   const [profiles, setProfiles] = useState<PersonalAgentSummary[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState<{ prompt: string; value: string; index: number } | null>(null);
@@ -320,6 +382,10 @@ function PersonalAgentPopover(props: PopoverProps) {
   const activeIndex = Math.min(current?.index ?? 0, Math.max(0, visible.length - 1));
   const selected = visible[activeIndex];
   const dismiss = !composer || (automatic && !trigger);
+  const picker = usePickerLifecycle(props, composer, query);
+  const { openNewChat, opening, pending, error } = useStandaloneChat(props, composer, t, picker);
+  const autoFocus = !compact && !dismiss;
+  const search = useSearchFocus(autoFocus, picker.latestQuery);
 
   useEffect(() => {
     if (dismiss) {
@@ -336,6 +402,7 @@ function PersonalAgentPopover(props: PopoverProps) {
 
   function select(profile: PersonalAgentSummary) {
     if (!composer || pending.current) return;
+    picker.exitAction.current = "selected";
     const next = composePersonalAgentMention(composer.prompt, profile.name);
     composer.setPrompt(next);
     close();
@@ -365,6 +432,7 @@ function PersonalAgentPopover(props: PopoverProps) {
       else if (!event.nativeEvent.shiftKey && !event.nativeEvent.altKey) select(selected);
     } else if (key === "Escape" || (key === "Backspace" && automatic && !query)) {
       event.preventDefault?.();
+      picker.exitAction.current = "escaped";
       if (automatic) composer.setPrompt(key === "Escape" ? "&" + query : "");
       close();
       void composer.focus?.()?.catch(() => undefined);
@@ -375,16 +443,23 @@ function PersonalAgentPopover(props: PopoverProps) {
     <View accessibilityLabel={t("composerAgent.popoverTitle")} style={{ width: 352, maxWidth: "100%", padding: 12, gap: 8 }}>
       <View style={{
         height: 34, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8,
-        borderRadius: 7, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1,
+        borderRadius: 7, borderWidth: 1, borderColor: focused ? colors.accent : colors.border,
+        backgroundColor: colors.surface1,
       }}>
         <Text style={{ fontSize: 13, color: colors.foregroundMuted }}>&amp;</Text>
         <TextInput
-          autoFocus={!compact}
+          ref={search}
+          autoFocus={autoFocus}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           editable={!opening}
           value={query}
           onChangeText={(value) => {
             suppressSubmit.current = false;
-            setFilter({ prompt, value: value.replace(/^[&＆]+/, ""), index: 0 });
+            const next = value.replace(/^[&＆]+/, "");
+            picker.userTypedRef.current = true;
+            picker.latestQuery.current = next;
+            setFilter({ prompt, value: next, index: 0 });
             scroll.current?.scrollTo({ y: 0, animated: false });
           }}
           accessibilityLabel={t("composerAgent.search")}

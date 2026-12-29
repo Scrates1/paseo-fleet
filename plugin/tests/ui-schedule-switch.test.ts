@@ -10222,10 +10222,11 @@ async function setupPicker(ctx: import('node:test').TestContext, prompt: string,
     for (const cleanup of cleanups) cleanup();
     cleanups = [];
   }
-  async function load() {
+  async function load(inputHandle?: object) {
     unmount();
     states = [];
-    draw();
+    const tree = draw();
+    if (inputHandle) field(tree, '召唤名或 ID').ref.current = inputHandle;
     cleanups = effectCallbacks.map((run) => run()).filter((fn) => typeof fn === 'function');
     await settlePicker();
     return draw();
@@ -10243,6 +10244,160 @@ async function setupPicker(ctx: import('node:test').TestContext, prompt: string,
     get composer() { return composer; },
   };
 }
+
+function mockPickerFocus(ctx: import('node:test').TestContext) {
+  const frames = new Map<number, FrameRequestCallback>();
+  let nextId = 0;
+  const { requestAnimationFrame, cancelAnimationFrame } = globalThis;
+  globalThis.requestAnimationFrame = (callback) => {
+    frames.set(++nextId, callback);
+    return nextId;
+  };
+  globalThis.cancelAnimationFrame = (id) => { frames.delete(id); };
+  ctx.after(() => {
+    if (requestAnimationFrame) globalThis.requestAnimationFrame = requestAnimationFrame;
+    else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
+    if (cancelAnimationFrame) globalThis.cancelAnimationFrame = cancelAnimationFrame;
+    else Reflect.deleteProperty(globalThis, 'cancelAnimationFrame');
+  });
+  const ownerDocument = { activeElement: null as unknown };
+  const input = {
+    ownerDocument,
+    focus: ctx.mock.fn(() => { ownerDocument.activeElement = input; }),
+    setSelectionRange: ctx.mock.fn((_start: number, _end: number) => {}),
+  };
+  function frame() {
+    for (const [id, run] of [...frames]) {
+      frames.delete(id);
+      run(16);
+    }
+  }
+  return { input, ownerDocument, frames, frame };
+}
+
+test('Desktop picker focuses immediately, recovers from backdrop focus and shows the focus border', async (ctx) => {
+  const { input, ownerDocument, frame } = mockPickerFocus(ctx);
+  const p = await setupPicker(ctx, '&Co');
+  p.drawPill();
+  const backdrop = { role: 'button', tabIndex: 0 };
+  requestAnimationFrame(() => { ownerDocument.activeElement = backdrop; });
+  const loading = p.load(input);
+  assert.equal(ownerDocument.activeElement, input);
+  assert.deepEqual(input.setSelectionRange.mock.calls.map((call) => call.arguments), [[2, 2]]);
+  frame();
+  assert.equal(ownerDocument.activeElement, input);
+  assert.equal(input.focus.mock.callCount(), 2);
+  assert.equal(input.setSelectionRange.mock.callCount(), 1);
+  await loading;
+  const border = () => p.draw().props.children[0].props.style.borderColor;
+  p.search().onFocus();
+  assert.equal(border(), FALLBACK_COLORS.accent);
+  p.search().onBlur();
+  assert.equal(border(), FALLBACK_COLORS.border);
+});
+
+test('Picker skips redundant focus and cancels pending frames on unmount', async (ctx) => {
+  const { input, frames, frame } = mockPickerFocus(ctx);
+  const p = await setupPicker(ctx, '');
+  p.manual();
+  await p.load(input);
+  frame();
+  assert.equal(input.focus.mock.callCount(), 1);
+  assert.equal(input.setSelectionRange.mock.callCount(), 0);
+  await p.load(input);
+  assert.equal(frames.size, 1);
+  p.unmount();
+  assert.equal(frames.size, 0);
+});
+
+test('Compact picker leaves focus on the composer', async (ctx) => {
+  const { input, frames } = mockPickerFocus(ctx);
+  const compact = await setupPicker(ctx, '&', true);
+  compact.drawPill();
+  await compact.load(input);
+  assert.equal(frames.size, 0);
+  assert.equal(input.focus.mock.callCount(), 0);
+});
+
+test('Without animation frames the picker retries focus once and cancels the timer on unmount', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = await setupPicker(ctx, '');
+  const input = { focus: ctx.mock.fn() };
+  p.manual();
+  await p.load(input);
+  assert.equal(input.focus.mock.callCount(), 1);
+  ctx.mock.timers.tick(0);
+  assert.equal(input.focus.mock.callCount(), 2);
+  await p.load(input);
+  p.unmount();
+  ctx.mock.timers.tick(0);
+  assert.equal(input.focus.mock.callCount(), 3);
+});
+
+test('Host-captured Escape preserves the last keystroke and restores the composer after the trigger', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  let active = 'search';
+  p.client.composers = () => [{
+    ...p.composer,
+    focus(options: unknown) {
+      active = 'composer';
+      return p.composer.focus(options);
+    },
+  }];
+  p.drawPill();
+  await p.load();
+  p.search().onChangeText('第');
+  p.search().onChangeText('第一');
+  // The host bypasses onKeyPress and unmounts before React renders the last change.
+  p.unmount();
+  active = 'trigger';
+  assert.deepEqual(p.focused, []);
+  await settlePicker();
+  assert.equal(active, 'composer');
+  assert.equal(p.composer.prompt, '&第一');
+  assert.deepEqual(p.focused, [{ selection: { start: 3, end: 3 } }]);
+});
+
+test('Backdrop dismissal uses the live composer and never overwrites a replacement draft', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load();
+  p.search().onChangeText('第一');
+  const liveFocus = ctx.mock.fn(async (_options: unknown) => {});
+  p.client.composers = ({ agentId }) => {
+    assert.equal(agentId, 'current');
+    return [{ prompt: '新草稿', setPrompt: () => assert.fail('Draft replaced'), focus: liveFocus }];
+  };
+  p.unmount();
+  await settlePicker();
+  assert.deepEqual(liveFocus.mock.calls.map((call) => call.arguments), [[{ selection: { start: 3, end: 3 } }]]);
+  assert.deepEqual(p.focused, []);
+});
+
+test('Untouched automatic picker keeps the original trigger and restores the end selection', async (ctx) => {
+  const p = await setupPicker(ctx, ' ＆Co');
+  p.drawPill();
+  await p.load();
+  p.unmount();
+  await settlePicker();
+  assert.equal(p.composer.prompt, ' ＆Co');
+  assert.deepEqual(p.focused, [{ selection: { start: 4, end: 4 } }]);
+});
+
+test('New chat closes the automatic picker without returning focus to the old composer', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load();
+  p.search().onChangeText('Co');
+  collect(p.draw(), (el) => el.type === 'Pressable' && textOf(el) === '新会话')[0].props.onPress();
+  await settlePicker();
+  assert.equal(p.events.closed, 1);
+  assert.deepEqual(p.panels, [{ panelId: 'paseo/agent', params: { agentId: 'child' } }]);
+  p.unmount();
+  await settlePicker();
+  assert.equal(p.composer.prompt, '');
+  assert.deepEqual(p.focused, []);
+});
 
 test('Composer auto-opens once per trigger, restores edits on Escape and deletes an empty trigger on Backspace', async (ctx) => {
   const p = await setupPicker(ctx, '＆');
@@ -10272,6 +10427,8 @@ test('Composer auto-opens once per trigger, restores edits on Escape and deletes
   assert.equal(p.events.opened, 2);
   await p.load();
   assert.ok(p.key('Backspace'));
+  p.unmount();
+  await settlePicker();
   assert.equal(p.composer.prompt, '');
   assert.equal(p.events.closed, 2);
   assert.deepEqual(p.focused, [undefined, undefined]);
@@ -10426,7 +10583,10 @@ test('IME confirmation including WebKit keyCode 229 leaves the picker and compos
   assert.equal(p.events.closed, 0);
   assert.equal(p.composer.prompt, '&');
   assert.ok(p.key('Enter'));
+  p.unmount();
+  await settlePicker();
   assert.equal(p.composer.prompt, '&「Code Review」 ');
+  assert.equal(p.focused.length, 1);
 });
 
 test('Compact picker keeps draft and stays open on failure, then supports retry and navigation fallback', async (ctx) => {

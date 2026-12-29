@@ -10260,7 +10260,7 @@ function mockPickerFocus(ctx: import('node:test').TestContext) {
     if (cancelAnimationFrame) globalThis.cancelAnimationFrame = cancelAnimationFrame;
     else Reflect.deleteProperty(globalThis, 'cancelAnimationFrame');
   });
-  const ownerDocument = { activeElement: null as unknown };
+  const ownerDocument = Object.assign(new EventTarget(), { activeElement: null as unknown });
   const input = {
     ownerDocument,
     focus: ctx.mock.fn(() => { ownerDocument.activeElement = input; }),
@@ -10275,8 +10275,8 @@ function mockPickerFocus(ctx: import('node:test').TestContext) {
   return { input, ownerDocument, frames, frame };
 }
 
-test('Desktop picker focuses immediately, recovers from backdrop focus and shows the focus border', async (ctx) => {
-  const { input, ownerDocument, frame } = mockPickerFocus(ctx);
+test('Desktop picker recovers from backdrop focus and delayed positioning across two frames', async (ctx) => {
+  const { input, ownerDocument, frame, frames } = mockPickerFocus(ctx);
   const p = await setupPicker(ctx, '&Co');
   p.drawPill();
   const backdrop = { role: 'button', tabIndex: 0 };
@@ -10287,6 +10287,12 @@ test('Desktop picker focuses immediately, recovers from backdrop focus and shows
   frame();
   assert.equal(ownerDocument.activeElement, input);
   assert.equal(input.focus.mock.callCount(), 2);
+  ownerDocument.activeElement = backdrop;
+  p.search().onBlur();
+  frame();
+  assert.equal(ownerDocument.activeElement, input);
+  assert.equal(input.focus.mock.callCount(), 3);
+  assert.equal(frames.size, 0);
   assert.equal(input.setSelectionRange.mock.callCount(), 1);
   await loading;
   const border = () => p.draw().props.children[0].props.style.borderColor;
@@ -10304,10 +10310,69 @@ test('Picker skips redundant focus and cancels pending frames on unmount', async
   frame();
   assert.equal(input.focus.mock.callCount(), 1);
   assert.equal(input.setSelectionRange.mock.callCount(), 0);
+  assert.equal(frames.size, 1);
+  p.unmount();
+  assert.equal(frames.size, 0);
   await p.load(input);
   assert.equal(frames.size, 1);
   p.unmount();
   assert.equal(frames.size, 0);
+});
+
+for (const gesture of ['pointerdown', 'Tab']) {
+  test('Picker respects intentional focus changes between frames via ' + gesture, async (ctx) => {
+    const { input, ownerDocument, frame } = mockPickerFocus(ctx);
+    const p = await setupPicker(ctx, '&');
+    p.drawPill();
+    await p.load(input);
+    frame();
+    ownerDocument.dispatchEvent(gesture === 'Tab'
+      ? Object.assign(new Event('keydown'), { key: 'Tab' })
+      : new Event('pointerdown'));
+    ownerDocument.activeElement = 'another control';
+    p.search().onBlur();
+    frame();
+    assert.equal(ownerDocument.activeElement, 'another control');
+    assert.equal(input.focus.mock.callCount(), 1);
+  });
+}
+
+test('Picker merges a late composer prefix with rapid search input exactly once', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load();
+  p.search().onChangeText('p');
+  p.composer.setPrompt('&f');
+  assert.equal(p.search().value, 'fp');
+  for (const run of effectCallbacks) run();
+  assert.equal(p.search().value, 'fp');
+  p.unmount();
+  await settlePicker();
+  assert.equal(p.composer.prompt, '&fp');
+  assert.deepEqual(p.focused, [{ selection: { start: 3, end: 3 } }]);
+});
+
+test('Picker follows a delayed composer query and moves the untouched caret to its end', async (ctx) => {
+  const { input } = mockPickerFocus(ctx);
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load(input);
+  p.composer.setPrompt('&fp');
+  assert.equal(p.search().value, 'fp');
+  for (const run of effectCallbacks) run();
+  assert.deepEqual(input.setSelectionRange.mock.calls.map((call) => call.arguments), [[2, 2]]);
+});
+
+test('Opening Studio from an empty automatic picker leaves focus in settings', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  p.host.profiles = [];
+  p.drawPill();
+  const empty = await p.load();
+  catalogButton(empty, '去新建个人 Agent').onPress();
+  p.unmount();
+  await settlePicker();
+  assert.deepEqual(p.events.screen, { screenId: 'manager', params: { tab: 'roles', create: 'personal' } });
+  assert.deepEqual(p.focused, []);
 });
 
 test('Compact picker leaves focus on the composer', async (ctx) => {

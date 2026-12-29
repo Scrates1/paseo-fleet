@@ -231,15 +231,13 @@ function getLiveComposer(client: ExtendedPluginClientContext, agentId: string) {
 function usePickerLifecycle(
   { client, agentId, automatic }: PopoverProps,
   composer: RuntimeComposerHandle | null,
-  query: string,
 ) {
   const mounted = useRef(true);
   const exitAction = useRef<"none" | "selected" | "new-chat" | "escaped">("none");
   const latestComposer = useRef(composer);
-  const latestQuery = useRef(query);
+  const latestQuery = useRef("");
   const userTypedRef = useRef(false);
   latestComposer.current = composer;
-  latestQuery.current = query;
 
   useEffect(() => {
     mounted.current = true;
@@ -266,11 +264,11 @@ function usePickerLifecycle(
 }
 
 type SearchInputHandle = React.ComponentRef<typeof TextInput> & {
-  ownerDocument?: { readonly activeElement: unknown };
+  ownerDocument?: EventTarget & { readonly activeElement: unknown };
   setSelectionRange?(start: number, end: number): void;
 };
 
-function useSearchFocus(enabled: boolean, latestQuery: React.RefObject<string>) {
+function useSearchFocus(enabled: boolean, untouchedQuery: string) {
   const search = useRef<SearchInputHandle>(null);
   useEffect(() => {
     if (!enabled) return;
@@ -282,16 +280,32 @@ function useSearchFocus(enabled: boolean, latestQuery: React.RefObject<string>) 
       if (!focused) input.focus?.();
     }
     focusSearch();
-    const end = latestQuery.current.length;
-    if (end) search.current?.setSelectionRange?.(end, end);
-    // MenuOverlay may focus the backdrop on its first animation frame.
+    // Cover both backdrop focus and async positioning, but yield to explicit navigation.
     if (typeof requestAnimationFrame === "function") {
-      const frame = requestAnimationFrame(focusSearch);
-      return () => globalThis.cancelAnimationFrame?.(frame);
+      const owner = search.current?.ownerDocument ?? globalThis.document;
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => { stop(); focusSearch(); });
+        focusSearch();
+      });
+      function onKey(event: Event) {
+        if ((event as KeyboardEvent).key === "Tab") stop();
+      }
+      function stop() {
+        globalThis.cancelAnimationFrame?.(frame);
+        owner?.removeEventListener?.("pointerdown", stop, true);
+        owner?.removeEventListener?.("keydown", onKey, true);
+      }
+      owner?.addEventListener?.("pointerdown", stop, true);
+      owner?.addEventListener?.("keydown", onKey, true);
+      return stop;
     }
     const timer = setTimeout(focusSearch, 0);
     return () => clearTimeout(timer);
-  }, [enabled, latestQuery]);
+  }, [enabled]);
+  useEffect(() => {
+    const end = untouchedQuery.length;
+    if (enabled && end) search.current?.setSelectionRange?.(end, end);
+  }, [enabled, untouchedQuery]);
   return search;
 }
 
@@ -376,16 +390,30 @@ function PersonalAgentPopover(props: PopoverProps) {
   const offset = useRef(0);
   const prompt = composer?.prompt ?? "";
   const trigger = findActiveAmpersandTrigger(prompt);
-  const current = filter?.prompt === prompt ? filter : null;
-  const query = current?.value ?? trigger?.query ?? "";
+  const triggerQuery = trigger?.query ?? "";
+  const prevTriggerQueryRef = useRef(triggerQuery);
+  const picker = usePickerLifecycle(props, composer);
+  const previous = prevTriggerQueryRef.current;
+  let current = filter?.prompt === prompt ? filter : null;
+  // Characters typed in the composer can arrive after the first search keystroke.
+  if (!current && filter && picker.userTypedRef.current &&
+      triggerQuery.length > previous.length && triggerQuery.startsWith(previous)) {
+    current = { prompt, value: triggerQuery.slice(previous.length) + filter.value, index: 0 };
+  }
+  const query = current?.value ?? triggerQuery;
+  picker.latestQuery.current = query;
   const visible = filterProfilesByQuery(profiles ?? [], query);
   const activeIndex = Math.min(current?.index ?? 0, Math.max(0, visible.length - 1));
   const selected = visible[activeIndex];
   const dismiss = !composer || (automatic && !trigger);
-  const picker = usePickerLifecycle(props, composer, query);
   const { openNewChat, opening, pending, error } = useStandaloneChat(props, composer, t, picker);
   const autoFocus = !compact && !dismiss;
-  const search = useSearchFocus(autoFocus, picker.latestQuery);
+  const search = useSearchFocus(autoFocus, picker.userTypedRef.current ? "" : triggerQuery);
+
+  useEffect(() => {
+    prevTriggerQueryRef.current = triggerQuery;
+    if (current !== filter) setFilter(current);
+  }, [triggerQuery, current, filter]);
 
   useEffect(() => {
     if (dismiss) {
@@ -481,6 +509,7 @@ function PersonalAgentPopover(props: PopoverProps) {
           t={t}
           colors={colors}
           onOpenStudio={canOpenStudio ? () => {
+            picker.exitAction.current = "selected";
             close();
             openScreen({ screenId: "manager", params: { tab: "roles", create: "personal" } });
           } : undefined}

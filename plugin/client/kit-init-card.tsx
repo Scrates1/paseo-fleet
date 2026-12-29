@@ -10,7 +10,7 @@ import {
 } from "../shared/settings.ts";
 import type { InitKitRepoOptions } from "./kit-store.ts";
 import { type TranslateFn, type UpstreamLocale } from "./i18n.ts";
-import { ActionButton, InlineBanner, QuietTag } from "./ui-primitives.tsx";
+import { ActionButton, InlineBanner, NO_FOCUS_RING_STYLE, QuietTag } from "./ui-primitives.tsx";
 
 export type KitInitPreset = "paseo_engineering" | "minimal" | "custom";
 
@@ -99,6 +99,14 @@ export interface KitInitCardProps {
   colors: PluginTheme["colors"];
   onInitRepo: (options?: InitKitRepoOptions) => void | Promise<unknown>;
 }
+
+const customInputStyle = {
+  fontSize: 13,
+  borderWidth: 1,
+  borderRadius: 7,
+  paddingHorizontal: 10,
+  paddingVertical: 7,
+};
 
 /**
  * Stateless Stage B Initialize Repository Card shared by SettingsView and Dashboard.
@@ -356,17 +364,14 @@ export function KitInitCard({
                       autoCorrect={false}
                       accessibilityLabel={t("onboarding.initCustomRepoLabel")}
                       style={{
-                        fontSize: 13,
+                        ...customInputStyle,
                         color: colors.foreground,
                         backgroundColor: colors.surface1,
-                        borderWidth: 1,
                         borderColor:
                           draft.customRepo.trim() && validationError
                             ? colors.statusDanger
                             : colors.border,
-                        borderRadius: 7,
-                        paddingHorizontal: 10,
-                        paddingVertical: 7,
+                        ...NO_FOCUS_RING_STYLE,
                       }}
                     />
                   </View>
@@ -384,14 +389,11 @@ export function KitInitCard({
                       autoCorrect={false}
                       accessibilityLabel={t("onboarding.initCustomBranchLabel")}
                       style={{
-                        fontSize: 13,
+                        ...customInputStyle,
                         color: colors.foreground,
                         backgroundColor: colors.surface1,
-                        borderWidth: 1,
                         borderColor: colors.border,
-                        borderRadius: 7,
-                        paddingHorizontal: 10,
-                        paddingVertical: 7,
+                        ...NO_FOCUS_RING_STYLE,
                       }}
                     />
                   </View>

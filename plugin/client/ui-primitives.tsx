@@ -6,6 +6,8 @@ import { COMPOSER_FALLBACK_COLORS } from "../shared/composer-agent-resources.ts"
 import type { KitItemOrigin } from "../shared/contracts.ts";
 import type { TranslateFn } from "./i18n-resources.ts";
 
+export { NO_FOCUS_RING_STYLE } from "../shared/composer-agent-resources.ts";
+
 export const FALLBACK_COLORS: PluginTheme["colors"] = COMPOSER_FALLBACK_COLORS;
 
 export type BadgeTone = "success" | "warning" | "danger" | "accent" | "neutral";

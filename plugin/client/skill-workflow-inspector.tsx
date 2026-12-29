@@ -27,7 +27,7 @@ import {
   profileRoleReferences,
   type InlineEditorState,
 } from "./role-candidate-model.ts";
-import { ActionButton, CompactSwitch, HairlineList, QuietTag } from "./ui-primitives.tsx";
+import { ActionButton, CompactSwitch, HairlineList, NO_FOCUS_RING_STYLE, QuietTag } from "./ui-primitives.tsx";
 import { hasInvalidInstanceCount, type WorkflowNodeDraft, type NodeFields } from "./workflow-node-draft.ts";
 import type { RoleReorderController } from "./use-role-reorder.ts";
 
@@ -498,6 +498,7 @@ function NodePropertiesEditor(props: {
       : "";
 
   const inputStyle = {
+    ...NO_FOCUS_RING_STYLE,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 7,

@@ -1,5 +1,8 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 
+// Match the host's native fields by overriding its global :focus-visible outline inline.
+export const NO_FOCUS_RING_STYLE = { outlineWidth: 0, outlineColor: "transparent" } as const;
+
 export const COMPOSER_FALLBACK_COLORS: PluginTheme["colors"] = {
   surface0: "#141416",
   surface1: "#1c1c20",
@@ -24,7 +27,12 @@ export const enComposerAgent = {
   noMatchHint: "No Personal Agent named “{{query}}”.",
   openStudioBtn: "Create a Personal Agent",
   search: "Name or ID",
+  clearSearch: "Clear search",
   newChat: "New chat",
+  footerInsert: "Insert &name",
+  footerNewChat: "New chat",
+  footerNewChatWithText: "New chat with text",
+  footerClose: "Close",
   opening: "Opening…",
   footerKeys: "↵ Insert &name    {{shortcut}} New chat    Esc Close",
   footerKeysWithText: "↵ Insert &name    {{shortcut}} New chat with this text    Esc Close",
@@ -43,7 +51,12 @@ export const zhCNComposerAgent = {
   noMatchHint: "没有叫「{{query}}」的个人 Agent。",
   openStudioBtn: "去新建个人 Agent",
   search: "召唤名或 ID",
+  clearSearch: "清空搜索",
   newChat: "新会话",
+  footerInsert: "填入 &召唤名",
+  footerNewChat: "新会话",
+  footerNewChatWithText: "带草稿新会话",
+  footerClose: "收起",
   opening: "正在开…",
   footerKeys: "↵ 填入 &召唤名    {{shortcut}} 新会话    Esc 收起",
   footerKeysWithText: "↵ 填入 &召唤名    {{shortcut}} 带这段话开新会话    Esc 收起",

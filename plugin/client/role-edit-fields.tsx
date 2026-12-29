@@ -7,7 +7,7 @@ import { clearCatalogRefresh, ModelCatalogHeaderBar, SelectedModelCoverageHint }
 import { ModelConfigForm } from "./model-config-form.tsx";
 import type { RoleEditorInputs } from "./role-edit-layout.tsx";
 import { initialHostDraftForRole, RoleHostsSection } from "./role-hosts-section.tsx";
-import { ActionButton, HairlineList, SectionHeader } from "./ui-primitives.tsx";
+import { ActionButton, HairlineList, NO_FOCUS_RING_STYLE, SectionHeader } from "./ui-primitives.tsx";
 
 interface RoleDefaultFieldsProps
   extends Pick<RoleEditorInputs, "draft" | "props" | "details" | "navigation"> {
@@ -47,6 +47,7 @@ export function RoleDefaultFields(inputs: RoleDefaultFieldsProps) {
             paddingHorizontal: 12,
             paddingVertical: 10,
             opacity: writable ? 1 : 0.65,
+            ...NO_FOCUS_RING_STYLE,
           }}
         />
         {personal && (
@@ -89,6 +90,7 @@ export function RoleDefaultFields(inputs: RoleDefaultFieldsProps) {
                 color: colors.foreground,
                 minHeight: compact ? 96 : 132,
                 opacity: writable ? 1 : 0.7,
+                ...NO_FOCUS_RING_STYLE,
               }}
             />
           </View>
@@ -330,6 +332,7 @@ export function RoleAdvancedFields(inputs: RoleAdvancedFieldsProps) {
                     borderRadius: 7,
                     paddingHorizontal: 10,
                     paddingVertical: 7,
+                    ...NO_FOCUS_RING_STYLE,
                   }}
                 />
               </View>

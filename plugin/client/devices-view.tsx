@@ -12,7 +12,7 @@ import {
 } from "./fleet-model.ts";
 import { HostRow, type HostManageTab } from "./host-row.tsx";
 import type { TranslateFn } from "./i18n.ts";
-import { ActionButton, HairlineList, SectionHeader, type BadgeTone } from "./ui-primitives.tsx";
+import { ActionButton, HairlineList, NO_FOCUS_RING_STYLE, SectionHeader, type BadgeTone } from "./ui-primitives.tsx";
 
 export interface DevicesViewProps {
   t: TranslateFn;
@@ -281,6 +281,7 @@ export function DevicesView({
                   borderRadius: 8,
                   paddingHorizontal: 11,
                   paddingVertical: 9,
+                  ...NO_FOCUS_RING_STYLE,
                 }}
               />
             </View>
@@ -304,6 +305,7 @@ export function DevicesView({
                   borderRadius: 8,
                   paddingHorizontal: 11,
                   paddingVertical: 9,
+                  ...NO_FOCUS_RING_STYLE,
                 }}
               />
             </View>
@@ -538,7 +540,7 @@ export function DevicesView({
               onChangeText={onChangeSearch}
               placeholder={t("devices.searchPlaceholder")}
               placeholderTextColor={colors.foregroundMuted}
-              style={{ flex: 1, fontSize: 12, color: colors.foreground, padding: 0 }}
+              style={{ flex: 1, fontSize: 12, color: colors.foreground, padding: 0, ...NO_FOCUS_RING_STYLE }}
             />
             {search.length > 0 && (
               <Pressable

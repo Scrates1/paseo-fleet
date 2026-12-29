@@ -11,6 +11,7 @@ import * as pluginUi from "@getpaseo/plugin/client/ui";
 import { ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import {
   COMPOSER_FALLBACK_COLORS,
+  NO_FOCUS_RING_STYLE,
   createComposerAgentTranslator,
   enComposerAgent,
   zhCNComposerAgent,
@@ -122,7 +123,7 @@ function PersonalAgentEmptyCard({
   onOpenStudio?: () => void;
 }) {
   return (
-    <View style={{ gap: 10, paddingVertical: 4 }}>
+    <View style={{ paddingHorizontal: 14, paddingVertical: 14, gap: 10 }}>
       <Text style={{ fontSize: 12, lineHeight: 18, color: colors.foregroundMuted }}>
         {t(onOpenStudio ? "composerAgent.emptyHint" : "composerAgent.managedHint")}
       </Text>
@@ -137,6 +138,7 @@ function PersonalAgentEmptyCard({
             paddingVertical: 7,
             borderRadius: 7,
             backgroundColor: colors.accent,
+            ...NO_FOCUS_RING_STYLE,
           }}
         >
           <Text style={{ fontSize: 12, fontWeight: "600", color: colors.accentForeground }}>
@@ -148,8 +150,9 @@ function PersonalAgentEmptyCard({
   );
 }
 
-const ROW_HEIGHT = 48;
-const LIST_HEIGHT = ROW_HEIGHT * 5;
+const ROW_HEIGHT = 52;
+const LIST_PADDING = 6;
+const LIST_HEIGHT = ROW_HEIGHT * 5 + LIST_PADDING * 2;
 
 function PersonalAgentRow({
   profile, active, compact, opening, colors, t, onHover, onSelect, onOpen,
@@ -166,11 +169,12 @@ function PersonalAgentRow({
 }) {
   const busy = opening !== null;
   const pending = opening === profile.id;
+  const summary = summarizeSystemPrompt(profile.systemPrompt);
   return (
     <View style={{
-      flexDirection: "row", alignItems: "center", height: ROW_HEIGHT,
-      borderLeftWidth: 2, borderLeftColor: active ? colors.accent : "transparent",
+      flexDirection: "row", alignItems: "center", height: ROW_HEIGHT, borderRadius: 6,
       backgroundColor: active ? colors.surface2 : "transparent",
+      opacity: busy && !pending ? 0.55 : 1,
     }}>
       <Pressable
         accessibilityRole="button"
@@ -179,13 +183,18 @@ function PersonalAgentRow({
         disabled={busy}
         onHoverIn={onHover}
         onPress={onSelect}
-        style={{ flex: 1, height: "100%", justifyContent: "center", gap: 2, paddingHorizontal: 8 }}
+        style={({ pressed }) => ({
+          flex: 1, minWidth: 0, height: "100%", justifyContent: "center", gap: 2,
+          paddingLeft: 10, paddingRight: 8, opacity: pressed && !busy ? 0.82 : 1,
+          ...NO_FOCUS_RING_STYLE,
+        })}
       >
-        <Text style={{ fontSize: 13, fontWeight: "600", color: colors.foreground }} numberOfLines={1}>
-          &{profile.name}
+        <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 18, fontWeight: "600", color: colors.foreground }}>
+          <Text style={{ color: active ? colors.accent : colors.foregroundMuted }}>&amp;</Text>{profile.name}
         </Text>
-        <Text style={{ fontSize: 11, color: colors.foregroundMuted }} numberOfLines={1}>
-          {`${profile.model} · ${summarizeSystemPrompt(profile.systemPrompt)}`}
+        <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: colors.foregroundMuted }}>
+          <Text style={{ fontWeight: "500" }}>{profile.model}</Text>
+          {summary ? <Text style={{ opacity: 0.75 }}>{` · ${summary}`}</Text> : null}
         </Text>
       </Pressable>
       {compact || active || pending ? (
@@ -194,9 +203,17 @@ function PersonalAgentRow({
           disabled={busy}
           onHoverIn={onHover}
           onPress={onOpen}
-          style={{ paddingHorizontal: 8, height: "100%", justifyContent: "center" }}
+          style={({ pressed }) => ({
+            marginRight: 6, height: 26, paddingHorizontal: 8, borderRadius: 5,
+            justifyContent: "center", alignItems: "center", borderWidth: 1,
+            borderColor: pending ? colors.accent : colors.border, backgroundColor: colors.surface1,
+            opacity: busy && !pending ? 0.45 : pressed && !busy ? 0.78 : 1,
+            ...NO_FOCUS_RING_STYLE,
+          })}
         >
-          <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>
+          <Text style={{
+            fontSize: 11, lineHeight: 14, fontWeight: "500", color: pending ? colors.accent : colors.foreground,
+          }}>
             {t(pending ? "composerAgent.opening" : "composerAgent.newChat")}
           </Text>
         </Pressable>
@@ -205,13 +222,62 @@ function PersonalAgentRow({
   );
 }
 
-function footerHint(t: ComposerAgentTranslateFn, compact: boolean, prompt: string) {
-  if (compact) return t("composerAgent.footerTouch");
+function ShortcutKeycap({ shortcut, label, colors }: {
+  shortcut: string;
+  label: string;
+  colors: PluginTheme["colors"];
+}) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+      <View style={{
+        minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: 4, borderWidth: 1,
+        borderColor: colors.border, backgroundColor: colors.surface2, alignItems: "center", justifyContent: "center",
+      }}>
+        <Text style={{ fontSize: 10, lineHeight: 12, fontWeight: "600", color: colors.foregroundMuted }}>
+          {shortcut}
+        </Text>
+      </View>
+      <Text style={{ fontSize: 11, lineHeight: 16, color: colors.foregroundMuted }}>{label}</Text>
+    </View>
+  );
+}
+
+function PersonalAgentFooter({ t, colors, compact, prompt }: {
+  t: ComposerAgentTranslateFn;
+  colors: PluginTheme["colors"];
+  compact: boolean;
+  prompt: string;
+}) {
   const platform = globalThis.navigator?.platform || globalThis.navigator?.userAgent || "";
   const shortcut = /mac/i.test(platform) ? "⌘↵" : "Ctrl+↵";
-  return t(extractStandaloneTask(prompt) ? "composerAgent.footerKeysWithText" : "composerAgent.footerKeys", {
-    shortcut,
-  });
+  const hasTask = extractStandaloneTask(prompt);
+  return (
+    <View style={{
+      borderTopWidth: 1, borderTopColor: colors.border, paddingHorizontal: 12, paddingVertical: 8,
+      flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+      flexWrap: "wrap", columnGap: 10, rowGap: 4,
+    }}>
+      {compact ? (
+        <Text style={{ fontSize: 11, lineHeight: 16, color: colors.foregroundMuted }}>
+          {t("composerAgent.footerTouch")}
+        </Text>
+      ) : (
+        <>
+          <View style={{
+            flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 10, rowGap: 4, flexShrink: 1,
+          }}>
+            <ShortcutKeycap shortcut="↵" label={t("composerAgent.footerInsert")} colors={colors} />
+            <ShortcutKeycap
+              shortcut={shortcut}
+              label={t(hasTask ? "composerAgent.footerNewChatWithText" : "composerAgent.footerNewChat")}
+              colors={colors}
+            />
+          </View>
+          <ShortcutKeycap shortcut="Esc" label={t("composerAgent.footerClose")} colors={colors} />
+        </>
+      )}
+    </View>
+  );
 }
 
 interface PopoverProps extends RuntimeComposerPillPopoverProps {
@@ -417,6 +483,106 @@ type SearchKeyEvent = {
   preventDefault?(): void;
 };
 
+function PersonalAgentSearchHeader({
+  t, colors, search, autoFocus, focused, setFocused, opening, query, onChangeText, onKeyPress, onSubmitEditing,
+}: {
+  t: ComposerAgentTranslateFn;
+  colors: PluginTheme["colors"];
+  search: React.RefObject<SearchInputHandle | null>;
+  autoFocus: boolean;
+  focused: boolean;
+  setFocused(value: boolean): void;
+  opening: string | null;
+  query: string;
+  onChangeText(value: string): void;
+  onKeyPress(event: SearchKeyEvent): void;
+  onSubmitEditing(): void;
+}) {
+  return (
+    <View style={{
+      height: 42, flexDirection: "row", alignItems: "center", paddingHorizontal: 12, gap: 8,
+      borderBottomWidth: 1, borderBottomColor: colors.border,
+    }}>
+      <Text style={{
+        fontSize: 14, lineHeight: 18, fontWeight: "600", color: focused ? colors.accent : colors.foregroundMuted,
+      }}>&amp;</Text>
+      <TextInput
+        ref={search}
+        autoFocus={autoFocus}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        editable={!opening}
+        value={query}
+        onChangeText={onChangeText}
+        accessibilityLabel={t("composerAgent.search")}
+        placeholder={t("composerAgent.search")}
+        placeholderTextColor={colors.foregroundMuted}
+        onKeyPress={onKeyPress}
+        onSubmitEditing={onSubmitEditing}
+        style={{
+          flex: 1, minWidth: 0, height: 36, paddingVertical: 0, paddingHorizontal: 0,
+          fontSize: 13, lineHeight: 18, color: colors.foreground, backgroundColor: "transparent",
+          borderWidth: 0, ...NO_FOCUS_RING_STYLE,
+        }}
+      />
+      {query.length > 0 && !opening ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("composerAgent.clearSearch")}
+          onPress={() => {
+            onChangeText("");
+            search.current?.focus?.();
+          }}
+          style={({ pressed }) => ({
+            width: 22, height: 22, borderRadius: 5, alignItems: "center", justifyContent: "center",
+            opacity: pressed ? 0.7 : 1, ...NO_FOCUS_RING_STYLE,
+          })}
+        >
+          <Text style={{ fontSize: 14, lineHeight: 16, color: colors.foregroundMuted }}>×</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function PersonalAgentResults({
+  t, colors, profiles, query, scroll, onScrollOffset, onOpenStudio, children,
+}: {
+  t: ComposerAgentTranslateFn;
+  colors: PluginTheme["colors"];
+  profiles: readonly PersonalAgentSummary[] | null;
+  query: string;
+  scroll: React.RefObject<NativeScrollView | null>;
+  onScrollOffset(y: number): void;
+  onOpenStudio?: () => void;
+  children: React.ReactElement[];
+}) {
+  if (profiles && !profiles.length) {
+    return <PersonalAgentEmptyCard t={t} colors={colors} onOpenStudio={onOpenStudio} />;
+  }
+  if (!children.length) {
+    return (
+      <View style={{ paddingHorizontal: 14, paddingVertical: 16 }}>
+        <Text style={{ color: colors.foregroundMuted }}>
+          {profiles ? t("composerAgent.noMatchHint", { query }) : t("composerAgent.loading")}
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <ScrollView
+      ref={scroll}
+      style={{ maxHeight: LIST_HEIGHT }}
+      contentContainerStyle={{ padding: LIST_PADDING }}
+      keyboardShouldPersistTaps="handled"
+      scrollEventThrottle={16}
+      onScroll={(event) => onScrollOffset(event.nativeEvent.contentOffset.y)}
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
 function PersonalAgentPopover(props: PopoverProps) {
   const { agentId, layout, theme, close, openScreen, canOpenStudio, automatic } = props;
   const colors = theme?.colors ?? COMPOSER_FALLBACK_COLORS;
@@ -483,9 +649,11 @@ function PersonalAgentPopover(props: PopoverProps) {
   function highlight(index: number) {
     setFilter({ prompt, value: query, index });
     const top = index * ROW_HEIGHT;
-    const bottom = top + ROW_HEIGHT;
-    if (top < offset.current || bottom > offset.current + LIST_HEIGHT) {
-      scroll.current?.scrollTo({ y: top < offset.current ? top : bottom - LIST_HEIGHT, animated: false });
+    const bottom = LIST_PADDING * 2 + (index + 1) * ROW_HEIGHT;
+    if (top < offset.current) {
+      scroll.current?.scrollTo({ y: top, animated: false });
+    } else if (bottom > offset.current + LIST_HEIGHT) {
+      scroll.current?.scrollTo({ y: bottom - LIST_HEIGHT, animated: false });
     }
   }
 
@@ -510,60 +678,54 @@ function PersonalAgentPopover(props: PopoverProps) {
     }
   }
 
+  function onChangeText(value: string) {
+    suppressSubmit.current = false;
+    const next = value.replace(/^[&＆]+/, "");
+    picker.userTypedRef.current = true;
+    picker.latestQuery.current = next;
+    setFilter({ prompt, value: next, index: 0 });
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }
+
   return (
-    <View accessibilityLabel={t("composerAgent.popoverTitle")} style={{ width: 352, maxWidth: "100%", padding: 12, gap: 8 }}>
-      <View style={{
-        height: 34, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8,
-        borderRadius: 7, borderWidth: 1, borderColor: focused ? colors.accent : colors.border,
-        backgroundColor: colors.surface1,
-      }}>
-        <Text style={{ fontSize: 13, color: colors.foregroundMuted }}>&amp;</Text>
-        <TextInput
-          ref={search}
-          autoFocus={autoFocus}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          editable={!opening}
-          value={query}
-          onChangeText={(value) => {
-            suppressSubmit.current = false;
-            const next = value.replace(/^[&＆]+/, "");
-            picker.userTypedRef.current = true;
-            picker.latestQuery.current = next;
-            setFilter({ prompt, value: next, index: 0 });
-            scroll.current?.scrollTo({ y: 0, animated: false });
-          }}
-          accessibilityLabel={t("composerAgent.search")}
-          placeholder={t("composerAgent.search")}
-          placeholderTextColor={colors.foregroundMuted}
-          onKeyPress={onKeyPress}
-          onSubmitEditing={() => {
-            if (!suppressSubmit.current && selected) select(selected);
-            suppressSubmit.current = false;
-          }}
-          style={{ flex: 1, height: 32, padding: 0, fontSize: 13, color: colors.foreground }}
-        />
-      </View>
-      {error || loadError ? <Text style={{ fontSize: 12, color: colors.statusDanger }}>{error || loadError}</Text> : null}
-      {loadError ? null : !profiles ? (
-        <Text style={{ color: colors.foregroundMuted }}>{t("composerAgent.loading")}</Text>
-      ) : !profiles.length ? (
-        <PersonalAgentEmptyCard
+    <View accessibilityLabel={t("composerAgent.popoverTitle")} style={{ width: 360, maxWidth: "100%", padding: 0 }}>
+      <PersonalAgentSearchHeader
+        t={t}
+        colors={colors}
+        search={search}
+        autoFocus={autoFocus}
+        focused={focused}
+        setFocused={setFocused}
+        opening={opening}
+        query={query}
+        onChangeText={onChangeText}
+        onKeyPress={onKeyPress}
+        onSubmitEditing={() => {
+          if (!suppressSubmit.current && selected) select(selected);
+          suppressSubmit.current = false;
+        }}
+      />
+      {error || loadError ? (
+        <View style={{
+          paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.surface0,
+          borderBottomWidth: 1, borderBottomColor: colors.border,
+        }}>
+          <Text style={{ fontSize: 12, lineHeight: 16, color: colors.statusDanger }}>{error || loadError}</Text>
+        </View>
+      ) : null}
+      {!loadError ? (
+        <PersonalAgentResults
           t={t}
           colors={colors}
+          profiles={profiles}
+          query={query}
+          scroll={scroll}
+          onScrollOffset={(y) => { offset.current = y; }}
           onOpenStudio={canOpenStudio ? () => {
             picker.exitAction.current = "selected";
             close();
             openScreen({ screenId: "manager", params: { tab: "roles", create: "personal" } });
           } : undefined}
-        />
-      ) : visible.length ? (
-        <ScrollView
-          ref={scroll}
-          style={{ maxHeight: LIST_HEIGHT }}
-          keyboardShouldPersistTaps="handled"
-          scrollEventThrottle={16}
-          onScroll={(event) => { offset.current = event.nativeEvent.contentOffset.y; }}
         >
           {visible.map((profile, index) => (
             <PersonalAgentRow
@@ -579,12 +741,10 @@ function PersonalAgentPopover(props: PopoverProps) {
               onOpen={() => void openNewChat(profile)}
             />
           ))}
-        </ScrollView>
-      ) : (
-        <Text style={{ color: colors.foregroundMuted }}>{t("composerAgent.noMatchHint", { query })}</Text>
-      )}
+        </PersonalAgentResults>
+      ) : null}
       {profiles?.length ? (
-        <Text style={{ fontSize: 11, color: colors.foregroundMuted }}>{footerHint(t, compact, prompt)}</Text>
+        <PersonalAgentFooter t={t} colors={colors} compact={compact} prompt={prompt} />
       ) : null}
     </View>
   );

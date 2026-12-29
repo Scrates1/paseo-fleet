@@ -18,7 +18,7 @@ import {
 } from "./skill-editor-controller.ts";
 import { renderSkillSections } from "./skill-editor-layout.tsx";
 import { SkillPreviewPane, SkillSourcePane } from "./skill-editor-panes.tsx";
-import { ActionButton, InlineBanner, QuietTag } from "./ui-primitives.tsx";
+import { ActionButton, InlineBanner, NO_FOCUS_RING_STYLE, QuietTag } from "./ui-primitives.tsx";
 
 export type SkillEditorMode = "edit" | "split" | "preview";
 
@@ -251,6 +251,7 @@ export function SkillEditorBody(props: SkillEditorBodyProps) {
                   lineHeight: 20,
                   color: colors.foreground,
                   minHeight: compact ? 260 : 440,
+                  ...NO_FOCUS_RING_STYLE,
                 }}
               />
             ) : (

@@ -1215,6 +1215,7 @@ test('FormSelectRow auto-shows search & smart family pills for >10 options and s
   // Search for a non-existent custom model -> 1-tap escape hatch appears!
   const searchInput = collect(tree, (el) => el.type === 'TextInput')[0];
   assert.ok(searchInput);
+  assertNoInputOutlines(tree);
   searchInput.props.onChangeText('my-next-model');
   tree = render(FormSelectRow, {
     label: '模型',
@@ -1353,6 +1354,7 @@ test('RoleEditBody create mode auto-generates valid ID from pure Chinese name, h
   // Enter pure Chinese role name
   const nameInput = collect(tree, (el) => el.type === 'TextInput' && /资深架构师/.test(el.props.placeholder ?? ''))[0];
   assert.ok(nameInput);
+  assertNoInputOutlines(tree);
   nameInput.props.onChangeText('资深架构师');
   tree = render(RoleEditBody, baseProps);
 
@@ -1833,6 +1835,7 @@ test('SkillsView shows truthful 待同步 when host is versionBehind despite ski
   const narrowTree = render(SkillEditorBody, { ...editorProps, canvasWidth: 700 });
   assert.doesNotMatch(textOf(narrowTree), /分屏/);
 
+  assertNoInputOutlines(tree);
   const mdInput = collect(tree, (el) => el.type === 'TextInput' && el.props.multiline)[0];
   mdInput.props.onChangeText('---\nname: paseo-auto-dev\n---\n\n# Updated Skill\n');
   tree = render(SkillEditorBody, editorProps);
@@ -2014,6 +2017,7 @@ test('SettingsView uses unified HairlineList (zero legacy SettingsCard), hides p
   // Editing interval reveals conditional save bar, reverting hides it, editing again saves!
   const intervalInput = collect(tree, (el) => el.type === 'TextInput' && el.props.accessibilityLabel === '检查间隔（分钟）')[0];
   assert.ok(intervalInput);
+  assertNoInputOutlines(tree);
   intervalInput.props.onChangeText('30');
   tree = render(SettingsView, baseProps);
   assert.match(textOf(tree), /有未保存的策略更改/);
@@ -3066,6 +3070,7 @@ test('DevicesView exposes 1-click 复制配对命令 and batch outcome anchorNee
     onToggleExclude: () => {},
   });
 
+  assertNoInputOutlines(tree);
   const copyBtn = collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '复制配对命令')[0];
   assert.ok(copyBtn);
   copyBtn.props.onPress();
@@ -9761,6 +9766,16 @@ function flowDashboard(devices: string[] = []) {
   return { draw, press, select, kit, slot };
 }
 
+function assertNoInputOutlines(tree: unknown) {
+  const inputs = collect(tree, (el) => el.type === 'TextInput');
+  assert.ok(inputs.length > 0);
+  for (const { props } of inputs) {
+    const label = props.accessibilityLabel ?? props.placeholder;
+    assert.equal(props.style.outlineWidth, 0, label);
+    assert.equal(props.style.outlineColor, 'transparent', label);
+  }
+}
+
 function field(tree: unknown, label: string) {
   const inputs = collect(tree, (el) => el.type === 'TextInput' && el.props.accessibilityLabel === label);
   assert.equal(inputs.length, 1, label);
@@ -9775,6 +9790,7 @@ test('Flow keeps node drafts across gears and collapse, restores discarded chang
   press('共享技能');
   press(flowToggle);
   assert.doesNotMatch(textOf(draw()), /编辑节点属性|处未保存/);
+  assertNoInputOutlines(draw());
   field(draw(), '节点名称').onChangeText('计划甲');
   select('build');
   field(draw(), '并发实例数').onChangeText('2..1');
@@ -10217,7 +10233,13 @@ async function setupPicker(ctx: import('node:test').TestContext, prompt: string,
   assert.equal(drawPill(), null);
   uiHook.composers = [composer];
   const manual = () => collect(drawPill(), (el) => el.type === 'Pressable')[0].props.onPress();
-  const draw = () => render(() => popup(props));
+  let pickerHooks: string[] | undefined;
+  function draw() {
+    const tree = render(() => popup(props));
+    pickerHooks ??= [...hookOrderLog];
+    assert.deepEqual(hookOrderLog, pickerHooks, 'Picker hook order must stay constant across result and focus changes');
+    return tree;
+  }
   let cleanups: Array<() => void> = [];
   function unmount() {
     for (const cleanup of cleanups) cleanup();
@@ -10313,7 +10335,7 @@ for (const open of ['trigger', 'pill']) {
     assert.equal(ownerDocument.activeElement, input);
     assert.equal(onBlur.mock.callCount(), 0);
     assert.equal(input.focus.mock.callCount(), 1);
-    assert.equal(p.draw().props.children[0].props.style.borderColor, FALLBACK_COLORS.accent);
+    assert.equal(p.draw().props.children[0].props.children[0].props.style.color, FALLBACK_COLORS.accent);
     const typed = open === 'trigger' ? 'Code' : '写作';
     p.search().onChangeText(typed);
     assert.equal(p.search().value, typed);
@@ -10387,11 +10409,12 @@ test('Desktop picker recovers from backdrop focus and delayed positioning across
   assert.equal(frames.size, 0);
   assert.equal(input.setSelectionRange.mock.callCount(), 1);
   await loading;
-  const border = () => p.draw().props.children[0].props.style.borderColor;
+  const prefix = () => p.draw().props.children[0].props.children[0];
+  assert.equal(textOf(prefix()), '&');
   p.search().onFocus();
-  assert.equal(border(), FALLBACK_COLORS.accent);
+  assert.equal(prefix().props.style.color, FALLBACK_COLORS.accent);
   p.search().onBlur();
-  assert.equal(border(), FALLBACK_COLORS.border);
+  assert.equal(prefix().props.style.color, FALLBACK_COLORS.foregroundMuted);
 });
 
 test('Picker skips redundant focus and cancels pending frames on unmount', async (ctx) => {
@@ -10565,7 +10588,7 @@ test('Composer auto-opens once per trigger, restores edits on Escape and deletes
   p.drawPill();
   assert.equal(p.events.opened, 1);
   const tree = await p.load();
-  assert.match(textOf(tree), /Code Review.*sample · One line/);
+  assert.match(textOf(tree), /Code Review.*sample\s+· One line/);
   assert.doesNotMatch(textOf(tree), /召唤个人 Agent|codex/);
   assert.equal(p.search().autoFocus, true);
   assert.equal(p.search().value, 'Co');
@@ -10594,11 +10617,66 @@ test('Composer auto-opens once per trigger, restores edits on Escape and deletes
   assert.deepEqual(p.calls, []);
 });
 
+test('Flush picker search clears the filter, resets selection and returns focus without editing the draft', async (ctx) => {
+  const p = await setupPicker(ctx, '草稿');
+  p.manual();
+  const tree = await p.load();
+  assert.deepEqual(tree.props.style, { width: 360, maxWidth: '100%', padding: 0 });
+  const header = tree.props.children[0];
+  assert.equal(header.props.style.height, 42);
+  assert.equal(header.props.style.borderBottomWidth, 1);
+  assert.equal(header.props.style.borderBottomColor, FALLBACK_COLORS.border);
+  assert.equal(header.props.style.borderWidth, undefined);
+  assert.equal(header.props.style.borderColor, undefined);
+  assertNoInputOutlines(header);
+  assert.equal(p.search().style.height, 36);
+  assert.equal(p.search().style.borderWidth, 0);
+  const focus = ctx.mock.fn();
+  const scrollTo = ctx.mock.fn();
+  p.search().ref.current = { focus };
+  collect(tree, (el) => el.type === 'ScrollView')[0].props.ref.current = { scrollTo };
+  p.search().onChangeText('＆Writer');
+  assert.ok(catalogButton(p.draw(), '&Writer').accessibilityState.selected);
+  const clear = catalogButton(p.draw(), '清空搜索');
+  assert.equal(textOf(clear.children), '×');
+  assert.equal(clear.style({ pressed: true }).opacity, 0.7);
+  assert.equal(clear.style({ pressed: false }).outlineWidth, 0);
+  scrollTo.mock.resetCalls();
+  clear.onPress();
+  assert.equal(p.search().value, '');
+  assert.equal(focus.mock.callCount(), 1);
+  assert.deepEqual(scrollTo.mock.calls[0].arguments, [{ y: 0, animated: false }]);
+  assert.ok(catalogButton(p.draw(), '&Code Review').accessibilityState.selected);
+  assert.equal(collect(p.draw(), (el) => el.props?.accessibilityLabel === '清空搜索').length, 0);
+  assert.equal(p.composer.prompt, '草稿');
+  assert.equal(p.events.closed, 0);
+});
+
+for (const [platform, shortcut] of [['Linux', 'Ctrl+↵'], ['MacIntel', '⌘↵']]) {
+  test('Desktop picker renders separate shortcut keycaps on ' + platform, async (ctx) => {
+    const p = await setupPicker(ctx, '');
+    ctx.mock.getter(globalThis.navigator, 'platform', () => platform);
+    p.manual();
+    const tree = await p.load();
+    const footer = tree.props.children.at(-1);
+    assert.equal(footer.props.style.borderTopWidth, 1);
+    assert.equal(footer.props.style.flexWrap, 'wrap');
+    const caps = collect(footer, (el) => el.type === 'View' && el.props.style.height === 18);
+    assert.deepEqual(caps.map(textOf), ['↵', shortcut, 'Esc']);
+    assert.deepEqual(collect(footer, (el) => el.type === 'Text').map(textOf),
+      ['↵', '填入 &召唤名', shortcut, '新会话', 'Esc', '收起']);
+    p.composer.setPrompt('check this');
+    uiHook.locale = 'en';
+    assert.deepEqual(collect(p.draw().props.children.at(-1), (el) => el.type === 'Text').map(textOf),
+      ['↵', 'Insert &name', shortcut, 'New chat with text', 'Esc', 'Close']);
+  });
+}
+
 test('Picker arrows, hover, filter, Enter and submit fallback share one selection and never send', async (ctx) => {
   const p = await setupPicker(ctx, '帮我审一下');
   p.manual();
   const tree = await p.load();
-  assert.match(textOf(tree), /带这段话开新会话/);
+  assert.match(textOf(tree), /带草稿新会话/);
   assert.equal(collect(tree, (el) => el.type === 'Pressable' && textOf(el) === '新会话').length, 1);
   const active = () => collect(p.draw(), (el) => el.props?.accessibilityState?.selected).map((el) => el.props.accessibilityLabel);
   assert.deepEqual(active(), ['&Code Review']);
@@ -10628,21 +10706,43 @@ test('Picker arrows, hover, filter, Enter and submit fallback share one selectio
 
 test('Keyboard selection scrolls beyond five rows and search resets to the first result', async (ctx) => {
   const p = await setupPicker(ctx, '');
+  p.host.profiles[1].systemPrompt = '  ';
   for (let n = 3; n <= 7; n++) {
     p.host.profiles.push({ ...p.host.profiles[0], id: 'id' + n, name: 'Name' + n });
   }
   p.manual();
   const tree = await p.load();
   const list = collect(tree, (el) => el.type === 'ScrollView')[0].props;
-  assert.equal(list.style.maxHeight, 240);
+  assert.equal(list.style.maxHeight, 272);
+  assert.equal(list.contentContainerStyle.padding, 6);
+  assert.equal(list.keyboardShouldPersistTaps, 'handled');
+  const [first, second] = list.children;
+  for (const row of list.children) {
+    assert.equal(row.props.style.height, 52);
+    assert.equal(row.props.style.borderRadius, 6);
+    assert.equal(row.props.style.borderLeftWidth, undefined);
+    assert.equal(row.props.style.borderLeftColor, undefined);
+  }
+  assert.equal(first.props.style.backgroundColor, FALLBACK_COLORS.surface2);
+  assert.equal(second.props.style.backgroundColor, 'transparent');
+  assert.doesNotMatch(textOf(second), /·/);
+  const [main, newChat] = first.props.children;
+  assert.equal(main.props.style({ pressed: true }).opacity, 0.82);
+  assert.equal(newChat.props.style({ pressed: false }).height, 26);
+  assert.equal(newChat.props.style({ pressed: false }).outlineWidth, 0);
   const offsets: number[] = [];
   list.ref.current = { scrollTo({ y }: { y: number }) { offsets.push(y); } };
   p.key('ArrowUp');
-  assert.deepEqual(offsets, [96]);
+  assert.deepEqual(offsets, [104]);
   assert.ok(catalogButton(p.draw(), '&Name7').accessibilityState.selected);
-  list.onScroll({ nativeEvent: { contentOffset: { y: 96 } } });
+  list.onScroll({ nativeEvent: { contentOffset: { y: 104 } } });
+  for (let i = 0; i < 4; i++) p.key('ArrowUp');
+  assert.deepEqual(offsets, [104]);
+  p.key('ArrowUp');
+  assert.deepEqual(offsets, [104, 52]);
+  list.onScroll({ nativeEvent: { contentOffset: { y: 52 } } });
   p.search().onChangeText('Name');
-  assert.deepEqual(offsets, [96, 0]);
+  assert.deepEqual(offsets, [104, 52, 0]);
   assert.ok(catalogButton(p.draw(), '&Name3').accessibilityState.selected);
   p.key('Escape');
   assert.equal(p.composer.prompt, '');
@@ -10655,6 +10755,8 @@ test('Ctrl+Enter opens a blank chat once, Meta+Enter sends the draft and prefers
   await p.load();
   assert.ok(p.key('Enter', { ctrlKey: true }));
   assert.match(textOf(p.draw()), /正在开…/);
+  assert.equal(p.search().editable, false);
+  assert.equal(collect(p.draw(), (el) => el.props?.accessibilityLabel === '清空搜索').length, 0);
   p.key('Enter', { ctrlKey: true });
   assert.equal(p.composer.prompt, '&Co');
   await settlePicker();
@@ -10756,13 +10858,17 @@ test('Compact picker keeps draft and stays open on failure, then supports retry 
   const tree = await p.load();
   assert.equal(p.search().autoFocus, false);
   assert.match(textOf(tree), /点一行填入 &召唤名/);
+  assert.doesNotMatch(textOf(tree), /↵|Esc/);
   const buttons = () => collect(p.draw(), (el) => el.type === 'Pressable' && textOf(el) === '新会话');
   assert.equal(buttons().length, 2);
   const success = p.host.invoke;
   p.host.invoke = () => ({ ok: false, code: 'LAUNCH_FAILED', message: 'Host busy' });
   buttons()[1].props.onPress();
   await settlePicker();
-  assert.match(textOf(p.draw()), /没开成：Host busy/);
+  const banner = p.draw().props.children[1];
+  assert.match(textOf(banner), /没开成：Host busy/);
+  assert.equal(banner.props.style.backgroundColor, FALLBACK_COLORS.surface0);
+  assert.equal(banner.props.children.props.style.color, FALLBACK_COLORS.statusDanger);
   assert.equal(p.events.closed, 0);
   assert.equal(p.composer.prompt, '保留任务');
   assert.deepEqual(p.calls, [{ workspaceId: 'demo', profileId: 'second', task: '保留任务' }]);

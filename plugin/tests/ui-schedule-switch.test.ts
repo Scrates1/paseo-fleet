@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { createRequire, registerHooks } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10260,12 +10261,22 @@ function mockPickerFocus(ctx: import('node:test').TestContext) {
     if (cancelAnimationFrame) globalThis.cancelAnimationFrame = cancelAnimationFrame;
     else Reflect.deleteProperty(globalThis, 'cancelAnimationFrame');
   });
-  const ownerDocument = Object.assign(new EventTarget(), { activeElement: null as unknown });
-  const input = {
-    ownerDocument,
-    focus: ctx.mock.fn(() => { ownerDocument.activeElement = input; }),
-    setSelectionRange: ctx.mock.fn((_start: number, _end: number) => {}),
-  };
+  const ownerDocument = Object.assign(new EventTarget(), { activeElement: null as unknown, body: {}, documentElement: {} });
+  class SearchInput extends EventTarget {
+    ownerDocument = ownerDocument;
+    focus = ctx.mock.fn(() => {
+      ownerDocument.activeElement = this;
+      this.dispatchEvent(new Event('focus'));
+    });
+    blur() {
+      if (ownerDocument.activeElement !== this) return;
+      ownerDocument.activeElement = ownerDocument.body;
+      this.dispatchEvent(new Event('blur'));
+      this.dispatchEvent(new Event('focusout'));
+    }
+    setSelectionRange = ctx.mock.fn((_start: number, _end: number) => {});
+  }
+  const input = new SearchInput();
   function frame() {
     for (const [id, run] of [...frames]) {
       frames.delete(id);
@@ -10274,6 +10285,87 @@ function mockPickerFocus(ctx: import('node:test').TestContext) {
   }
   return { input, ownerDocument, frames, frame };
 }
+
+for (const open of ['trigger', 'pill']) {
+  test('Desktop picker keeps focus through all three host dismissals via ' + open, async (ctx) => {
+    ctx.mock.timers.enable({ apis: ['setTimeout'] });
+    const { input, ownerDocument, frame } = mockPickerFocus(ctx);
+    const p = await setupPicker(ctx, open === 'trigger' ? '&Co' : '');
+    if (open === 'trigger') p.drawPill();
+    else p.manual();
+    const onBlur = ctx.mock.fn(() => p.search().onBlur());
+    input.addEventListener('focus', () => p.search().onFocus());
+    input.addEventListener('blur', onBlur);
+    await p.load(input);
+    const dismiss = () => input.blur();
+    dismiss();
+    assert.equal(ownerDocument.activeElement, input);
+    requestAnimationFrame(dismiss);
+    setTimeout(dismiss, 150);
+    frame();
+    assert.equal(ownerDocument.activeElement, input);
+    frame();
+    ctx.mock.timers.tick(100);
+    if (open === 'pill') {
+      ownerDocument.dispatchEvent(Object.defineProperty(new Event('pointerdown'), 'target', { value: input }));
+    }
+    ctx.mock.timers.tick(51);
+    assert.equal(ownerDocument.activeElement, input);
+    assert.equal(onBlur.mock.callCount(), 0);
+    assert.equal(input.focus.mock.callCount(), 1);
+    assert.equal(p.draw().props.children[0].props.style.borderColor, FALLBACK_COLORS.accent);
+    const typed = open === 'trigger' ? 'Code' : '写作';
+    p.search().onChangeText(typed);
+    assert.equal(p.search().value, typed);
+    ctx.mock.timers.tick(150);
+    assert.equal(Object.hasOwn(input, 'blur'), false);
+    input.blur();
+    await Promise.resolve();
+    assert.equal(ownerDocument.activeElement, ownerDocument.body);
+    assert.equal(onBlur.mock.callCount(), 1);
+    p.unmount();
+  });
+}
+
+test('Desktop picker recovers lost focus after positioning but leaves another focused control alone', async (ctx) => {
+  const { input, ownerDocument, frame } = mockPickerFocus(ctx);
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load(input);
+  frame();
+  frame();
+  for (const target of [null, ownerDocument.body, ownerDocument.documentElement]) {
+    ownerDocument.activeElement = target;
+    input.dispatchEvent(new Event(target ? 'focusout' : 'blur'));
+    await Promise.resolve();
+    assert.equal(ownerDocument.activeElement, input);
+  }
+  input.dispatchEvent(new Event('blur'));
+  ownerDocument.activeElement = 'another control';
+  await Promise.resolve();
+  assert.equal(ownerDocument.activeElement, 'another control');
+  p.unmount();
+});
+
+test('Desktop picker unmount restores the exact blur descriptor and cancels pending recovery', async (ctx) => {
+  const { input, ownerDocument, frames } = mockPickerFocus(ctx);
+  const p = await setupPicker(ctx, '');
+  p.manual();
+  Object.defineProperty(input, 'blur', { value: input.blur.bind(input), configurable: true });
+  const original = Object.getOwnPropertyDescriptor(input, 'blur');
+  await p.load(input);
+  input.blur();
+  assert.equal(ownerDocument.activeElement, input);
+  input.dispatchEvent(new Event('blur'));
+  p.unmount();
+  assert.deepEqual(Object.getOwnPropertyDescriptor(input, 'blur'), original);
+  assert.equal(frames.size, 0);
+  for (const name of ['keydown', 'pointerdown']) assert.equal(getEventListeners(ownerDocument, name).length, 0);
+  for (const name of ['blur', 'focusout']) assert.equal(getEventListeners(input, name).length, 0);
+  input.blur();
+  await Promise.resolve();
+  assert.equal(ownerDocument.activeElement, ownerDocument.body);
+});
 
 test('Desktop picker recovers from backdrop focus and delayed positioning across two frames', async (ctx) => {
   const { input, ownerDocument, frame, frames } = mockPickerFocus(ctx);
@@ -10319,16 +10411,18 @@ test('Picker skips redundant focus and cancels pending frames on unmount', async
   assert.equal(frames.size, 0);
 });
 
-for (const gesture of ['pointerdown', 'Tab']) {
+for (const gesture of ['pointerdown', 'Tab', 'Escape']) {
   test('Picker respects intentional focus changes between frames via ' + gesture, async (ctx) => {
     const { input, ownerDocument, frame } = mockPickerFocus(ctx);
     const p = await setupPicker(ctx, '&');
     p.drawPill();
     await p.load(input);
     frame();
-    ownerDocument.dispatchEvent(gesture === 'Tab'
-      ? Object.assign(new Event('keydown'), { key: 'Tab' })
-      : new Event('pointerdown'));
+    ownerDocument.dispatchEvent(gesture === 'pointerdown'
+      ? new Event('pointerdown')
+      : Object.assign(new Event('keydown'), { key: gesture }));
+    input.blur();
+    assert.equal(ownerDocument.activeElement, ownerDocument.body);
     ownerDocument.activeElement = 'another control';
     p.search().onBlur();
     frame();

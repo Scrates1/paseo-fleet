@@ -263,44 +263,87 @@ function usePickerLifecycle(
   return { mounted, exitAction, latestComposer, latestQuery, userTypedRef };
 }
 
-type SearchInputHandle = React.ComponentRef<typeof TextInput> & {
-  ownerDocument?: EventTarget & { readonly activeElement: unknown };
-  setSelectionRange?(start: number, end: number): void;
-};
+type SearchInputHandle = React.ComponentRef<typeof TextInput> & Partial<Pick<
+  HTMLInputElement, "ownerDocument" | "contains" | "addEventListener" | "removeEventListener" | "setSelectionRange"
+>>;
+
+function guardSearchFocus(input: SearchInputHandle) {
+  const owner = input.ownerDocument ?? globalThis.document;
+  let stopped = false;
+  let frame: number | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+
+  // Paseo dismisses the keyboard on open, on the next frame and again at 150 ms.
+  // Prevent those blur calls before they interrupt composition or fire onBlur.
+  const original = Object.getOwnPropertyDescriptor(input, "blur");
+  const guarded = owner && typeof input.blur === "function" && Reflect.defineProperty(input, "blur", {
+    configurable: original?.configurable ?? true,
+    value: () => {},
+  });
+  const expiry = setTimeout(stop, 300);
+
+  function focusSearch() {
+    if (stopped) return;
+    const focused = owner ? Object.is(owner.activeElement, input) : input.isFocused?.();
+    if (!focused) input.focus?.();
+  }
+
+  function recoverFocus() {
+    // Wait for the focus transfer to finish before checking its destination.
+    queueMicrotask(() => {
+      if (stopped || !owner) return;
+      const active = owner.activeElement;
+      if (!active || active === owner.body || active === owner.documentElement) focusSearch();
+    });
+  }
+
+  function onPointer({ target }: PointerEvent) {
+    if (Object.is(target, input)) return;
+    if (typeof input.contains === "function" && input.contains(target as Node | null)) return;
+    stop();
+  }
+
+  function onKey({ key }: KeyboardEvent) {
+    if (key === "Tab" || key === "Escape") stop();
+  }
+
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(expiry);
+    if (retry !== undefined) clearTimeout(retry);
+    if (frame !== undefined) globalThis.cancelAnimationFrame?.(frame);
+    owner?.removeEventListener?.("pointerdown", onPointer, { capture: true });
+    owner?.removeEventListener?.("keydown", onKey, { capture: true });
+    input.removeEventListener?.("blur", recoverFocus);
+    input.removeEventListener?.("focusout", recoverFocus);
+    if (guarded) {
+      if (original) Object.defineProperty(input, "blur", original);
+      else Reflect.deleteProperty(input, "blur");
+    }
+  }
+
+  owner?.addEventListener?.("pointerdown", onPointer, { capture: true });
+  owner?.addEventListener?.("keydown", onKey, { capture: true });
+  input.addEventListener?.("blur", recoverFocus);
+  input.addEventListener?.("focusout", recoverFocus);
+  // Cover backdrop focus and delayed positioning without polling for the entire window.
+  if (typeof requestAnimationFrame === "function") {
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(focusSearch);
+      focusSearch();
+    });
+  } else {
+    retry = setTimeout(focusSearch, 0);
+  }
+  focusSearch();
+  return stop;
+}
 
 function useSearchFocus(enabled: boolean, untouchedQuery: string) {
   const search = useRef<SearchInputHandle>(null);
   useEffect(() => {
-    if (!enabled) return;
-    function focusSearch() {
-      const input = search.current;
-      if (!input) return;
-      const owner = input.ownerDocument ?? globalThis.document;
-      const focused = owner ? owner.activeElement === input : input.isFocused?.();
-      if (!focused) input.focus?.();
-    }
-    focusSearch();
-    // Cover both backdrop focus and async positioning, but yield to explicit navigation.
-    if (typeof requestAnimationFrame === "function") {
-      const owner = search.current?.ownerDocument ?? globalThis.document;
-      let frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(() => { stop(); focusSearch(); });
-        focusSearch();
-      });
-      function onKey(event: Event) {
-        if ((event as KeyboardEvent).key === "Tab") stop();
-      }
-      function stop() {
-        globalThis.cancelAnimationFrame?.(frame);
-        owner?.removeEventListener?.("pointerdown", stop, true);
-        owner?.removeEventListener?.("keydown", onKey, true);
-      }
-      owner?.addEventListener?.("pointerdown", stop, true);
-      owner?.addEventListener?.("keydown", onKey, true);
-      return stop;
-    }
-    const timer = setTimeout(focusSearch, 0);
-    return () => clearTimeout(timer);
+    if (enabled && search.current) return guardSearchFocus(search.current);
   }, [enabled]);
   useEffect(() => {
     const end = untouchedQuery.length;

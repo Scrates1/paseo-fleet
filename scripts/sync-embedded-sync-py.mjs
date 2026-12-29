@@ -68,6 +68,7 @@ const companionServerEntry = [
   "  const invoker = new PersonalAgentInvoker();",
   "  server.handle(personalAgentsListRpc, (_q, ctx) => invoker.list(ctx.paseo));",
   "  server.handle(personalAgentInvokeRpc, (q, ctx) => invoker.invoke(ctx.paseo, q));",
+  "  return () => {};",
   "}",
   "",
 ].join("\n");

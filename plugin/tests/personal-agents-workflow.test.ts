@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { runInNewContext } from "node:vm";
 import "./setup.ts";
 
 const {
@@ -1098,7 +1099,18 @@ test("Vertical DAG workflow edges, Bézier layout engine, and disabled-skill rol
   }
 });
 
-test("Zero-dependency companion paseo-personal-agents plugin compiles cleanly without node_modules and registers zero management screens", async () => {
+// CI also runs the suite before the Paseo compiler is installed.
+async function compileCompanionEntry(path: string) {
+  const { build } = await import("esbuild");
+  const result = await build({
+    entryPoints: [path], bundle: true, packages: "external", format: "cjs", write: false,
+  });
+  return `(function(require) { const module = { exports: {} };
+${result.outputFiles[0].text}
+return module.exports; })`;
+}
+
+test("Zero-dependency companion compiles without management screens and both entries return cleanup functions", async (t) => {
   const { PERSONAL_AGENT_PLUGIN_FILES } = await import("../server/embedded-personal-agent-plugin.ts");
   const work = mkdtempSync(join(tmpdir(), "fleet-companion-plugin-"));
   try {
@@ -1122,6 +1134,8 @@ test("Zero-dependency companion paseo-personal-agents plugin compiles cleanly wi
       runtimeApp,
       "node_modules/@getpaseo/server/dist/server/server/plugins/compiler-build.js",
     );
+    let clientBundle: string;
+    let serverBundle: string;
     if (existsSync(compilerPath)) {
       const compiler = (await import(pathToFileURL(compilerPath).href)) as {
         compileDirectoryPlugin: (
@@ -1138,7 +1152,45 @@ test("Zero-dependency companion paseo-personal-agents plugin compiles cleanly wi
       assert.equal(compiled.clientBundle.includes("addScreen"), false);
       assert.equal(compiled.clientBundle.includes("addSidebarFooterItem"), false);
       assert.equal(compiled.clientBundle.includes("addSettingsScreen"), false);
+      clientBundle = compiled.clientBundle;
+      serverBundle = compiled.serverBundle;
+    } else {
+      clientBundle = await compileCompanionEntry(join(work, "index.client.tsx"));
+      serverBundle = await compileCompanionEntry(join(work, "index.server.ts"));
     }
+
+    const modules: Record<string, unknown> = {
+      "@getpaseo/plugin": await import("@getpaseo/plugin"),
+      zod: await import("zod"),
+      "@getpaseo/plugin/client": { defineTranslations: () => ({ message: (key: string) => key }) },
+      "@getpaseo/plugin/client/ui": {},
+      react: {},
+      "react/jsx-runtime": {},
+      "react-native": {},
+    };
+    const load = (bundle: string) => runInNewContext(bundle)((id: string) => {
+      assert.ok(Object.hasOwn(modules, id), id);
+      return modules[id];
+    }).default;
+
+    await t.test("index.server.ts registers the two RPCs and returns cleanup", () => {
+      const methods: string[] = [];
+      const contribute = load(serverBundle);
+      const cleanup = contribute({ handle: ({ name }: { name: string }) => methods.push(name) });
+      assert.equal(typeof cleanup, "function");
+      assert.deepEqual(methods.sort(), ["paseoshared.personal.invoke", "paseoshared.personal.list"]);
+      cleanup();
+    });
+
+    await t.test("index.client.tsx returns cleanup that removes the composer pill once", () => {
+      let removed = 0;
+      const contribute = load(clientBundle);
+      const cleanup = contribute({ addComposerPillItem: () => () => { removed++; } });
+      assert.equal(typeof cleanup, "function");
+      cleanup();
+      cleanup();
+      assert.equal(removed, 1);
+    });
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

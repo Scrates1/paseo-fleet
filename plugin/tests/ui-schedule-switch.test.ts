@@ -10357,6 +10357,36 @@ test('Ctrl+Enter opens a blank chat once, Meta+Enter sends the draft and prefers
   assert.deepEqual(p.focused, []);
 });
 
+test('Opening a chat preserves edits made in the main composer while the RPC is pending', async (ctx) => {
+  const p = await setupPicker(ctx, '原来的任务');
+  const request = Promise.withResolvers<unknown>();
+  const success = p.host.invoke;
+  p.host.invoke = () => request.promise;
+  p.manual();
+  await p.load();
+  p.key('Enter', { ctrlKey: true });
+  p.composer.setPrompt('后来写的草稿');
+  request.resolve(success());
+  await settlePicker();
+  assert.deepEqual(p.calls, [{ workspaceId: 'demo', profileId: 'check', task: '原来的任务' }]);
+  assert.equal(p.panels.length, 1);
+  assert.equal(p.composer.prompt, '后来写的草稿');
+});
+
+test('IME confirmation including WebKit keyCode 229 leaves the picker and composer untouched', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load();
+  assert.equal(p.key('Enter', { isComposing: true }), false);
+  assert.equal(p.key('Enter', { isComposing: false, keyCode: 229 }), false);
+  assert.equal(p.key('Enter', { metaKey: true, keyCode: 229 }), false);
+  assert.deepEqual(p.calls, []);
+  assert.equal(p.events.closed, 0);
+  assert.equal(p.composer.prompt, '&');
+  assert.ok(p.key('Enter'));
+  assert.equal(p.composer.prompt, '&「Code Review」 ');
+});
+
 test('Compact picker keeps draft and stays open on failure, then supports retry and navigation fallback', async (ctx) => {
   const p = await setupPicker(ctx, '保留任务', true);
   const before = toasts.length;

@@ -236,7 +236,8 @@ function useStandaloneChat(
     pending.current = true;
     setOpening(profile.id);
     setError("");
-    const task = extractStandaloneTask(composer.prompt);
+    const initialPrompt = composer.prompt;
+    const task = extractStandaloneTask(initialPrompt);
     let res;
     try {
       res = await invokeRpc({ workspaceId, profileId: profile.id, ...(task ? { task } : {}) });
@@ -248,7 +249,7 @@ function useStandaloneChat(
       return;
     }
 
-    if (composer.prompt) composer.setPrompt("");
+    if (initialPrompt && composer.prompt === initialPrompt) composer.setPrompt("");
     close();
     const showStandaloneToast = () => toast.show(t("composerAgent.standaloneToast", { name: res.profileName }));
     try {
@@ -267,6 +268,7 @@ function useStandaloneChat(
 type SearchKeyEvent = {
   nativeEvent: {
     key: string;
+    keyCode?: number;
     ctrlKey?: boolean;
     metaKey?: boolean;
     altKey?: boolean;
@@ -332,7 +334,7 @@ function PersonalAgentPopover(props: PopoverProps) {
   function onKeyPress(event: SearchKeyEvent) {
     const { key, ctrlKey, metaKey, isComposing } = event.nativeEvent;
     suppressSubmit.current = key === "Enter";
-    if (isComposing || !composer || pending.current) return;
+    if (isComposing || event.nativeEvent.keyCode === 229 || !composer || pending.current) return;
     if (key === "ArrowDown" || key === "ArrowUp") {
       event.preventDefault?.();
       if (selected) highlight((activeIndex + (key === "ArrowDown" ? 1 : -1) + visible.length) % visible.length);

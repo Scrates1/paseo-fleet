@@ -1,7 +1,7 @@
 import type { ValidatedPublishOptions, PublishLayers } from "./hub-types.ts";
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtendsConfig } from "../shared/contracts.ts";
+import { normalizeAppendSystemPrompt, type ExtendsConfig } from "../shared/contracts.ts";
 import { writeTextFileAtomicSync } from "./atomic-fs.ts";
 import type { UpstreamMirrorResult } from "./hub-types.ts";
 import {
@@ -44,6 +44,101 @@ function materializeInheritedSkills({
     }
   }
   return preservedSkillTargets;
+}
+
+function computeEffectiveSkillsAfterOverlay(options: {
+  localSkills: readonly string[];
+  hasExtends: boolean;
+  upstreamSkillSet: ReadonlySet<string>;
+  workingDisabledPrivateSkills: ReadonlySet<string>;
+  workingDisabledSkills: ReadonlySet<string>;
+}): Set<string> {
+  const {
+    localSkills,
+    hasExtends,
+    upstreamSkillSet,
+    workingDisabledPrivateSkills,
+    workingDisabledSkills,
+  } = options;
+  const localSet = new Set(localSkills);
+  const active = new Set<string>();
+  for (const name of localSkills) {
+    if (!workingDisabledPrivateSkills.has(name)) {
+      active.add(name);
+    }
+  }
+  if (hasExtends) {
+    for (const name of upstreamSkillSet) {
+      if (
+        !localSet.has(name) &&
+        !workingDisabledSkills.has(name) &&
+        !workingDisabledPrivateSkills.has(name)
+      ) {
+        active.add(name);
+      }
+    }
+  }
+  return active;
+}
+
+function resolveNextAppendSystemPrompt(
+  edits: ValidatedPublishOptions,
+  layers: PublishLayers,
+  afterSkills: ReadonlySet<string>,
+): string | undefined {
+  const { prevExtends, nextExtends, prevPrivateLayer, prevUpstreamResult } = layers;
+  if (edits.appendSystemPrompt !== undefined) {
+    if (edits.appendSystemPrompt === null) {
+      return undefined;
+    }
+    let normalized: string | undefined;
+    try {
+      normalized = normalizeAppendSystemPrompt(edits.appendSystemPrompt);
+    } catch (err) {
+      throw new KitWriteError({
+        ok: false,
+        code: "VALIDATION_ERROR",
+        message: err instanceof Error ? err.message : "Invalid append_system_prompt",
+      });
+    }
+    if (normalized === undefined) {
+      return undefined;
+    }
+    const referenced = extractReferencedSkillsFromPrompt(normalized);
+    const missing = referenced.filter((name) => !afterSkills.has(name));
+    if (missing.length > 0) {
+      throw new KitWriteError({
+        ok: false,
+        code: "VALIDATION_ERROR",
+        message: `append_system_prompt references missing or disabled skill: ${missing.join(", ")}`,
+      });
+    }
+    if (normalized.includes("{{SKILL_PATH}}") && afterSkills.size === 0) {
+      throw new KitWriteError({
+        ok: false,
+        code: "VALIDATION_ERROR",
+        message: "append_system_prompt cannot expand {{SKILL_PATH}} without active skills",
+      });
+    }
+    return normalized;
+  }
+
+  let preservedPrompt = prevPrivateLayer?.appendSystemPrompt;
+  if (
+    prevExtends !== null &&
+    nextExtends === null &&
+    edits.materializeOnDisconnect &&
+    prevUpstreamResult &&
+    preservedPrompt === undefined &&
+    prevUpstreamResult.layer.appendSystemPrompt !== undefined
+  ) {
+    const referenced = extractReferencedSkillsFromPrompt(prevUpstreamResult.layer.appendSystemPrompt);
+    const usesDefault = prevUpstreamResult.layer.appendSystemPrompt.includes("{{SKILL_PATH}}");
+    if (referenced.every((name) => afterSkills.has(name)) && (!usesDefault || afterSkills.size > 0)) {
+      preservedPrompt = prevUpstreamResult.layer.appendSystemPrompt;
+    }
+  }
+  return preservedPrompt;
 }
 
 function upsertSingleSkillOverlay(options: {
@@ -125,7 +220,6 @@ export function applySkillOverlay(edits: ValidatedPublishOptions, layers: Publis
   } = edits;
   const prevDisabledPrivateSkills = prevPrivateLayer?.disabledSkills ?? [];
   const prevDisabledSkills = prevPrivateLayer?.disabledUpstreamSkills ?? [];
-  let preservedPrompt = prevPrivateLayer?.appendSystemPrompt;
   let preservedSkillTargets = prevPrivateLayer?.skillTargets;
   // Step 3b: Apply skill mutations (with CoW companion preservation & disconnect materialization).
   const workingDisabledPrivateSkills = new Set<string>(disabledSkills ?? prevDisabledPrivateSkills);
@@ -191,29 +285,23 @@ export function applySkillOverlay(edits: ValidatedPublishOptions, layers: Publis
     });
   }
 
-  // Materialize inherited append_system_prompt on disconnect ONLY if all referenced skills remain active.
-  if (
-    prevExtends !== null &&
-    nextExtends === null &&
-    materializeOnDisconnect &&
-    prevUpstreamResult &&
-    preservedPrompt === undefined &&
-    prevUpstreamResult.layer.appendSystemPrompt !== undefined
-  ) {
-    const afterSkills = new Set(collectOptionalSkills(skillsRoot).skills);
-    const referenced = extractReferencedSkillsFromPrompt(prevUpstreamResult.layer.appendSystemPrompt);
-    if (referenced.every((name) => afterSkills.has(name))) {
-      preservedPrompt = prevUpstreamResult.layer.appendSystemPrompt;
-    }
-  }
-
   // Prune any stale disabled_skills entries whose local skill directory does not exist.
-  const trackedLocalSkills = new Set(collectOptionalSkills(skillsRoot).skills);
+  const localSkills = collectOptionalSkills(skillsRoot).skills;
+  const trackedLocalSkills = new Set(localSkills);
   for (const name of [...workingDisabledPrivateSkills]) {
     if (!trackedLocalSkills.has(name)) {
       workingDisabledPrivateSkills.delete(name);
     }
   }
+
+  const afterSkills = computeEffectiveSkillsAfterOverlay({
+    localSkills,
+    hasExtends: nextExtends !== null,
+    upstreamSkillSet,
+    workingDisabledPrivateSkills,
+    workingDisabledSkills,
+  });
+  const preservedPrompt = resolveNextAppendSystemPrompt(edits, layers, afterSkills);
 
   // Clean up empty skills/ directory so thin overlay repos stay clean.
   if (existsSync(skillsRoot)) {

@@ -1,6 +1,10 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { PROFILE_ID_RE, normalizeSystemPrompt } from "../shared/contracts.ts";
+import {
+  PROFILE_ID_RE,
+  normalizeAppendSystemPrompt,
+  normalizeSystemPrompt,
+} from "../shared/contracts.ts";
 import type { ExtendsConfig, ExtendsLocale } from "../shared/contracts.ts";
 import {
   canonicalRepoId,
@@ -17,7 +21,6 @@ import { SKILL_DIR_RE, readRegularUtf8, collectOptionalSkills, collectAllSkills 
 
 const ALLOWED_SKILL_TARGETS = new Set(["paseo", "antigravity", "codex", "agents"]);
 const ALLOWED_EXTENDS_KEYS = new Set(["repository", "branch", "locale"]);
-const PROMPT_MARKER_RE = /<!--\s*paseo-shared:(?:start|end)\s*-->/;
 
 interface LayerReadOptions {
   role: "private" | "upstream";
@@ -286,14 +289,13 @@ function readLayerSyncScript(checkoutDir: string, opts: LayerReadOptions) {
 function readLayerSettings(parsedProfiles: Record<string, unknown>) {
   let appendSystemPrompt: string | undefined;
   if (parsedProfiles.append_system_prompt !== undefined && parsedProfiles.append_system_prompt !== null) {
-    if (typeof parsedProfiles.append_system_prompt !== "string") {
-      throw new KitValidationError("Invalid append_system_prompt in profiles.json");
+    try {
+      appendSystemPrompt = normalizeAppendSystemPrompt(parsedProfiles.append_system_prompt);
+    } catch (err) {
+      throw new KitValidationError(
+        err instanceof Error ? err.message : "Invalid append_system_prompt in profiles.json",
+      );
     }
-    if (PROMPT_MARKER_RE.test(parsedProfiles.append_system_prompt)) {
-      throw new KitValidationError("append_system_prompt must not contain paseo-shared markers");
-    }
-    const trimmedPrompt = parsedProfiles.append_system_prompt.trim();
-    if (trimmedPrompt) appendSystemPrompt = trimmedPrompt;
   }
 
   let skillTargets: string[] | undefined;

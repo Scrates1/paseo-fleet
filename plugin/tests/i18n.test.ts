@@ -70,6 +70,7 @@ const REQUIRED_NAMESPACES = [
   "errors",
   "time",
   "pluginUpdate",
+  "sharedPrompt",
 ] as const;
 
 const PLURAL_SUFFIX_RE = /_(zero|one|two|few|many|other)$/;
@@ -543,4 +544,15 @@ test("QA Suspect #3 regression: structured publish/init codes, UNKNOWN readOnlyR
   assert.doesNotMatch(tEn("errors.fleet.providerUnavailableChooseLocal"), /Device Settings/);
   assert.equal(tEn("roleEdit.deleteAndSync", { count: 3 }), "Delete & Sync (3)");
   assert.equal(tZh("roleEdit.deleteAndSync", { count: 3 }), "删除并同步 (3)");
+
+  // Shared system prompt server message localization in both English and Simplified Chinese
+  const rawMissingSkillErr =
+    "append_system_prompt references missing or disabled skill: paseo-engineering, oss-showcase";
+  const localizedEn = localizeServerMessage(rawMissingSkillErr, "errors.fleet.genericPushFailed", tEn);
+  const localizedZh = localizeServerMessage(rawMissingSkillErr, "errors.fleet.genericPushFailed", tZh);
+  assert.match(localizedEn, /paseo-engineering, oss-showcase/);
+  assert.doesNotMatch(localizedEn, CJK_RE);
+  assert.match(localizedZh, /共享系统提示词引用了不存在或已停用的技能：paseo-engineering, oss-showcase/);
+  const publishZh = resolvePublishErrorMessage("VALIDATION_ERROR", rawMissingSkillErr, tZh);
+  assert.match(publishZh, /共享系统提示词引用了不存在或已停用的技能：paseo-engineering, oss-showcase/);
 });

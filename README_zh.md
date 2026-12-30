@@ -169,7 +169,7 @@ paseo plugin ls
 }
 ```
 
-- `append_system_prompt` 支持 `{{SKILL_PATH:<技能名>}}`、`{{SKILL_PATH}}` 与 `{{SKILLS_DIR}}` 占位符，在 UI 中编辑角色或技能时会**原样无损保留**。
+- `append_system_prompt` 支持 `{{SKILL_PATH:<技能名>}}`、`{{SKILL_PATH}}` 与 `{{SKILLS_DIR}}` 占位符，可在 **「Agent 角色」** 页顶部的 **「共享系统提示词」** 卡片中直接查看、1:1 实时预览完整 `<!-- paseo-shared:start/end -->` 生效托管块、在线编辑保存或恢复跟随上游，且在编辑角色或技能时**原样无损保留**。
 - `skill_targets` 会将受管技能同时挂载到 `$PASEO_HOME/skills`、`~/.gemini/config/skills`、`~/.codex/skills`、`~/.agents/skills`（POSIX 软链，Windows 受管复制），完整保留用户本地自建技能。
 
 </details>
@@ -249,7 +249,8 @@ Paseo Fleet 会从 Hub 后台服务进程探测 Git 写入权限。只读模式�
 
 - [x] **原生中英双语界面（`defineTranslations` / `useTranslation`）**：桌面与移动端自动随 Paseo 语言实时切换
 - [x] **声明式上游继承（`extends`）与 Copy-on-Write 私有覆写**：默认继承 `paseo-engineering` 自动跟进更新，支持转私有/冻结/隐藏/恢复与离线缓存兜底
-- [ ] **`skill_targets` 与 `append_system_prompt` 可视化配置项**：无需手改 JSON 即可在「同步设置」调整
+- [x] **共享系统提示词（`append_system_prompt`）可视化查看、1:1 同构生效预览与在线覆写/恢复编辑器**（「Agent 角色」页顶部）
+- [ ] **`skill_targets` 可视化配置项**：无需手改 JSON 即可在「同步设置」调整
 - [ ] **设备分组与标签灰度推送**
 
 ---

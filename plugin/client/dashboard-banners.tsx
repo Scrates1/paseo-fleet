@@ -22,7 +22,8 @@ export function PendingNavigationBanner(page: DashboardPageProps & { pendingNav:
     setMcpDirty,
     setPolicySettingsDirty,
   } = page.workspace;
-  const { roleReorder, setUpstreamDirty } = page.kitData;
+  const { roleReorder, setUpstreamDirty, promptEditor, setPromptEditor, setPromptDirty } =
+    page.kitData;
   const { closeDeviceDetail, transition } = page.commands;
   const { flow } = page.kitData.hiddenRestore;
   const leavingFlow = page.workspace.activeNav === "skills" && flow.count > 0;
@@ -62,6 +63,8 @@ export function PendingNavigationBanner(page: DashboardPageProps & { pendingNav:
               }
               if (roleEditor.open) setRoleEditor({ open: false });
               setRoleDirty(false);
+              if (promptEditor.open) setPromptEditor({ open: false });
+              setPromptDirty(false);
               if (leavingFlow) flow.clear();
               if (roleReorder.orderModeActive) roleReorder.cancel();
               if (skillEditor.open) setSkillEditor({ open: false, originalName: null });

@@ -10,6 +10,7 @@ import {
   ModelPresetsSection,
   PersonalAgentsSection,
 } from "./personal-agents-section.tsx";
+import { SharedPromptSection } from "./shared-prompt-section.tsx";
 import { orderProgress, roleProgress } from "./workflow-viewport.ts";
 import { PublishProgressPanel } from "./publish-progress-panel.tsx";
 import {
@@ -45,6 +46,9 @@ export interface RolesViewProps {
   onOpenCreatePersonalAgent: () => void;
   onOpenEditRole: (roleId: string) => void;
   onDuplicateRole: (role: KitProfile) => void;
+  promptCopied?: boolean;
+  onOpenSharedPrompt?: () => void;
+  onCopySharedPrompt?: () => void;
   onConnectPrivateRepo?: () => void;
   trialLocale?: UpstreamLocale;
   trialLocaleBusy?: boolean;
@@ -326,6 +330,9 @@ export function RolesView({
   onOpenCreatePersonalAgent,
   onOpenEditRole,
   onDuplicateRole,
+  promptCopied = false,
+  onOpenSharedPrompt,
+  onCopySharedPrompt,
   onConnectPrivateRepo,
   trialLocale,
   trialLocaleBusy = false,
@@ -421,6 +428,19 @@ export function RolesView({
             />
           ) : (
             <>
+              <SharedPromptSection
+                kit={kit}
+                activeProfiles={profiles}
+                writable={writable}
+                busy={toggleBusy}
+                copied={promptCopied}
+                compact={compact}
+                colors={colors}
+                t={t}
+                onOpenSharedPrompt={() => onOpenSharedPrompt?.()}
+                onCopySharedPrompt={() => onCopySharedPrompt?.()}
+              />
+
               <PersonalAgentsSection
                 kit={kit}
                 activeProfiles={profiles}

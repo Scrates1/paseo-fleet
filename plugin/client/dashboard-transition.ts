@@ -5,6 +5,7 @@ import { pickWorkflowText } from "../shared/contracts.ts";
 
 export type Destination = WorkspaceNav
   | { kind: "skill"; name?: string }
+  | { kind: "sharedPrompt" }
   | { kind: "latest" | "personal" | "review" }
   | { kind: "device"; serverId: string };
 
@@ -25,6 +26,32 @@ export function flowRoleInfo(location: WorkflowLocation, id: string, data: Kit, 
   return { usageCount, stageName };
 }
 
+function hasBlockingTransitionDraft(
+  workspace: Workspace,
+  data: Kit,
+  leavingFlow: boolean,
+): boolean {
+  const reorderDirty = Boolean(data.roleReorder.orderModeActive && data.roleReorder.dirty);
+  return Boolean(
+    leavingFlow ||
+      workspace.roleDirty ||
+      data.promptDirty ||
+      workspace.skillDirty ||
+      data.managedHostDirty ||
+      workspace.policySettingsDirty ||
+      workspace.mcpDirty ||
+      data.upstreamDirty ||
+      reorderDirty,
+  );
+}
+
+function closeOpenEditorsBeforeTransition(workspace: Workspace, data: Kit): void {
+  if (workspace.roleEditor.open) workspace.setRoleEditor({ open: false });
+  if (data.promptEditor.open) data.setPromptEditor({ open: false });
+  if (workspace.skillEditor.open) workspace.setSkillEditor({ open: false, originalName: null });
+  if (data.roleReorder.orderModeActive) data.roleReorder.cancel();
+}
+
 export function createTransition(workspace: Workspace, data: Kit, switchTab: (nav: WorkspaceNav) => void) {
   const { hiddenRestore: { flow }, roleReorder, kitStore } = data;
   const { activeNav, roleEditor, fleet, setPendingNav, setActiveNav, setRoleEditor, setSkillEditor } = workspace;
@@ -39,6 +66,9 @@ export function createTransition(workspace: Workspace, data: Kit, switchTab: (na
         return setSkillEditor(destination.name
           ? { open: true, originalName: destination.name }
           : { open: true, originalName: null, instanceKey: `skill_${workspace.nextCreateKeyRef.current++}` });
+      case "sharedPrompt":
+        setActiveNav("roles");
+        return data.setPromptEditor({ open: true });
       case "device":
         setActiveNav("devices");
         return fleet.setManagedHost({ serverId: destination.serverId, initialTab: "models" });
@@ -55,9 +85,10 @@ export function createTransition(workspace: Workspace, data: Kit, switchTab: (na
   }
 
   function canLeaveDuringSync() {
-    return !workspace.policy.saving && !roleEditor.open && !workspace.skillEditor.open &&
-      !fleet.managedHost && !fleet.addHostOpen && !workspace.mcpDirty &&
-      !workspace.policySettingsDirty && !data.upstreamDirty && !roleReorder.orderModeActive;
+    return !workspace.policy.saving && !roleEditor.open && !data.promptEditor.open &&
+      !workspace.skillEditor.open && !fleet.managedHost && !fleet.addHostOpen &&
+      !workspace.mcpDirty && !workspace.policySettingsDirty && !data.upstreamDirty &&
+      !roleReorder.orderModeActive;
   }
 
   function request(destination: Destination) {
@@ -74,21 +105,21 @@ export function createTransition(workspace: Workspace, data: Kit, switchTab: (na
     if (typeof destination === "string" && (!flow.count || activeNav !== "skills")) {
       return switchTab(destination);
     }
-    const leavingFlow = flow.count && activeNav === "skills" && (typeof destination === "string" || destination.kind !== "review");
-    if (leavingFlow || workspace.roleDirty || workspace.skillDirty || data.managedHostDirty ||
-        workspace.policySettingsDirty || workspace.mcpDirty || data.upstreamDirty || roleReorder.orderModeActive && roleReorder.dirty) {
+    const leavingFlow = Boolean(
+      flow.count && activeNav === "skills" && (typeof destination === "string" || destination.kind !== "review"),
+    );
+    if (hasBlockingTransitionDraft(workspace, data, leavingFlow)) {
       setPendingNav(destination);
       return;
     }
-    if (roleEditor.open) setRoleEditor({ open: false });
-    if (workspace.skillEditor.open) setSkillEditor({ open: false, originalName: null });
-    if (roleReorder.orderModeActive) roleReorder.cancel();
+    closeOpenEditorsBeforeTransition(workspace, data);
     perform(destination);
   }
 
   function back() {
     setPendingNav(null);
     if (roleEditor.open && workspace.roleDirty) return;
+    if (data.promptEditor.open && data.promptDirty) return;
     if (flow.first && activeNav === "skills") {
       setRoleEditor({ open: false });
       flow.reveal(flow.first);

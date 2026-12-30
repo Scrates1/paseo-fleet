@@ -45,6 +45,10 @@ export type SkillEditorState =
       initialDraft?: { name: string; skillMd: string };
     };
 
+export interface PromptEditorState {
+  open: boolean;
+}
+
 export function Dashboard(props?: Partial<PluginScreenProps>) {
   const workspace = useWorkspaceState(props);
   const { policy, colors, t, fleet, compact, activeNav, rpc, canvasWidth, setCanvasWidth } = workspace;

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import {
   parseSkillWorkflow,
+  resolveBundlePromptLocale as resolveSharedPromptLocale,
   type DisabledProfileItem,
   type DisabledSkillItem,
   type DisabledUpstreamProfile,
@@ -22,20 +23,75 @@ import { extractSkillDescription, extractSkillCompanionFiles, extractReferencedS
 import { readRawLayerFromCheckout } from "./hub-layer.ts";
 import { applyRoleRoutes } from "./hub-role-routes.ts";
 
-const CJK_PROMPT_RE = /[\u4e00-\u9fff]/;
-
 function resolveBundlePromptLocale(
   extendsCfg: ExtendsConfig | undefined,
   requestedLocale: ExtendsLocale | undefined,
   effectivePrompt: string | undefined,
   profiles: readonly HubProfile[],
 ): ExtendsLocale {
-  if (extendsCfg?.locale) return extendsCfg.locale;
-  if (requestedLocale) return requestedLocale;
-  if (effectivePrompt && CJK_PROMPT_RE.test(effectivePrompt)) return "zh-CN";
-  const firstName = typeof profiles[0]?.name === "string" ? profiles[0].name : "";
-  if (firstName && CJK_PROMPT_RE.test(firstName)) return "zh-CN";
-  return "en";
+  return resolveSharedPromptLocale({
+    extendsLocale: extendsCfg?.locale,
+    requestedLocale,
+    customPrompt: effectivePrompt,
+    profiles,
+  });
+}
+
+function composeAppendSystemPrompt(
+  privateLayer: RawLayerData,
+  upstreamResult: UpstreamMirrorResult | null,
+  effectiveSkillSet: ReadonlySet<string>,
+): {
+  effectivePrompt: string | undefined;
+  appendSystemPromptOrigin: KitItemOrigin | undefined;
+  upstreamAppendSystemPrompt: string | undefined;
+  promptDroppedWarning:
+    | { warning: string; warningCode: "UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED" }
+    | undefined;
+} {
+  const upstreamAppendSystemPrompt = upstreamResult?.layer.appendSystemPrompt;
+  let effectivePrompt: string | undefined;
+  let appendSystemPromptOrigin: KitItemOrigin | undefined;
+  let promptDroppedWarning:
+    | { warning: string; warningCode: "UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED" }
+    | undefined;
+
+  if (privateLayer.appendSystemPrompt !== undefined) {
+    const referenced = extractReferencedSkillsFromPrompt(privateLayer.appendSystemPrompt);
+    const missing = referenced.filter((name) => !effectiveSkillSet.has(name));
+    if (missing.length > 0) {
+      throw new KitValidationError(
+        `append_system_prompt references missing or disabled skill: ${missing.join(", ")}`,
+      );
+    }
+    if (privateLayer.appendSystemPrompt.includes("{{SKILL_PATH}}") && effectiveSkillSet.size === 0) {
+      throw new KitValidationError(
+        "append_system_prompt cannot expand {{SKILL_PATH}} without active skills",
+      );
+    }
+    effectivePrompt = privateLayer.appendSystemPrompt;
+    appendSystemPromptOrigin = upstreamAppendSystemPrompt !== undefined ? "override" : "private";
+  } else if (upstreamAppendSystemPrompt !== undefined) {
+    const referenced = extractReferencedSkillsFromPrompt(upstreamAppendSystemPrompt);
+    const missing = referenced.filter((name) => !effectiveSkillSet.has(name));
+    if (missing.length > 0) {
+      effectivePrompt = undefined;
+      promptDroppedWarning = {
+        warning: `已停用上游技能（${missing.join(", ")}），继承的 append_system_prompt 已自动忽略`,
+        warningCode: "UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED",
+      };
+    } else {
+      effectivePrompt = upstreamAppendSystemPrompt;
+      appendSystemPromptOrigin = "upstream";
+    }
+  }
+
+  return {
+    effectivePrompt,
+    appendSystemPromptOrigin,
+    upstreamAppendSystemPrompt,
+    promptDroppedWarning,
+  };
 }
 
 function buildUpstreamLayerInfo(
@@ -102,29 +158,12 @@ export function composeLayeredSnapshot(
     : cleanProfiles;
   const routes = applyRoleRoutes(effectiveFiles, knownProfiles, privateLayer.roleRoutes);
   const effectiveSkillSet = new Set(effectiveSkills);
-  let effectivePrompt: string | undefined;
-  let promptDroppedWarning: { warning: string; warningCode: "UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED" } | undefined;
-
-  if (privateLayer.appendSystemPrompt !== undefined) {
-    const referenced = extractReferencedSkillsFromPrompt(privateLayer.appendSystemPrompt);
-    const missing = referenced.filter((name) => !effectiveSkillSet.has(name));
-    if (missing.length > 0) {
-      throw new KitValidationError(`append_system_prompt references missing or disabled skill: ${missing.join(", ")}`);
-    }
-    effectivePrompt = privateLayer.appendSystemPrompt;
-  } else if (upstreamResult?.layer.appendSystemPrompt !== undefined) {
-    const referenced = extractReferencedSkillsFromPrompt(upstreamResult.layer.appendSystemPrompt);
-    const missing = referenced.filter((name) => !effectiveSkillSet.has(name));
-    if (missing.length > 0) {
-      effectivePrompt = undefined;
-      promptDroppedWarning = {
-        warning: `已停用上游技能（${missing.join(", ")}），继承的 append_system_prompt 已自动忽略`,
-        warningCode: "UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED",
-      };
-    } else {
-      effectivePrompt = upstreamResult.layer.appendSystemPrompt;
-    }
-  }
+  const {
+    effectivePrompt,
+    appendSystemPromptOrigin,
+    upstreamAppendSystemPrompt,
+    promptDroppedWarning,
+  } = composeAppendSystemPrompt(privateLayer, upstreamResult, effectiveSkillSet);
 
   const effectiveSkillTargets = privateLayer.skillTargets ?? upstreamResult?.layer.skillTargets;
   const upstreamRevision = upstreamResult ? upstreamResult.layer.revision : null;
@@ -177,6 +216,8 @@ export function composeLayeredSnapshot(
     disabledUpstreamProfiles,
     disabledUpstreamSkills,
     ...(Object.keys(skillWorkflows).length > 0 ? { skillWorkflows } : {}),
+    ...(appendSystemPromptOrigin !== undefined ? { appendSystemPromptOrigin } : {}),
+    ...(upstreamAppendSystemPrompt !== undefined ? { upstreamAppendSystemPrompt } : {}),
   };
 }
 

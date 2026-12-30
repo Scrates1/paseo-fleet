@@ -1,5 +1,6 @@
 import { type PluginScreenProps, useSettings } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
+import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import type { KitSkillItem } from "../shared/contracts.ts";
 import { DEFAULT_SHARED_PROFILES } from "../shared/manifest.ts";
@@ -7,8 +8,8 @@ import { type EnrollmentPolicy, isRepositoryConfigured, policySettings } from ".
 import { createEditorActions, createNavSwitch, createTrialActions } from "./dashboard-actions.ts";
 import { buildNavigationItems, describeFleetHealth, resolveInitialNav } from "./dashboard-model.ts";
 import { createTransition, type Destination } from "./dashboard-transition.ts";
-import type { RoleEditorState, SkillEditorState } from "./dashboard.tsx";
-import type { HubSourceInfo } from "./fleet-model.ts";
+import type { PromptEditorState, RoleEditorState, SkillEditorState } from "./dashboard.tsx";
+import type { HostViewModel, HubSourceInfo } from "./fleet-model.ts";
 import {
   buildHubHosts,
   computeFleetStats,
@@ -165,6 +166,7 @@ export function useWorkspaceKit({
   const [upstreamDirty, setUpstreamDirty] = useState(false);
   const [trialSaving, setTrialSaving] = useState(false);
   const kitInitDraft = useKitInitDraft(upstreamLocale);
+  const promptWorkspace = usePromptEditorWorkspaceState();
 
   // Derived fleet models computed early so controllers receive live hostModels cleanly.
   const hubSource = fleet.hubDirectory.hubSource;
@@ -174,16 +176,7 @@ export function useWorkspaceKit({
   );
 
   const hostModels = getWorkspaceHosts(fleet, readyValues, kitProfiles.length, expectedMcpEnabled);
-  const pushHostForKit: HostPushExecutor = (serverId, opts) =>
-    fleet.pushHostDetailed(
-      serverId,
-      Boolean(opts?.allowHomeAnchor),
-      true,
-      false,
-      opts?.overridePatch,
-      false,
-      true,
-    );
+  const pushHostForKit = createHostPushExecutor(fleet);
 
   const roleReorder = useRoleReorderController({
     kit: kitStore.kit,
@@ -219,19 +212,21 @@ export function useWorkspaceKit({
     t,
   });
 
-  isDraftActiveRef.current = Boolean(
-    roleEditor.open ||
-      skillEditor.open ||
-      roleReorder.active ||
-      mcpDirty ||
-      upstreamDirty ||
-      publishBusy ||
-      hiddenRestore.flow.count ||
-      hiddenRestore.confirmRoleId ||
-      hiddenRestore.confirmSkillName,
-  );
+  isDraftActiveRef.current = isAnyKitDraftActive({
+    roleOpen: roleEditor.open,
+    skillOpen: skillEditor.open,
+    promptOpen: promptWorkspace.promptEditor.open,
+    reorderActive: roleReorder.active,
+    mcpDirty,
+    upstreamDirty,
+    publishBusy,
+    flowCount: hiddenRestore.flow.count,
+    confirmRoleId: hiddenRestore.confirmRoleId,
+    confirmSkillName: hiddenRestore.confirmSkillName,
+  });
 
   return {
+    ...promptWorkspace,
     repoBranchKey,
     roleReorder,
     hiddenRestore,
@@ -282,6 +277,9 @@ export function useWorkspaceNavigationEffects(
     hiddenRestore,
     managedHostDirty,
     upstreamDirty,
+    promptDirty,
+    setPromptEditor,
+    setPromptDirty,
   }: ReturnType<typeof useWorkspaceKit>,
 ) {
   // React to Command Center / deep-link param changes (works before policy ready AND on repeated same-tab deep links).
@@ -315,6 +313,8 @@ export function useWorkspaceNavigationEffects(
     fleet.resetInspectionsForSourceChange();
     setRoleEditor({ open: false });
     setRoleDirty(false);
+    setPromptEditor({ open: false });
+    setPromptDirty(false);
     setSkillEditor({ open: false, originalName: null });
     setSkillDirty(false);
     roleReorder.cancel(true);
@@ -333,67 +333,39 @@ export function useWorkspaceNavigationEffects(
   }, [repoBranchKey]);
 
   // Auto-clear pendingNav once all dirty state is saved or discarded.
-  useEffect(() => {
-    if (
-      pendingNav &&
-      !roleDirty &&
-      !managedHostDirty &&
-      !skillDirty &&
-      !roleReorder.dirty &&
-      !hiddenRestore.flow.count &&
-      !mcpDirty &&
-      !upstreamDirty &&
-      !policySettingsDirty
-    ) {
-      setPendingNav(null);
-    }
-  }, [
-    pendingNav,
+  const anyUnsaved = hasAnyUnsavedDraft({
     roleDirty,
+    promptDirty,
     managedHostDirty,
     skillDirty,
-    roleReorder.dirty,
-    hiddenRestore.flow.count,
+    reorderDirty: roleReorder.dirty,
+    flowCount: hiddenRestore.flow.count,
     mcpDirty,
     upstreamDirty,
     policySettingsDirty,
-  ]);
+  });
+  useEffect(() => {
+    if (pendingNav && !anyUnsaved) {
+      setPendingNav(null);
+    }
+  }, [pendingNav, anyUnsaved]);
 }
 
 export function useWorkspacePolling(
-  {
-    fleet,
-    roleEditor,
-    skillEditor,
-    mcpDirty,
-    policySettingsDirty,
-    rpc,
-  }: ReturnType<typeof useWorkspaceState>,
-  { roleReorder, upstreamDirty, hiddenRestore }: ReturnType<typeof useWorkspaceKit>,
+  workspace: ReturnType<typeof useWorkspaceState>,
+  kitData: ReturnType<typeof useWorkspaceKit>,
 ) {
+  const { fleet, rpc } = workspace;
   const hasConnectingHost = fleet.hubHosts.some((h) => !h.hasRealServerId || h.status === "connecting");
   const hasAutoAligningHost = fleet.hubHosts.some((h) => Boolean(h.autoAligning));
+  const paused = shouldPauseBackgroundPolling(workspace, kitData);
 
   // Background polling — strictly paused whenever any editor, reorder mode, or draft is active.
   useEffect(() => {
     let cancelled = false;
     const intervalMs = hasConnectingHost || hasAutoAligningHost ? 3000 : 15000;
     const timer = setInterval(() => {
-      if (
-        cancelled ||
-        fleet.publishInFlightRef.current ||
-        fleet.isAnyOperationBusy() ||
-        roleEditor.open ||
-        skillEditor.open ||
-        roleReorder.active ||
-        hiddenRestore.flow.count > 0 ||
-        Boolean(fleet.managedHost) ||
-        fleet.addHostOpen ||
-        Boolean(fleet.anchorPrompt) ||
-        mcpDirty ||
-        upstreamDirty ||
-        policySettingsDirty
-      ) {
+      if (cancelled || paused || fleet.publishInFlightRef.current || fleet.isAnyOperationBusy()) {
         return;
       }
       void fleet.runBackgroundPollTick(() => cancelled);
@@ -402,21 +374,7 @@ export function useWorkspacePolling(
       cancelled = true;
       clearInterval(timer);
     };
-  }, [
-    rpc,
-    hasConnectingHost,
-    hasAutoAligningHost,
-    roleEditor.open,
-    skillEditor.open,
-    roleReorder.active,
-    hiddenRestore.flow.count,
-    fleet.managedHost,
-    fleet.addHostOpen,
-    fleet.anchorPrompt,
-    mcpDirty,
-    upstreamDirty,
-    policySettingsDirty,
-  ]);
+  }, [rpc, hasConnectingHost, hasAutoAligningHost, paused]);
 }
 
 export function createWorkspaceCommands(
@@ -499,7 +457,14 @@ export function createWorkspaceCommands(
 
 export function getWorkspaceOverview(
   { fleet, activeNav, roleEditor, skillEditor, t }: ReturnType<typeof useWorkspaceState>,
-  { hostModels, repoConfigured, kitStore, hubSource, hiddenRestore }: ReturnType<typeof useWorkspaceKit>,
+  {
+    hostModels,
+    repoConfigured,
+    kitStore,
+    hubSource,
+    hiddenRestore,
+    promptEditor,
+  }: ReturnType<typeof useWorkspaceKit>,
   {
     fleetObsSettled,
     syncableTargets,
@@ -512,22 +477,11 @@ export function getWorkspaceOverview(
     offlineOrExcludedCount,
   }: ReturnType<typeof createWorkspaceCommands>,
 ) {
-  const normalizedSearch = fleet.search.trim().toLowerCase();
-  const visibleModels = sortHostModels(
-    hostModels.filter((m) => {
-      if (
-        normalizedSearch &&
-        !m.host.label.toLowerCase().includes(normalizedSearch) &&
-        !m.host.serverId.toLowerCase().includes(normalizedSearch)
-      ) {
-        return false;
-      }
-      if (fleet.filter === "attention") return fleetObsSettled && m.needsAttention;
-      if (fleet.filter === "synced") return m.isConfirmedSynced;
-      if (fleet.filter === "unconfirmed") return m.isUnconfirmed;
-      if (fleet.filter === "offline_excluded") return !m.online || m.excluded;
-      return true;
-    }),
+  const visibleModels = filterVisibleHostModels(
+    hostModels,
+    fleet.search,
+    fleet.filter,
+    fleetObsSettled,
   );
 
   const managedModel = fleet.managedHost
@@ -541,13 +495,15 @@ export function getWorkspaceOverview(
     : [];
 
   const isRoleDetailOpen = roleEditor.open;
+  const isPromptDetailOpen = activeNav === "roles" && !isRoleDetailOpen && promptEditor.open;
   const isSkillDetailOpen = activeNav === "skills" && skillEditor.open;
   const isDeviceDetailOpen = activeNav === "devices" && Boolean(fleet.managedHost && managedModel);
-  const isFullHeightDetail = isRoleDetailOpen || isSkillDetailOpen || isDeviceDetailOpen;
+  const isFullHeightDetail =
+    isRoleDetailOpen || isPromptDetailOpen || isSkillDetailOpen || isDeviceDetailOpen;
 
   fleet.setAnchorPromptChecker((sid) => {
     if (activeNav !== "devices") return false;
-    if (isRoleDetailOpen || isSkillDetailOpen) return false;
+    if (isRoleDetailOpen || isPromptDetailOpen || isSkillDetailOpen) return false;
     if (isDeviceDetailOpen) return managedModel?.host.serverId === sid;
     return true;
   });
@@ -600,6 +556,7 @@ export function getWorkspaceOverview(
   };
   return {
     isRoleDetailOpen,
+    isPromptDetailOpen,
     reloadKitFresh,
     isSkillDetailOpen,
     isDeviceDetailOpen,
@@ -611,6 +568,161 @@ export function getWorkspaceOverview(
     isFullHeightDetail,
     standaloneAnchorPrompt,
   };
+}
+
+function usePromptEditorWorkspaceState() {
+  const [state, setState] = useState<{ open: boolean; dirty: boolean; copied: boolean }>({
+    open: false,
+    dirty: false,
+    copied: false,
+  });
+  const refs = useRef({
+    close: { current: null as (() => void) | null },
+    timer: { current: null as ReturnType<typeof setTimeout> | null },
+  });
+
+  useEffect(() => {
+    return () => {
+      if (refs.current.timer.current) clearTimeout(refs.current.timer.current);
+    };
+  }, []);
+
+  const promptEditor: PromptEditorState = { open: state.open };
+  const setPromptEditor: React.Dispatch<React.SetStateAction<PromptEditorState>> = (next) =>
+    setState((prev) => {
+      const resolved = typeof next === "function" ? next({ open: prev.open }) : next;
+      return prev.open === resolved.open ? prev : { ...prev, open: resolved.open };
+    });
+  const setPromptDirty: React.Dispatch<React.SetStateAction<boolean>> = (next) =>
+    setState((prev) => {
+      const resolved = typeof next === "function" ? next(prev.dirty) : next;
+      return prev.dirty === resolved ? prev : { ...prev, dirty: resolved };
+    });
+  const setPromptCopied: React.Dispatch<React.SetStateAction<boolean>> = (next) =>
+    setState((prev) => {
+      const resolved = typeof next === "function" ? next(prev.copied) : next;
+      return prev.copied === resolved ? prev : { ...prev, copied: resolved };
+    });
+
+  return {
+    promptEditor,
+    setPromptEditor,
+    promptDirty: state.dirty,
+    setPromptDirty,
+    promptCopied: state.copied,
+    setPromptCopied,
+    promptCloseHandlerRef: refs.current.close,
+    promptCopyTimerRef: refs.current.timer,
+  };
+}
+
+function createHostPushExecutor(fleet: ReturnType<typeof useFleetController>): HostPushExecutor {
+  return (serverId, opts) =>
+    fleet.pushHostDetailed(
+      serverId,
+      Boolean(opts?.allowHomeAnchor),
+      true,
+      false,
+      opts?.overridePatch,
+      false,
+      true,
+    );
+}
+
+function isAnyKitDraftActive(flags: {
+  roleOpen: boolean;
+  skillOpen: boolean;
+  promptOpen: boolean;
+  reorderActive: boolean;
+  mcpDirty: boolean;
+  upstreamDirty: boolean;
+  publishBusy: boolean;
+  flowCount: number;
+  confirmRoleId: string | null;
+  confirmSkillName: string | null;
+}): boolean {
+  return Boolean(
+    flags.roleOpen ||
+      flags.skillOpen ||
+      flags.promptOpen ||
+      flags.reorderActive ||
+      flags.mcpDirty ||
+      flags.upstreamDirty ||
+      flags.publishBusy ||
+      flags.flowCount ||
+      flags.confirmRoleId ||
+      flags.confirmSkillName,
+  );
+}
+
+function hasAnyUnsavedDraft(flags: {
+  roleDirty: boolean;
+  promptDirty: boolean;
+  managedHostDirty: boolean;
+  skillDirty: boolean;
+  reorderDirty: boolean;
+  flowCount: number;
+  mcpDirty: boolean;
+  upstreamDirty: boolean;
+  policySettingsDirty: boolean;
+}): boolean {
+  return Boolean(
+    flags.roleDirty ||
+      flags.promptDirty ||
+      flags.managedHostDirty ||
+      flags.skillDirty ||
+      flags.reorderDirty ||
+      flags.flowCount ||
+      flags.mcpDirty ||
+      flags.upstreamDirty ||
+      flags.policySettingsDirty,
+  );
+}
+
+function shouldPauseBackgroundPolling(
+  workspace: ReturnType<typeof useWorkspaceState>,
+  kitData: ReturnType<typeof useWorkspaceKit>,
+): boolean {
+  const { fleet, roleEditor, skillEditor, mcpDirty, policySettingsDirty } = workspace;
+  const { roleReorder, upstreamDirty, hiddenRestore, promptEditor } = kitData;
+  return Boolean(
+    roleEditor.open ||
+      promptEditor.open ||
+      skillEditor.open ||
+      roleReorder.active ||
+      hiddenRestore.flow.count > 0 ||
+      fleet.managedHost ||
+      fleet.addHostOpen ||
+      fleet.anchorPrompt ||
+      mcpDirty ||
+      upstreamDirty ||
+      policySettingsDirty,
+  );
+}
+
+function filterVisibleHostModels(
+  hostModels: readonly HostViewModel[],
+  search: string,
+  filter: string,
+  fleetObsSettled: boolean,
+): HostViewModel[] {
+  const normalizedSearch = search.trim().toLowerCase();
+  return sortHostModels(
+    hostModels.filter((m) => {
+      if (
+        normalizedSearch &&
+        !m.host.label.toLowerCase().includes(normalizedSearch) &&
+        !m.host.serverId.toLowerCase().includes(normalizedSearch)
+      ) {
+        return false;
+      }
+      if (filter === "attention") return fleetObsSettled && m.needsAttention;
+      if (filter === "synced") return m.isConfirmedSynced;
+      if (filter === "unconfirmed") return m.isUnconfirmed;
+      if (filter === "offline_excluded") return !m.online || m.excluded;
+      return true;
+    }),
+  );
 }
 
 function getKitContent(kitStore: KitStoreState, hubSource: HubSourceInfo | null) {

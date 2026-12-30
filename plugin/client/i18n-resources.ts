@@ -1651,17 +1651,17 @@ export const en = {
       "Upstream prompt references a disabled skill. Re-enable the skill to restore inheritance, or adapt the upstream prompt and save as a private override.",
     editFromUpstreamBtn: "Adapt Upstream & Save as Private",
     goEnableSkillsBtn: "Enable Skills →",
-    editorSectionTitle: "Global Instructions (append_system_prompt)",
+    editorSectionTitle: "Global Instructions",
     insertVarLabel: "Insert variable:",
     clearCustomBtn: "Clear Custom Instructions",
-    showAllSkillVars_one: "+{{count}} more",
-    showAllSkillVars_other: "+{{count}} more",
+    showAllSkillVars_one: "Show {{count}} more",
+    showAllSkillVars_other: "Show {{count}} more",
     collapseSkillVars: "Collapse",
     editorPlaceholder:
       "Optional global rules injected into every conversation. Use {{skillsDirVar}} or {{skillPathVar}} to reference synced skill paths; leave empty to inject only the auto-generated skill & Personal Agent directory…",
     readOnlyEmptyText:
       "No custom global instructions configured (using auto-injected directory only).",
-    previewSectionTitle: "Effective Managed Block Preview",
+    previewSectionTitle: "Full Effective Preview",
     copyFullPreviewBtn: "Copy Full Preview",
     previewFootnote:
       "Preview uses redacted release root {{root}}. Syncing updates only the <!-- paseo-shared:start/end --> block and preserves any unmanaged local daemon.appendSystemPrompt content outside it.",
@@ -3195,16 +3195,16 @@ export const zhCN = {
       "上游提示词依赖的技能当前已被停用。你可以重新启用对应技能恢复继承，或基于上游原文修改并保存为私有覆写。",
     editFromUpstreamBtn: "基于上游修改并保存为私有",
     goEnableSkillsBtn: "前往启用技能 →",
-    editorSectionTitle: "全局指令正文（append_system_prompt）",
+    editorSectionTitle: "全局指令正文",
     insertVarLabel: "插入变量：",
     clearCustomBtn: "清空自定义指令",
-    showAllSkillVars_other: "+展开其余 {{count}} 个",
+    showAllSkillVars_other: "展开其余 {{count}} 个",
     collapseSkillVars: "收起",
     editorPlaceholder:
       "编写对所有会话默认生效的全局指令（支持插入 {{skillsDirVar}} 或 {{skillPathVar}} 引用同步路径；留空则仅注入下方的自动技能与个人 Agent 目录）…",
     readOnlyEmptyText:
       "未配置自定义全局指令（当前仅使用下方自动注入目录）。",
-    previewSectionTitle: "完整生效预览（1:1 同构合成）",
+    previewSectionTitle: "完整生效预览",
     copyFullPreviewBtn: "复制完整预览",
     previewFootnote:
       "预览使用脱敏示例路径 {{root}}；同步时仅替换 <!-- paseo-shared:start/end --> 托管块，完整保留设备本机块外的其他自定义提示词。",

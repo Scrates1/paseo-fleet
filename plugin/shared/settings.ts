@@ -72,27 +72,43 @@ export function validateExtendsRepositoryUrl(
   return "Extends repository must be a valid HTTPS (without credentials) or git@ SSH URL";
 }
 
-export const PolicySchema = z.object({
-  repository: z
-    .string()
-    .max(2048)
-    .refine(
-      (s) => s === "" || REPOSITORY_URL_RE.test(s),
-      "Repository must be empty or a valid HTTPS (without credentials) or git@ SSH URL",
-    )
-    .default(""),
-  branch: z
-    .string()
-    .min(1)
-    .max(256)
-    .refine((s) => !GIT_BRANCH_INVALID_RE.test(s))
-    .default("main"),
-  hubAutoPush: z.boolean().default(true),
-  intervalMinutes: z.number().int().min(1).max(1440).default(15),
-  hubAutoPushPausedServerIds: z.array(z.string().regex(/^[\w.-]{1,128}$/)).default([]),
-  excludedServerIds: z.array(z.string().regex(/^[\w.-]{1,128}$/)).default([]),
-  locale: z.enum(["en", "zh-CN"]).optional(),
-});
+export const PolicySchema = z
+  .object({
+    repository: z
+      .string()
+      .max(2048)
+      .refine(
+        (s) => s === "" || REPOSITORY_URL_RE.test(s),
+        "Repository must be empty or a valid HTTPS (without credentials) or git@ SSH URL",
+      )
+      .default(""),
+    branch: z
+      .string()
+      .min(1)
+      .max(256)
+      .refine((s) => !GIT_BRANCH_INVALID_RE.test(s))
+      .default("main"),
+    hubAutoPush: z.boolean().default(true),
+    intervalMinutes: z.number().int().min(1).max(1440).default(15),
+    hubAutoPushPausedServerIds: z.array(z.string().regex(/^[\w.-]{1,128}$/)).default([]),
+    excludedServerIds: z.array(z.string().regex(/^[\w.-]{1,128}$/)).default([]),
+    locale: z.enum(["en", "zh-CN"]).optional(),
+  })
+  .transform((val) => {
+    if (val.locale === undefined) {
+      const { locale: _omit, ...rest } = val;
+      return rest as {
+        repository: string;
+        branch: string;
+        hubAutoPush: boolean;
+        intervalMinutes: number;
+        hubAutoPushPausedServerIds: string[];
+        excludedServerIds: string[];
+        locale?: "en" | "zh-CN";
+      };
+    }
+    return val;
+  });
 
 export const policySettings = defineSettings({
   id: "policy",

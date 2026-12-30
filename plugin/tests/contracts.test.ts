@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { z } from 'zod';
 import './setup.ts';
 const { CatalogRefreshOutcomeSchema, HubInspectOutputSchema } = await import('../shared/contracts-push-shared.ts');
 const { sanitizeObservationRecord, ObservationRecordSchema, OperationSchema, ...rpcs } =
@@ -888,4 +889,17 @@ test('delta CoW HubKitPublishInputSchema, HubKitInitInputSchema, and layered Hub
       `expected publish input rejection for: ${invalidPrompt.slice(0, 40)}`,
     );
   }
+
+  // Paseo 0.20+ host settings z.json() compatibility: PolicySchema must strip explicit undefined keys
+  const parsedPolicy = PolicySchema.parse({
+    repository: 'https://example.invalid/team/kit.git',
+    branch: 'main',
+    hubAutoPush: true,
+    intervalMinutes: 15,
+    hubAutoPushPausedServerIds: [],
+    excludedServerIds: [],
+    locale: undefined,
+  });
+  assert.equal('locale' in parsedPolicy, false);
+  assert.equal(z.json().safeParse(parsedPolicy).success, true);
 });

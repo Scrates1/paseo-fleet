@@ -38,6 +38,55 @@ function arePolicyDraftsEquivalent(a: DraftPolicy, b: DraftPolicy): boolean {
   );
 }
 
+function validatePolicyDraft(
+  readyValues: EnrollmentPolicy | null,
+  currentDraft: DraftPolicy | null,
+  tr: TranslateFn,
+) {
+  if (!readyValues || !currentDraft) {
+    return {
+      errors: {} as Partial<Record<"repository" | "branch" | "interval", string>>,
+      parsed: null,
+    };
+  }
+  const errors: Partial<Record<"repository" | "branch" | "interval", string>> = {};
+  const rawInterval = currentDraft.intervalText.trim();
+  const parsedNum = Number(rawInterval);
+  const validInterval =
+    rawInterval.length > 0 && Number.isInteger(parsedNum) && parsedNum >= 1 && parsedNum <= 1440;
+  const intervalRequired = currentDraft.hubAutoPush;
+  const effectiveInterval = intervalRequired
+    ? parsedNum
+    : validInterval
+      ? parsedNum
+      : readyValues.intervalMinutes;
+
+  if (!PolicySchema.safeParse({ repository: currentDraft.repository.trim() }).success) {
+    errors.repository = tr("validation.policy.repositoryInvalid");
+  }
+  if (!PolicySchema.safeParse({ branch: currentDraft.branch.trim() }).success) {
+    errors.branch = tr("validation.policy.branchInvalid");
+  }
+  if (intervalRequired && !validInterval) {
+    errors.interval = tr("validation.policy.intervalInvalid");
+  }
+
+  const trimmedRepo = currentDraft.repository.trim();
+  const isTrialRepo =
+    trimmedRepo.length > 0 &&
+    canonicalRepoId(trimmedRepo) === canonicalRepoId(DEFAULT_UPSTREAM_REPOSITORY);
+  const { locale: prevLocale, ...baseValues } = readyValues;
+  const parsed = PolicySchema.safeParse({
+    ...baseValues,
+    repository: trimmedRepo,
+    branch: currentDraft.branch.trim(),
+    hubAutoPush: currentDraft.hubAutoPush,
+    intervalMinutes: effectiveInterval,
+    ...(isTrialRepo && prevLocale ? { locale: prevLocale } : {}),
+  });
+  return { errors, parsed };
+}
+
 export interface UsePolicyDraftOptions {
   onDirtyChange?: (dirty: boolean) => void;
   onSaved?: (saved: EnrollmentPolicy) => void;
@@ -85,51 +134,10 @@ export function usePolicyDraft(options?: UsePolicyDraftOptions) {
 
   const currentDraft = draft ?? (readyValues ? toDraftPolicy(readyValues) : null);
 
-  const validation = useMemo(() => {
-    if (!readyValues || !currentDraft) {
-      return {
-        errors: {} as Partial<Record<"repository" | "branch" | "interval", string>>,
-        parsed: null,
-      };
-    }
-    const errors: Partial<Record<"repository" | "branch" | "interval", string>> = {};
-    const rawInterval = currentDraft.intervalText.trim();
-    const parsedNum = Number(rawInterval);
-    const validInterval =
-      rawInterval.length > 0 && Number.isInteger(parsedNum) && parsedNum >= 1 && parsedNum <= 1440;
-    const intervalRequired = currentDraft.hubAutoPush;
-
-    // Avoid dead-end: if hubAutoPush is OFF while interval was invalid, fall back to saved value.
-    const effectiveInterval = intervalRequired
-      ? parsedNum
-      : validInterval
-        ? parsedNum
-        : readyValues.intervalMinutes;
-
-    if (!PolicySchema.shape.repository.safeParse(currentDraft.repository.trim()).success) {
-      errors.repository = tr("validation.policy.repositoryInvalid");
-    }
-    if (!PolicySchema.shape.branch.safeParse(currentDraft.branch.trim()).success) {
-      errors.branch = tr("validation.policy.branchInvalid");
-    }
-    if (intervalRequired && !validInterval) {
-      errors.interval = tr("validation.policy.intervalInvalid");
-    }
-
-    const trimmedRepo = currentDraft.repository.trim();
-    const isTrialRepo =
-      trimmedRepo.length > 0 &&
-      canonicalRepoId(trimmedRepo) === canonicalRepoId(DEFAULT_UPSTREAM_REPOSITORY);
-    const parsed = PolicySchema.safeParse({
-      ...readyValues,
-      repository: trimmedRepo,
-      branch: currentDraft.branch.trim(),
-      hubAutoPush: currentDraft.hubAutoPush,
-      intervalMinutes: effectiveInterval,
-      locale: isTrialRepo ? readyValues.locale : undefined,
-    });
-    return { errors, parsed };
-  }, [currentDraft, readyValues, tr]);
+  const validation = useMemo(
+    () => validatePolicyDraft(readyValues, currentDraft, tr),
+    [currentDraft, readyValues, tr],
+  );
 
   const baseRevision = state.status === "ready" ? syncedRevision || state.revision : "";
   const externalChanged = Boolean(

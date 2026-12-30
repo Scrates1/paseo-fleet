@@ -38,6 +38,7 @@ let states: any[] = [],
 const STATEFUL_BOUNDARIES = new Set([
   'SettingsScreen',
   'RoleEditBody',
+  'SharedPromptEditBody',
   'SkillEditorBody',
   'DeviceManageBody',
   'SettingsView',
@@ -9745,7 +9746,7 @@ function flowDashboard(devices: string[] = []) {
   };
   const draw = () => render(Dashboard, { layout: { compact: false, platform: 'web' } });
   draw();
-  assert.equal(stateCursor, 115);
+  assert.equal(stateCursor, 117);
   const hub = findHubSlot();
   const slot = states.findIndex((s, i) => i > hub + 12 && s === null && states[i + 1] === false && states[i + 2] === false);
   assert.ok(slot > 0);
@@ -11036,4 +11037,310 @@ test('Saving a different skill preserves the pending priority and advances its r
   assert.equal(writes[1].roleRoutesBaseRevision, effective);
   assert.deepEqual(writes[1].upsertedSkills, []);
   assert.equal(draw().count, 0);
+});
+
+test('SharedPromptSection covers all 6 product states, hides during reorder mode, copies prompt/preview, and navigates from Settings upstream warning', async (ctx) => {
+  beginRedesignTest(ctx);
+  const { SharedPromptEditBody } = await import('../client/shared-prompt-edit-view.tsx');
+  const { draw, press, kit, slot } = flowDashboard(['dev_alpha']);
+
+  // State 4: No custom prompt configured -> shows 仅自动注入 & 复制预览
+  assert.match(textOf(draw()), /共享系统提示词/);
+  assert.match(textOf(draw()), /仅自动注入/);
+  const copiedBefore = copiedTexts.length;
+  press('复制预览');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(copiedTexts.length, copiedBefore + 1);
+  assert.match(copiedTexts[copiedBefore], /<!-- paseo-shared:start -->/);
+
+  // Entering reorder mode hides SharedPromptSection automatically
+  press('调整角色顺序');
+  assert.doesNotMatch(textOf(draw()), /全局系统指令/);
+  press('取消调整角色顺序');
+  assert.match(textOf(draw()), /全局系统指令/);
+
+  // State 2: Inherited from upstream
+  states[slot] = {
+    ...kit,
+    extends: { repository: DEFAULT_UPSTREAM_REPOSITORY, branch: 'main', locale: 'zh-CN' as const },
+    appendSystemPrompt: '处理工程任务先读 {{SKILL_PATH:code-review}}。\n第二行规则。',
+    appendSystemPromptOrigin: 'upstream' as const,
+    upstreamAppendSystemPrompt: '处理工程任务先读 {{SKILL_PATH:code-review}}。\n第二行规则。',
+  };
+  assert.match(textOf(draw()), /继承/);
+  assert.match(textOf(draw()), /处理工程任务先读.*· 第二行规则/);
+
+  // State 3: Private override
+  states[slot] = {
+    ...states[slot],
+    appendSystemPrompt: '私有覆写全局规则。',
+    appendSystemPromptOrigin: 'override' as const,
+  };
+  assert.match(textOf(draw()), /私有覆写/);
+
+  // State 1: Private prompt alongside upstream
+  states[slot] = {
+    ...kit,
+    extends: { repository: DEFAULT_UPSTREAM_REPOSITORY, branch: 'main', locale: 'zh-CN' as const },
+    appendSystemPrompt: '独立私有规则。',
+    appendSystemPromptOrigin: 'private' as const,
+  };
+  assert.match(textOf(draw()), /私有/);
+
+  // State 6: Read-only trial mode appends 只读 tag & switches CTA to 查看
+  states[slot] = {
+    ...states[slot],
+    writable: false,
+    readOnlyCode: 'TRIAL_UPSTREAM_ONLY' as const,
+    readOnlyReason: 'trial',
+  };
+  assert.match(textOf(draw()), /只读/);
+  assert.ok(catalogButton(draw(), '查看'));
+
+  // State 5: Upstream prompt dropped because referenced skill is disabled + SettingsView jump button
+  states[slot] = {
+    ...kit,
+    writable: true,
+    extends: { repository: DEFAULT_UPSTREAM_REPOSITORY, branch: 'main', locale: 'zh-CN' as const },
+    upstream: {
+      repository: DEFAULT_UPSTREAM_REPOSITORY,
+      branch: 'main',
+      locale: 'zh-CN' as const,
+      revision: 'c'.repeat(40),
+      fetchedAt: '2026-12-30T00:00:00Z',
+      stale: false,
+      warning: '已停用上游技能（paseo-engineering）',
+      warningCode: 'UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED' as const,
+    },
+    disabledUpstreamSkills: [{ name: 'paseo-engineering', companionFiles: [] }],
+    upstreamAppendSystemPrompt: '先读 {{SKILL_PATH:paseo-engineering}}。',
+  };
+  assert.match(textOf(draw()), /依赖技能已停用/);
+  assert.match(textOf(draw()), /paseo-engineering/);
+
+  // Clicking card opens full-height SharedPromptEditBody while keeping Dashboard hook order invariant!
+  press('去处理');
+  const detailNodes = collect(draw(), (el) => el.type === SharedPromptEditBody);
+  assert.equal(detailNodes.length, 1);
+
+  // Dirty guard on Dashboard rail navigation when SharedPromptEditBody reports dirty
+  detailNodes[0].props.onDirtyChange(true);
+  press('共享技能');
+  assert.match(textOf(draw()), /未保存修改/);
+  press('继续编辑');
+  assert.equal(collect(draw(), (el) => el.type === SharedPromptEditBody).length, 1);
+  press('共享技能');
+  press('确认放弃并切换页面');
+  assert.equal(collect(draw(), (el) => el.type === SharedPromptEditBody).length, 0);
+
+  // SettingsView upstream warning banner offers 1-click jump to SharedPromptEditBody
+  const warningKit = states[slot];
+  states = [];
+  expectedHookOrder = null;
+  const settingsSubtree = render(SettingsView, {
+    kit: warningKit,
+    loading: false,
+    loadError: null,
+    writable: true,
+    isCheckingWritable: false,
+    revalidating: false,
+    hostModels: [],
+    sourceEpoch: 0,
+    rpc: uiHook.rpc,
+    compact: false,
+    colors: FALLBACK_COLORS,
+    onMcpDirtyChange: () => {},
+    onPolicyDirtyChange: () => {},
+    onPublishBusyChange: () => {},
+    onGitPublished: () => {},
+    onPushHost: async () => ({ ok: true, message: 'ok' }),
+    onTestAndRefreshGit: () => {},
+    onReloadKit: async () => true,
+    onPolicySaved: () => {},
+    onOpenSharedPrompt: () => detailNodes[0].props.onClose(),
+    toast: { show: () => {}, error: () => {} },
+  });
+  assert.ok(catalogButton(settingsSubtree, '处理共享提示词 →'));
+});
+
+test('SharedPromptEditBody enforces NO_FOCUS_RING_STYLE, constant hook order, variable insertion, 0ms inline validation, 3-segment live preview, override diff/reset, and publish sync', async (ctx) => {
+  beginRedesignTest(ctx);
+  const { SharedPromptEditBody } = await import('../client/shared-prompt-edit-view.tsx');
+  const { kit } = flowKit();
+  const baseKit = {
+    ...kit,
+    enablePaseoTools: true,
+    profiles: [
+      {
+        id: 'arch_agent',
+        name: '首席架构师',
+        provider: 'codex',
+        model: 'gpt-5.4',
+        systemPrompt: '专注架构边界。',
+      },
+      {
+        id: 'plain_preset',
+        name: '纯模型预设',
+        provider: 'codex',
+        model: 'gpt-5.4-mini',
+      },
+    ],
+    skills: [
+      { name: 'code-review', skillMd: '# Review\n', companionFiles: [], sizeBytes: 9 },
+      { name: 'repo-hardening', skillMd: '# Harden\n', companionFiles: [], sizeBytes: 9 },
+    ],
+    disabledUpstreamSkills: [{ name: 'oss-showcase', companionFiles: [] }],
+    extends: { repository: DEFAULT_UPSTREAM_REPOSITORY, branch: 'main', locale: 'zh-CN' as const },
+    appendSystemPrompt: '私有覆写初始规则。',
+    appendSystemPromptOrigin: 'override' as const,
+    upstreamAppendSystemPrompt: '上游原始规则：先读 {{SKILL_PATH:code-review}}。',
+  };
+
+  let currentKit = baseKit;
+  let dirtyFlag = false;
+  let closedCount = 0;
+  const closeRef = { current: null as (() => void) | null };
+  const publishedInputs: Array<Record<string, unknown>> = [];
+  const pushedHosts: string[] = [];
+
+  rpcHandler = (_name, input) => {
+    publishedInputs.push(input);
+    const nextPrompt =
+      input.appendSystemPrompt === null
+        ? currentKit.upstreamAppendSystemPrompt
+        : (input.appendSystemPrompt ?? currentKit.appendSystemPrompt);
+    const nextOrigin = input.appendSystemPrompt === null ? ('upstream' as const) : ('override' as const);
+    currentKit = {
+      ...currentKit,
+      baseRevision: 'd'.repeat(40),
+      appendSystemPrompt: nextPrompt,
+      appendSystemPromptOrigin: nextOrigin,
+    };
+    return {
+      ok: true,
+      unchanged: false,
+      previousRevision: baseKit.baseRevision,
+      newRevision: currentKit.baseRevision,
+      commitShortSha: 'ddddddd',
+      hubSource: {
+        repository: currentKit.repository,
+        branch: currentKit.branch,
+        sourceRevision: currentKit.baseRevision,
+        fetchedAt: '2026-12-30T00:00:00Z',
+        error: null,
+      },
+      kit: currentKit,
+    };
+  };
+
+  const drawEditor = () =>
+    render(SharedPromptEditBody, {
+      kit: currentKit,
+      profiles: currentKit.profiles,
+      writable: true,
+      hostModels: [makeHostModel({ serverId: 'srv_alpha', label: 'alpha-box' })],
+      remoteUpdateNotice: null,
+      rpc: uiHook.rpc,
+      compact: false,
+      colors: FALLBACK_COLORS,
+      closeHandlerRef: closeRef,
+      onClose: () => {
+        closedCount += 1;
+      },
+      onDirtyChange: (d: boolean) => {
+        dirtyFlag = d;
+      },
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async (sid: string) => {
+        pushedHosts.push(sid);
+        return { ok: true, message: 'synced' };
+      },
+      onReloadKit: async () => true,
+      onApplyRemoteUpdate: () => {},
+      onDismissRemoteUpdate: () => {},
+      toast: { show: (m: string) => toasts.push(['show', m]), error: (m: string) => toasts.push(['error', m]) },
+    });
+
+  let tree = drawEditor();
+  expectedHookOrder = [...hookOrderLog];
+  assertNoInputOutlines(tree);
+  for (const run of effectCallbacks) run();
+  assert.equal(dirtyFlag, false);
+
+  // Override diff inspection & loading upstream raw into editor
+  catalogButton(tree, '查看上游原文').onPress();
+  tree = drawEditor();
+  assert.match(textOf(tree), /上游原始规则：先读/);
+  catalogButton(tree, '填入编辑器').onPress();
+  tree = drawEditor();
+  for (const run of effectCallbacks) run();
+  assert.equal(dirtyFlag, true);
+
+  // Live 3-segment preview deduplicates inlined code-review while listing remaining repo-hardening & &首席架构师
+  const previewText = textOf(tree);
+  assert.match(previewText, /<!-- paseo-shared:start -->/);
+  assert.match(previewText, /skills\/code-review\/SKILL\.md/);
+  assert.match(previewText, /其他可用共享技能（按需读取对应 SKILL\.md）：repo-hardening:/);
+  assert.match(previewText, /&首席架构师 \(id: arch_agent\)/);
+  assert.doesNotMatch(previewText, /plain_preset/);
+
+  // Insert variable chip appends cleanly
+  catalogButton(tree, '+ {{SKILLS_DIR}}').onPress();
+  tree = drawEditor();
+  const editorInput = collect(tree, (el) => el.type === 'TextInput')[0];
+  assert.match(editorInput.props.value, /\{\{SKILLS_DIR\}\}/);
+
+  // 0ms client validation blocks save on disabled skill reference, malformed variable, and reserved marker
+  editorInput.props.onChangeText('引用已停用 {{SKILL_PATH:oss-showcase}}');
+  tree = drawEditor();
+  assert.match(textOf(tree), /处于停用状态：oss-showcase/);
+  assert.equal(catalogButton(tree, '应用到 1 台设备').disabled, true);
+
+  collect(tree, (el) => el.type === 'TextInput')[0].props.onChangeText('坏语法 {{SKILL_PATH:bad slug}}');
+  tree = drawEditor();
+  assert.match(textOf(tree), /语法格式有误/);
+  assert.equal(catalogButton(tree, '应用到 1 台设备').disabled, true);
+
+  collect(tree, (el) => el.type === 'TextInput')[0].props.onChangeText('保留标记 <!-- paseo-shared:start -->');
+  tree = drawEditor();
+  assert.match(textOf(tree), /系统保留/);
+  assert.equal(catalogButton(tree, '应用到 1 台设备').disabled, true);
+
+  // Unsaved back guard prompts confirmation before closing
+  catalogButton(tree, '返回 Agent 角色').onPress();
+  tree = drawEditor();
+  assert.equal(closedCount, 0);
+  assert.match(textOf(tree), /确定放弃并返回角色列表吗/);
+  catalogButton(tree, '继续编辑').onPress();
+
+  // Valid edit -> Apply to 1 device publishes delta appendSystemPrompt & pushes host
+  collect(tree, (el) => el.type === 'TextInput')[0].props.onChangeText(
+    '先读 {{SKILL_PATH:code-review}} 与目录 {{SKILLS_DIR}}。',
+  );
+  tree = drawEditor();
+  const applyBtn = catalogButton(tree, '应用到 1 台设备');
+  assert.equal(applyBtn.disabled, false);
+  applyBtn.onPress();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(publishedInputs.length, 1);
+  assert.equal(
+    publishedInputs[0].appendSystemPrompt,
+    '先读 {{SKILL_PATH:code-review}} 与目录 {{SKILLS_DIR}}。',
+  );
+  assert.deepEqual(pushedHosts, ['srv_alpha']);
+
+  // Reset to upstream confirmation flow sends appendSystemPrompt: null
+  states = [];
+  expectedHookOrder = null;
+  tree = drawEditor();
+  expectedHookOrder = [...hookOrderLog];
+  catalogButton(tree, '恢复跟随上游').onPress();
+  tree = drawEditor();
+  assert.match(textOf(tree), /确定恢复跟随上游提示词/);
+  catalogButton(tree, '仅在仓库恢复').onPress();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(publishedInputs.length, 2);
+  assert.equal(publishedInputs[1].appendSystemPrompt, null);
+  assert.equal(currentKit.appendSystemPromptOrigin, 'upstream');
 });

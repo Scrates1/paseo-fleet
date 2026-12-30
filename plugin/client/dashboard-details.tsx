@@ -4,6 +4,7 @@ import type { RoleEditorState } from "./dashboard.tsx";
 import { DeviceManageBody } from "./device-manage-view.tsx";
 import type { HostViewModel } from "./fleet-model.ts";
 import { RoleEditBody } from "./role-edit-view.tsx";
+import { SharedPromptEditBody } from "./shared-prompt-edit-view.tsx";
 import { SkillEditorBody } from "./skill-editor-view.tsx";
 
 export function DashboardRoleDetail(
@@ -92,6 +93,55 @@ export function DashboardRoleDetail(
       onPushHost={pushHostForKit}
       onClearHostRoleOverride={fleet.clearHostRoleOverride}
       onReloadKit={reloadKitFresh}
+      toast={toast}
+    />
+  );
+}
+
+export function DashboardSharedPromptDetail(page: DashboardPageProps) {
+  const { rpc, compact, colors, policy, setPublishBusy, toast } = page.workspace;
+  const {
+    kitStore,
+    kitProfiles,
+    hostModels,
+    trialSaving,
+    pushHostForKit,
+    promptCloseHandlerRef,
+    setPromptDirty,
+  } = page.kitData;
+  const {
+    closePromptDetail,
+    openConnectPrivateRepo,
+    activeTrialLocale,
+    switchTrialLocale,
+  } = page.commands;
+  const { reloadKitFresh } = page.overview;
+
+  return (
+    <SharedPromptEditBody
+      kit={kitStore.kit}
+      profiles={kitProfiles}
+      writable={kitStore.writable}
+      isCheckingWritable={kitStore.isCheckingWritable}
+      hostModels={hostModels}
+      remoteUpdateNotice={kitStore.remoteUpdateNotice}
+      rpc={rpc}
+      compact={compact}
+      colors={colors}
+      closeHandlerRef={promptCloseHandlerRef}
+      onClose={closePromptDetail}
+      onNavigateToSkills={() => page.commands.transition.request("skills")}
+      onConnectPrivateRepo={openConnectPrivateRepo}
+      trialLocale={activeTrialLocale}
+      trialLocaleBusy={trialSaving || policy.saving}
+      onSwitchTrialLocale={(loc) => void switchTrialLocale(loc)}
+      onDirtyChange={setPromptDirty}
+      onPublishBusyChange={setPublishBusy}
+      onGitPublished={kitStore.applyPublishedKit}
+      onPushHost={pushHostForKit}
+      onReloadKit={reloadKitFresh}
+      onApplyRemoteUpdate={kitStore.applyRemoteUpdate}
+      onDismissRemoteUpdate={kitStore.dismissRemoteUpdate}
       toast={toast}
     />
   );

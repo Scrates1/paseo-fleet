@@ -48,6 +48,7 @@ export interface SettingsViewProps {
   onReloadKit: () => Promise<boolean>;
   onPolicySaved: (saved: EnrollmentPolicy) => void;
   onNavigateTab?: (tab: "roles" | "skills" | "devices") => void;
+  onOpenSharedPrompt?: () => void;
   toast: { show: (message: string) => void; error: (message: string) => void };
 }
 

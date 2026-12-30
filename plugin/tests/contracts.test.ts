@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { z } from 'zod';
 import './setup.ts';
 const { CatalogRefreshOutcomeSchema, HubInspectOutputSchema } = await import('../shared/contracts-push-shared.ts');
 const { sanitizeObservationRecord, ObservationRecordSchema, OperationSchema, ...rpcs } =
@@ -824,4 +825,81 @@ test('delta CoW HubKitPublishInputSchema, HubKitInitInputSchema, and layered Hub
     }).success,
     true,
   );
+
+  // Shared System Prompt contract schema fields & tri-state publish normalization
+  assert.equal(
+    rpcs.hubKitGetRpc.output.safeParse({
+      ...layeredKit,
+      appendSystemPrompt: 'Read {{SKILL_PATH:paseo-engineering}} first.',
+      appendSystemPromptOrigin: 'override',
+      upstreamAppendSystemPrompt: 'Upstream base prompt.',
+      promptLocale: 'zh-CN',
+    }).success,
+    true,
+  );
+  assert.equal(
+    rpcs.hubKitGetRpc.output.safeParse({
+      ...layeredKit,
+      appendSystemPromptOrigin: 'invalid_origin',
+    }).success,
+    false,
+  );
+
+  const validBase = {
+    baseRevision: 'a'.repeat(40),
+    enablePaseoTools: true,
+  };
+  const omittedPrompt = rpcs.hubKitPublishRpc.input.parse(validBase);
+  assert.equal(omittedPrompt.appendSystemPrompt, undefined);
+
+  const nullPrompt = rpcs.hubKitPublishRpc.input.parse({
+    ...validBase,
+    appendSystemPrompt: null,
+  });
+  assert.equal(nullPrompt.appendSystemPrompt, null);
+
+  const blankPrompt = rpcs.hubKitPublishRpc.input.parse({
+    ...validBase,
+    appendSystemPrompt: '   \r\n  ',
+  });
+  assert.equal(blankPrompt.appendSystemPrompt, null);
+
+  const normalizedPrompt = rpcs.hubKitPublishRpc.input.parse({
+    ...validBase,
+    appendSystemPrompt: '  Read {{SKILL_PATH:paseo-engineering}}\r\nUnder {{SKILLS_DIR}}  ',
+  });
+  assert.equal(
+    normalizedPrompt.appendSystemPrompt,
+    'Read {{SKILL_PATH:paseo-engineering}}\nUnder {{SKILLS_DIR}}',
+  );
+
+  for (const invalidPrompt of [
+    'bad <!-- paseo-shared:start --> marker',
+    'broken {{SKILL_PATH:bad name}} slug',
+    'unclosed {{SKILL_PATH:foo',
+    'nul\0byte',
+    'x'.repeat(rpcs.MAX_APPEND_SYSTEM_PROMPT_CHARS + 1),
+  ]) {
+    assert.equal(
+      rpcs.hubKitPublishRpc.input.safeParse({
+        ...validBase,
+        appendSystemPrompt: invalidPrompt,
+      }).success,
+      false,
+      `expected publish input rejection for: ${invalidPrompt.slice(0, 40)}`,
+    );
+  }
+
+  // Paseo 0.20+ host settings z.json() compatibility: PolicySchema must strip explicit undefined keys
+  const parsedPolicy = PolicySchema.parse({
+    repository: 'https://example.invalid/team/kit.git',
+    branch: 'main',
+    hubAutoPush: true,
+    intervalMinutes: 15,
+    hubAutoPushPausedServerIds: [],
+    excludedServerIds: [],
+    locale: undefined,
+  });
+  assert.equal('locale' in parsedPolicy, false);
+  assert.equal(z.json().safeParse(parsedPolicy).success, true);
 });

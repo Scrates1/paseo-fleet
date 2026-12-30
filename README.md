@@ -169,7 +169,7 @@ Only custom roles/skills you add or upstream items you explicitly override are w
 }
 ```
 
-- `append_system_prompt` expands `{{SKILL_PATH:<name>}}`, `{{SKILL_PATH}}`, and `{{SKILLS_DIR}}`, and is **preserved intact** when you edit roles or skills in the UI.
+- `append_system_prompt` expands `{{SKILL_PATH:<name>}}`, `{{SKILL_PATH}}`, and `{{SKILLS_DIR}}`, can be viewed, edited, overridden, or reset to upstream directly from the **Shared System Prompt** card at the top of **Agent Roles** (with a 1:1 live preview of the managed `<!-- paseo-shared:start/end -->` block), and is **preserved intact** when you edit roles or skills.
 - `skill_targets` mirrors managed skills into `$PASEO_HOME/skills`, `~/.gemini/config/skills`, `~/.codex/skills`, and `~/.agents/skills` (POSIX symlinks; managed copies on Windows) while leaving user-created local skills untouched.
 
 </details>
@@ -249,7 +249,8 @@ Yes! Paseo Fleet is fully Git-native. Local pushes are picked up on the next ref
 
 - [x] **Native English / Simplified Chinese UI (`defineTranslations` / `useTranslation`)** — live language switching following Paseo
 - [x] **Declarative upstream inheritance (`extends`) & Copy-on-Write private overrides** — default `paseo-engineering` upstream with live updates, freeze/reset/hide, and offline cache fallback
-- [ ] **Visual editors for `skill_targets` & `append_system_prompt`** inside Sync Settings
+- [x] **Visual Shared System Prompt (`append_system_prompt`) viewer, live 1:1 block preview & Copy-on-Write editor** inside Agent Roles
+- [ ] **Visual editor for `skill_targets`** inside Sync Settings
 - [ ] **Host tags / groups** for targeted fleet rollouts
 
 ---

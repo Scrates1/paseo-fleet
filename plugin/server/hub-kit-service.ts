@@ -85,6 +85,18 @@ export abstract class HubKitService extends HubManagerState {
         ? { disabledUpstreamSkills: snapshot.disabledUpstreamSkills }
         : {}),
       ...(snapshot.skillWorkflows ? { skillWorkflows: snapshot.skillWorkflows } : {}),
+      ...(snapshot.bundle.append_system_prompt !== undefined
+        ? { appendSystemPrompt: snapshot.bundle.append_system_prompt }
+        : {}),
+      ...(snapshot.appendSystemPromptOrigin !== undefined
+        ? { appendSystemPromptOrigin: snapshot.appendSystemPromptOrigin }
+        : {}),
+      ...(snapshot.upstreamAppendSystemPrompt !== undefined
+        ? { upstreamAppendSystemPrompt: snapshot.upstreamAppendSystemPrompt }
+        : {}),
+      ...(snapshot.bundle.prompt_locale !== undefined
+        ? { promptLocale: snapshot.bundle.prompt_locale }
+        : {}),
       ...(extra?.unmanagedProfiles && extra.unmanagedProfiles.length > 0
         ? { unmanagedProfiles: extra.unmanagedProfiles }
         : {}),
@@ -279,6 +291,7 @@ export abstract class HubKitService extends HubManagerState {
         : {}),
       ...(input.disabledUpstreamSkills !== undefined ? { disabledUpstreamSkills: input.disabledUpstreamSkills } : {}),
       ...(input.extends !== undefined ? { extends: input.extends } : {}),
+      ...(input.appendSystemPrompt !== undefined ? { appendSystemPrompt: input.appendSystemPrompt } : {}),
       ...(input.materializeOnDisconnect !== undefined
         ? { materializeOnDisconnect: input.materializeOnDisconnect }
         : {}),

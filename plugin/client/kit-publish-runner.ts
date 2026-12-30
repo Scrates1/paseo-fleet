@@ -66,6 +66,9 @@ export function normalizeKitPublishInput(input: KitPublishInputDraft): HubKitPub
             locale: input.extends.locale ?? "en",
           };
   }
+  if (input.appendSystemPrompt !== undefined) {
+    out.appendSystemPrompt = input.appendSystemPrompt;
+  }
   if (input.materializeOnDisconnect !== undefined) {
     out.materializeOnDisconnect = input.materializeOnDisconnect;
   }

@@ -38,6 +38,38 @@ export type {
   SkillWorkflowStage,
   LocalizedWorkflowText,
 } from "./skill-workflow.ts";
+import {
+  MAX_APPEND_SYSTEM_PROMPT_CHARS,
+  REDACTED_RELEASE_ROOT,
+  SHARED_PROMPT_START,
+  SHARED_PROMPT_END,
+  buildSharedPromptPreview,
+  countActivePersonalAgents,
+  extractReferencedSkillNames,
+  findMalformedSkillPlaceholders,
+  normalizeAppendSystemPrompt,
+  resolveBundlePromptLocale,
+  validatePromptDraftClient,
+} from "./shared-prompt.ts";
+export {
+  MAX_APPEND_SYSTEM_PROMPT_CHARS,
+  REDACTED_RELEASE_ROOT,
+  SHARED_PROMPT_START,
+  SHARED_PROMPT_END,
+  buildSharedPromptPreview,
+  countActivePersonalAgents,
+  extractReferencedSkillNames,
+  findMalformedSkillPlaceholders,
+  normalizeAppendSystemPrompt,
+  resolveBundlePromptLocale,
+  validatePromptDraftClient,
+};
+export type {
+  PromptDraftIssue,
+  PromptPreviewProfile,
+  SharedPromptPreviewInput,
+  SharedPromptPreviewResult,
+} from "./shared-prompt.ts";
 export { normalizeSystemPrompt, MAX_SYSTEM_PROMPT_CHARS } from "./contracts-push-shared.ts";
 export { ObservationRecordSchema, sanitizeObservationRecord } from "./contracts-observation.ts";
 export type { ObservationRecord } from "./contracts-observation.ts";
@@ -332,6 +364,10 @@ export const HubKitGetOutputSchema = z
     disabledUpstreamSkills: z.array(DisabledUpstreamSkillSchema).optional(),
     skillWorkflows: z.record(z.string(), SkillWorkflowSchema).optional(),
     unmanagedProfiles: z.array(SharedProfileSchema).optional(),
+    appendSystemPrompt: z.string().optional(),
+    appendSystemPromptOrigin: KitItemOriginSchema.optional(),
+    upstreamAppendSystemPrompt: z.string().optional(),
+    promptLocale: ExtendsLocaleSchema.optional(),
     writable: z.boolean(),
     writableStatus: KitWritableStatusSchema.optional(),
     fromCache: z.boolean().optional(),
@@ -446,6 +482,21 @@ export const HubKitPublishInputSchema = z
       .max(30)
       .optional(),
     extends: z.union([ExtendsInputSchema, z.null()]).optional(),
+    appendSystemPrompt: z
+      .union([z.string().max(MAX_APPEND_SYSTEM_PROMPT_CHARS), z.null()])
+      .transform((val, ctx) => {
+        if (val === null) return null;
+        try {
+          return normalizeAppendSystemPrompt(val) ?? null;
+        } catch (err) {
+          ctx.addIssue({
+            code: "custom",
+            message: err instanceof Error ? err.message : "Invalid appendSystemPrompt",
+          });
+          return z.NEVER;
+        }
+      })
+      .optional(),
     materializeOnDisconnect: z.boolean().optional(),
     commitMessage: z.string().max(1000).optional(),
   })

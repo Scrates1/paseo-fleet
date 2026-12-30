@@ -124,6 +124,8 @@ export interface HubSnapshot {
   disabledUpstreamProfiles?: DisabledUpstreamProfile[];
   disabledUpstreamSkills?: DisabledUpstreamSkill[];
   skillWorkflows?: Record<string, SkillWorkflow>;
+  appendSystemPromptOrigin?: KitItemOrigin;
+  upstreamAppendSystemPrompt?: string;
 }
 
 export interface CachedMirrorSummary {
@@ -187,6 +189,7 @@ export interface PublishHubKitOptions {
   disabledUpstreamProfiles?: string[];
   disabledUpstreamSkills?: string[];
   extends?: ExtendsConfig | null;
+  appendSystemPrompt?: string | null;
   materializeOnDisconnect?: boolean;
   commitMessage?: string;
   mirrorRoot?: string;

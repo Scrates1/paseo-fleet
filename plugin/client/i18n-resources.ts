@@ -1589,6 +1589,111 @@ export const en = {
     editSkillMdBtn: "Edit SKILL.md",
   },
 
+  sharedPrompt: {
+    sectionTitle: "Shared System Prompt",
+    sectionSubtitle:
+      "Injected into every conversation by default alongside shared skills and &Personal Agents.",
+    cardTitle: "Global System Prompt",
+    openCardA11y: "Open shared system prompt",
+    badgeInherited: "Inherited",
+    badgeOverride: "Private Override",
+    badgePrivate: "Private",
+    badgeAutoOnly: "Auto-injected Only",
+    badgeSkillDisabled: "Referenced Skill Disabled",
+    summaryAutoOnly:
+      "No custom global instructions configured. Automatically injects active shared skills and &Personal Agent summon roster.",
+    summaryDroppedWithSkills:
+      "Inherited upstream prompt skipped because referenced skill ({{skills}}) is disabled.",
+    summaryDroppedFallback:
+      "Inherited upstream prompt skipped because a referenced skill is disabled.",
+    copyPreviewBtn: "Copy Preview",
+    copiedBtn: "Copied ✓",
+    copiedPromptToast: "Copied shared system prompt",
+    copiedPreviewToast: "Copied effective system prompt block",
+    handleAction: "Review",
+    handleWarningAction: "Review Prompt →",
+    metaSkillsOnly_one: "{{count}} shared skill",
+    metaSkillsOnly_other: "{{count}} shared skills",
+    metaAgentsPart_one: "{{count}} personal agent",
+    metaAgentsPart_other: "{{count}} personal agents",
+    metaPrefix: "Includes {{summary}}",
+    backToRoles: "← Back to Agent Roles",
+    backToRolesA11y: "Back to Agent Roles",
+    pageTitle: "Shared System Prompt",
+    saveToRepoOnly: "Save to Repo Only",
+    saveToRepoPlain: "Save to Repository",
+    applyToDevices_one: "Apply to {{count}} Device",
+    applyToDevices_other: "Apply to {{count}} Devices",
+    copyRawBtn: "Copy Raw",
+    discardBackConfirm: "You have unsaved shared system prompt changes. Discard and go back?",
+    discardBackA11y: "Confirm discard shared prompt changes",
+    inheritedNoticeTitle: "Following Upstream",
+    inheritedNoticeBody:
+      "Inherited from {{upstream}}. Editing and saving will store a Copy-on-Write Private Override in your repository.",
+    willSaveOverrideTitle: "Will Save as Private Override",
+    willSaveOverrideBody:
+      "Saving will write your custom global instructions to your private repository and detach from upstream updates.",
+    overrideBannerTitle: "Private Override Active",
+    overrideBannerBody:
+      "Your repository overrides the upstream shared system prompt ({{upstream}}).",
+    viewUpstreamRaw: "View Upstream Raw",
+    hideUpstreamRaw: "Hide Upstream Raw",
+    upstreamRawHeader: "Upstream Raw Prompt ({{upstream}})",
+    fillIntoEditor: "Load into Editor",
+    filledFromUpstreamToast: "Loaded upstream prompt into editor",
+    resetConfirmTitle: "Reset to Upstream Shared Prompt?",
+    resetConfirmBody:
+      "This removes your private append_system_prompt override and immediately resumes inheriting from {{upstream}}.",
+    droppedBannerTitle: "Inherited Upstream Prompt Skipped",
+    droppedBannerWithSkills:
+      "Upstream prompt references disabled skill ({{skills}}). Re-enable the skill to restore inheritance, or adapt the upstream prompt and save as a private override.",
+    droppedBannerFallback:
+      "Upstream prompt references a disabled skill. Re-enable the skill to restore inheritance, or adapt the upstream prompt and save as a private override.",
+    editFromUpstreamBtn: "Adapt Upstream & Save as Private",
+    goEnableSkillsBtn: "Enable Skills →",
+    editorSectionTitle: "Global Instructions",
+    insertVarLabel: "Insert variable:",
+    clearCustomBtn: "Clear Custom Instructions",
+    showAllSkillVars_one: "Show {{count}} more",
+    showAllSkillVars_other: "Show {{count}} more",
+    collapseSkillVars: "Collapse",
+    editorPlaceholder:
+      "Optional global rules injected into every conversation. Use {{skillsDirVar}} or {{skillPathVar}} to reference synced skill paths; leave empty to inject only the auto-generated skill & Personal Agent directory…",
+    readOnlyEmptyText:
+      "No custom global instructions configured (using auto-injected directory only).",
+    previewSectionTitle: "Full Effective Preview",
+    copyFullPreviewBtn: "Copy Full Preview",
+    previewFootnote:
+      "Preview uses redacted release root {{root}}. Syncing updates only the <!-- paseo-shared:start/end --> block and preserves any unmanaged local daemon.appendSystemPrompt content outside it.",
+    validationReservedMarker:
+      "Must not contain reserved <!-- paseo-shared:start/end --> markers.",
+    validationTooLong: "Exceeds the 32,768-character limit ({{actual}} / {{max}}).",
+    validationInvalidChars:
+      "Contains invalid control characters or broken UTF-16 surrogates.",
+    validationMalformedPlaceholder:
+      "Malformed skill variable syntax: {{placeholder}} (expected {{expectedExample}}).",
+    validationDisabledSkill:
+      "Referenced skill is currently disabled: {{skills}}. Remove the variable or re-enable the skill first.",
+    validationUnknownSkill:
+      "Referenced skill does not exist in active skills: {{skills}}.",
+    validationDefaultWithoutSkills:
+      "Cannot use {{defaultVar}} when there are no active shared skills.",
+    savedOnlyToast: "Shared system prompt saved to repository",
+    savedAndSyncedToast_one: "Shared system prompt saved and synced to {{count}} device",
+    savedAndSyncedToast_other: "Shared system prompt saved and synced to {{count}} devices",
+    clearedOnlyToast: "Cleared custom global instructions in repository",
+    clearedAndSyncedToast_one:
+      "Cleared custom global instructions and synced to {{count}} device",
+    clearedAndSyncedToast_other:
+      "Cleared custom global instructions and synced to {{count}} devices",
+    resetOnlyToast: "Shared system prompt reset to follow upstream",
+    resetAndSyncedToast_one: "Reset to upstream prompt and synced to {{count}} device",
+    resetAndSyncedToast_other: "Reset to upstream prompt and synced to {{count}} devices",
+    retrySuccessToast: "Shared system prompt sync completed",
+    errorReferencedSkillDisabled:
+      "Shared system prompt references a missing or disabled skill: {{skills}}",
+  },
+
   composerAgent: enComposerAgent,
 } as const;
 
@@ -3031,6 +3136,100 @@ export const zhCN = {
     editSkillMdBtn: "编辑 SKILL.md",
   },
 
+  sharedPrompt: {
+    sectionTitle: "共享系统提示词",
+    sectionSubtitle:
+      "同步后对每台设备的所有对话默认生效，自动附带共享技能与 &个人 Agent 目录。",
+    cardTitle: "全局系统指令",
+    openCardA11y: "查看或编辑共享系统提示词",
+    badgeInherited: "继承",
+    badgeOverride: "私有覆写",
+    badgePrivate: "私有",
+    badgeAutoOnly: "仅自动注入",
+    badgeSkillDisabled: "依赖技能已停用",
+    summaryAutoOnly:
+      "未配置自定义全局指令，当前仅自动注入启用中的共享技能与 &个人 Agent 召唤目录。",
+    summaryDroppedWithSkills:
+      "上游全局指令引用的技能（{{skills}}）已停用，当前已自动跳过上游自定义指令。",
+    summaryDroppedFallback:
+      "上游全局指令引用的技能已停用，当前已自动跳过上游自定义指令。",
+    copyPreviewBtn: "复制预览",
+    copiedBtn: "已复制 ✓",
+    copiedPromptToast: "已复制共享系统提示词",
+    copiedPreviewToast: "已复制完整生效提示词预览",
+    handleAction: "去处理",
+    handleWarningAction: "处理共享提示词 →",
+    metaSkillsOnly_other: "{{count}} 个技能",
+    metaAgentsPart_other: "{{count}} 个个人 Agent",
+    metaPrefix: "附加 {{summary}}",
+    backToRoles: "← 返回 Agent 角色",
+    backToRolesA11y: "返回 Agent 角色",
+    pageTitle: "共享系统提示词",
+    saveToRepoOnly: "仅保存到仓库",
+    saveToRepoPlain: "保存到配置仓库",
+    applyToDevices_other: "应用到 {{count}} 台设备",
+    copyRawBtn: "复制原文",
+    discardBackConfirm: "共享系统提示词有未保存修改，确定放弃并返回角色列表吗？",
+    discardBackA11y: "确认放弃共享提示词修改",
+    inheritedNoticeTitle: "当前跟随上游",
+    inheritedNoticeBody:
+      "当前继承自上游 {{upstream}}。修改并保存后将在你的私有仓库中存为私有覆写（Copy-on-Write）。",
+    willSaveOverrideTitle: "将保存为私有覆写",
+    willSaveOverrideBody:
+      "保存后将写入私有配置仓库，不再被上游默认提示词覆盖；后续仍可随时恢复跟随上游。",
+    overrideBannerTitle: "当前使用私有覆写",
+    overrideBannerBody:
+      "你的私有仓库已覆写上游（{{upstream}}）的共享系统提示词。",
+    viewUpstreamRaw: "查看上游原文",
+    hideUpstreamRaw: "收起上游原文",
+    upstreamRawHeader: "上游提示词原文（{{upstream}}）",
+    fillIntoEditor: "填入编辑器",
+    filledFromUpstreamToast: "已将上游提示词原文填入编辑器",
+    resetConfirmTitle: "确定恢复跟随上游提示词？",
+    resetConfirmBody:
+      "将移除私有仓库中的 append_system_prompt 覆写，立即恢复继承上游（{{upstream}}）的提示词。",
+    droppedBannerTitle: "上游共享系统提示词已自动跳过",
+    droppedBannerWithSkills:
+      "上游提示词依赖的技能（{{skills}}）当前已被停用。你可以重新启用对应技能恢复继承，或基于上游原文修改并保存为私有覆写。",
+    droppedBannerFallback:
+      "上游提示词依赖的技能当前已被停用。你可以重新启用对应技能恢复继承，或基于上游原文修改并保存为私有覆写。",
+    editFromUpstreamBtn: "基于上游修改并保存为私有",
+    goEnableSkillsBtn: "前往启用技能 →",
+    editorSectionTitle: "全局指令正文",
+    insertVarLabel: "插入变量：",
+    clearCustomBtn: "清空自定义指令",
+    showAllSkillVars_other: "展开其余 {{count}} 个",
+    collapseSkillVars: "收起",
+    editorPlaceholder:
+      "编写对所有会话默认生效的全局指令（支持插入 {{skillsDirVar}} 或 {{skillPathVar}} 引用同步路径；留空则仅注入下方的自动技能与个人 Agent 目录）…",
+    readOnlyEmptyText:
+      "未配置自定义全局指令（当前仅使用下方自动注入目录）。",
+    previewSectionTitle: "完整生效预览",
+    copyFullPreviewBtn: "复制完整预览",
+    previewFootnote:
+      "预览使用脱敏示例路径 {{root}}；同步时仅替换 <!-- paseo-shared:start/end --> 托管块，完整保留设备本机块外的其他自定义提示词。",
+    validationReservedMarker:
+      "不能包含系统保留的 <!-- paseo-shared:start/end --> 托管标记。",
+    validationTooLong: "超出 32,768 字符上限（当前 {{actual}} / {{max}}）。",
+    validationInvalidChars: "包含非法控制字符（NUL）或损坏的 UTF-16 字符。",
+    validationMalformedPlaceholder:
+      "技能变量语法格式有误：{{placeholder}}（正确格式为 {{expectedExample}}）。",
+    validationDisabledSkill:
+      "引用的技能当前处于停用状态：{{skills}}。请先移除该变量或前往启用对应技能。",
+    validationUnknownSkill: "引用的技能不存在：{{skills}}。",
+    validationDefaultWithoutSkills:
+      "当前没有启用中的共享技能，无法展开无参 {{defaultVar}}。",
+    savedOnlyToast: "共享系统提示词已保存到配置仓库",
+    savedAndSyncedToast_other: "共享系统提示词已保存并同步至 {{count}} 台设备",
+    clearedOnlyToast: "已在配置仓库清空自定义全局指令",
+    clearedAndSyncedToast_other: "已清空自定义全局指令并同步至 {{count}} 台设备",
+    resetOnlyToast: "已在配置仓库恢复跟随上游提示词",
+    resetAndSyncedToast_other: "已恢复跟随上游提示词并同步至 {{count}} 台设备",
+    retrySuccessToast: "共享系统提示词同步已完成",
+    errorReferencedSkillDisabled:
+      "共享系统提示词引用了不存在或已停用的技能：{{skills}}",
+  },
+
   composerAgent: zhCNComposerAgent,
 } as const;
 
@@ -3188,6 +3387,10 @@ export function localizeServerMessage(
   const tr = t ?? createStaticTranslator("zh-CN");
   const trimmed = typeof rawMessage === "string" ? rawMessage.trim() : "";
   if (!trimmed) return (tr as (key: string) => string)(fallbackKey);
+  const missingPromptSkill = /^append_system_prompt references missing or disabled skill:\s*(.+)$/i.exec(trimmed);
+  if (missingPromptSkill) {
+    return tr("sharedPrompt.errorReferencedSkillDisabled", { skills: missingPromptSkill[1].trim() });
+  }
   if (!isEnglishTranslator(tr) || !CJK_CHAR_RE.test(trimmed)) {
     return trimmed;
   }
@@ -3250,11 +3453,16 @@ export function resolvePublishErrorMessage(
       return tr("errors.publish.UPSTREAM_UNREACHABLE");
     case "PUSH_FAILED":
       return tr("errors.publish.PUSH_FAILED");
-    case "VALIDATION_ERROR":
+    case "VALIDATION_ERROR": {
+      const missingPromptSkill = /^append_system_prompt references missing or disabled skill:\s*(.+)$/i.exec(trimmed);
+      if (missingPromptSkill) {
+        return tr("sharedPrompt.errorReferencedSkillDisabled", { skills: missingPromptSkill[1].trim() });
+      }
       if (trimmed && (!isEnglishTranslator(tr) || !CJK_CHAR_RE.test(trimmed))) {
         return trimmed;
       }
       return tr("errors.publish.VALIDATION_ERROR");
+    }
     default:
       return localizeServerMessage(
         trimmed,

@@ -5873,3 +5873,201 @@ with open(${JSON.stringify(log)}, 'a', encoding='utf-8') as f:
     assertRevision(await fromDisk(), moved);
   });
 }
+
+test('HubManager getKit and publishKit support appendSystemPrompt layered inheritance, Copy-on-Write override, null reset, skill-disabled drop warning, and standalone clear', async (t) => {
+  const {
+    clearHubSnapshotCache,
+    clearHubWriteProbeCache,
+    fetchHubSnapshot,
+    initHubKit,
+    probeGitWriteAccess,
+    publishHubKit,
+  } = await import('../server/hub-sync.ts');
+
+  const work = mkdtempSync(join(tmpdir(), 'paseo-shared-prompt-e2e-'));
+  t.after(() => {
+    clearHubSnapshotCache();
+    clearHubWriteProbeCache();
+    rmSync(work, { recursive: true, force: true });
+  });
+
+  const mirrorRoot = join(work, 'mirrors');
+  const upstreamPrompt = 'Upstream global rule: inspect {{SKILL_PATH:paseo-engineering}} first.';
+  const upstream = createBareUpstreamRepo(work, 'upstream-prompt', {
+    profiles: [{ id: 'lead', name: 'Lead Agent', provider: 'codex', model: 'gpt-5.4' }],
+    skills: {
+      'paseo-engineering': { 'SKILL.md': '# Paseo Engineering\n' },
+      'code-review': { 'SKILL.md': '# Code Review\n' },
+    },
+    appendSystemPrompt: upstreamPrompt,
+  });
+
+  const privBare = join(work, 'private-overlay.git');
+  execFileSync('git', ['init', '--bare', '-b', 'main', privBare], { stdio: 'ignore' });
+
+  let activeRepo = privBare;
+  const leases = new EnrollmentLeaseCoordinator();
+  const store = new ObservationStore(null);
+  const hub = new HubManager({
+    leases,
+    store,
+    settings: {
+      read: async () => ({
+        status: 'ready' as const,
+        revision: 'r1',
+        values: { ...PolicySchema.parse({ branch: 'main' }), repository: activeRepo },
+      }),
+      subscribe: () => () => {},
+    },
+    fetchSnapshot: (opts) => fetchHubSnapshot({ ...opts, mirrorRoot, allowLocalForTesting: true }),
+    initKitFn: (opts) => initHubKit({ ...opts, mirrorRoot, allowLocalForTesting: true }),
+    publishKitFn: (opts) => publishHubKit({ ...opts, mirrorRoot, allowLocalForTesting: true }),
+    probeWriteAccess: (opts) => probeGitWriteAccess({ ...opts, mirrorRoot }),
+    allowLocalExtendsForTesting: true,
+    autoPushPollMs: 0,
+  });
+
+  const mockPaseo = {
+    hosts: {
+      list: async () => ({
+        supported: true,
+        self: { serverId: 'srv_hub', label: 'hub' },
+        hosts: [],
+      }),
+    },
+  };
+
+  // 1. Initialize thin overlay extending upstream -> inherits appendSystemPrompt with origin='upstream'
+  const initRes = await hub.initKit(mockPaseo, {
+    mode: 'extends',
+    locale: 'en',
+    upstreamRepository: upstream.bare,
+    upstreamBranch: 'main',
+  });
+  assert.equal(initRes.ok, true);
+  if (!initRes.ok) return;
+  assert.equal(initRes.kit.appendSystemPrompt, upstreamPrompt);
+  assert.equal(initRes.kit.appendSystemPromptOrigin, 'upstream');
+  assert.equal(initRes.kit.upstreamAppendSystemPrompt, upstreamPrompt);
+  assert.equal(initRes.kit.promptLocale, 'en');
+
+  // 2. Copy-on-Write private override via publishKit
+  const customOverride =
+    'Private rule: check {{SKILL_PATH:code-review}} under {{SKILLS_DIR}} before shipping.';
+  const pubOverride = await hub.publishKit(mockPaseo, {
+    baseRevision: initRes.newRevision,
+    enablePaseoTools: true,
+    upsertedSkills: [],
+    deletedSkills: [],
+    appendSystemPrompt: `  ${customOverride}\r\n`,
+    commitMessage: 'chore(kit): override append_system_prompt',
+  });
+  assert.equal(pubOverride.ok, true);
+  if (!pubOverride.ok) return;
+  assert.equal(pubOverride.kit.appendSystemPrompt, customOverride);
+  assert.equal(pubOverride.kit.appendSystemPromptOrigin, 'override');
+  assert.equal(pubOverride.kit.upstreamAppendSystemPrompt, upstreamPrompt);
+
+  // 3. Omitting appendSystemPrompt during unrelated profile edit preserves the private override intact
+  const pubRoleEdit = await hub.publishKit(mockPaseo, {
+    baseRevision: pubOverride.newRevision,
+    enablePaseoTools: true,
+    upsertedProfiles: [
+      { id: 'custom_worker', name: 'Worker', provider: 'codex', model: 'gpt-5.4-mini' },
+    ],
+    upsertedSkills: [],
+    deletedSkills: [],
+  });
+  assert.equal(pubRoleEdit.ok, true);
+  if (!pubRoleEdit.ok) return;
+  assert.equal(pubRoleEdit.kit.appendSystemPrompt, customOverride);
+  assert.equal(pubRoleEdit.kit.appendSystemPromptOrigin, 'override');
+
+  // 4. Disabling a skill referenced by private append_system_prompt is blocked with VALIDATION_ERROR
+  const blockedDisable = await hub.publishKit(mockPaseo, {
+    baseRevision: pubRoleEdit.newRevision,
+    enablePaseoTools: true,
+    disabledUpstreamSkills: ['code-review'],
+    upsertedSkills: [],
+    deletedSkills: [],
+  });
+  assert.equal(blockedDisable.ok, false);
+  if (!blockedDisable.ok) {
+    assert.equal(blockedDisable.code, 'VALIDATION_ERROR');
+    assert.match(blockedDisable.message, /code-review/);
+  }
+
+  // 5. Resetting appendSystemPrompt: null removes private key and resumes upstream inheritance
+  const pubReset = await hub.publishKit(mockPaseo, {
+    baseRevision: pubRoleEdit.newRevision,
+    enablePaseoTools: true,
+    upsertedSkills: [],
+    deletedSkills: [],
+    appendSystemPrompt: null,
+  });
+  assert.equal(pubReset.ok, true);
+  if (!pubReset.ok) return;
+  assert.equal(pubReset.kit.appendSystemPrompt, upstreamPrompt);
+  assert.equal(pubReset.kit.appendSystemPromptOrigin, 'upstream');
+  const rawAfterReset = JSON.parse(
+    execFileSync('git', ['--git-dir', privBare, 'show', `${pubReset.newRevision}:profiles.json`], {
+      encoding: 'utf8',
+    }),
+  ) as Record<string, unknown>;
+  assert.equal(Object.hasOwn(rawAfterReset, 'append_system_prompt'), false);
+
+  // 6. Disabling upstream skill referenced by upstream prompt drops effective prompt with warning while keeping upstreamAppendSystemPrompt
+  const pubDropUpstream = await hub.publishKit(mockPaseo, {
+    baseRevision: pubReset.newRevision,
+    enablePaseoTools: true,
+    disabledUpstreamSkills: ['paseo-engineering'],
+    upsertedSkills: [],
+    deletedSkills: [],
+  });
+  assert.equal(pubDropUpstream.ok, true);
+  if (!pubDropUpstream.ok) return;
+  assert.equal(pubDropUpstream.kit.appendSystemPrompt, undefined);
+  assert.equal(pubDropUpstream.kit.appendSystemPromptOrigin, undefined);
+  assert.equal(pubDropUpstream.kit.upstreamAppendSystemPrompt, upstreamPrompt);
+  assert.equal(
+    pubDropUpstream.kit.upstream?.warningCode,
+    'UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED',
+  );
+
+  // 7. Standalone repository: origin='private' and clearing back to auto-injected directory
+  const standaloneBare = join(work, 'standalone.git');
+  execFileSync('git', ['init', '--bare', '-b', 'main', standaloneBare], { stdio: 'ignore' });
+  activeRepo = standaloneBare;
+  const standaloneInit = await hub.initKit(mockPaseo, { mode: 'minimal' });
+  assert.equal(standaloneInit.ok, true);
+  if (!standaloneInit.ok) return;
+  const starterSkill = standaloneInit.kit.skills[0].name;
+
+  const setStandalone = await hub.publishKit(mockPaseo, {
+    baseRevision: standaloneInit.newRevision,
+    enablePaseoTools: true,
+    upsertedSkills: [],
+    deletedSkills: [],
+    appendSystemPrompt: `独立全局规则：按需读取 {{SKILL_PATH:${starterSkill}}}。`,
+  });
+  assert.equal(setStandalone.ok, true);
+  if (!setStandalone.ok) return;
+  assert.equal(setStandalone.kit.appendSystemPromptOrigin, 'private');
+  assert.equal(setStandalone.kit.upstreamAppendSystemPrompt, undefined);
+  assert.equal(setStandalone.kit.promptLocale, 'zh-CN');
+
+  const clearStandalone = await hub.publishKit(mockPaseo, {
+    baseRevision: setStandalone.newRevision,
+    enablePaseoTools: true,
+    upsertedSkills: [],
+    deletedSkills: [],
+    appendSystemPrompt: null,
+  });
+  assert.equal(clearStandalone.ok, true);
+  if (!clearStandalone.ok) return;
+  assert.equal(clearStandalone.kit.appendSystemPrompt, undefined);
+  assert.equal(clearStandalone.kit.appendSystemPromptOrigin, undefined);
+
+  hub.dispose();
+  leases.clear();
+});

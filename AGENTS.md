@@ -7,7 +7,7 @@ This document is the single source of truth for AI agents and human contributors
 1. **Strict Client / Shared / Server Layering**:
    - `plugin/shared/` must depend only on `@getpaseo/plugin`, `zod`, and runtime-agnostic TypeScript/Node primitives. Never import React or UI modules here.
    - `plugin/server/` must never import `@getpaseo/plugin/client` or `plugin/client/*`.
-   - `plugin/client/` presentation components outside stateful boundaries (`Dashboard`, `SettingsView`, `SettingsScreen`, `SidebarObserver`, `RoleEditBody`, `SkillEditorBody`, `DeviceManageBody`, `ModelConfigForm`, `FormSelectRow`, `PublishProgressPanel`, `PluginUpdateRailPill`, `PluginUpdateCompactDot`, `PluginUpdateSettingsCard`, `PluginVersionAboutCard`) must remain stateless (0 React hooks) and preserve hook ordering covered by `plugin/tests/ui-schedule-switch.test.ts`.
+   - `plugin/client/` presentation components outside stateful boundaries (`Dashboard`, `SettingsView`, `SettingsScreen`, `SidebarObserver`, `RoleEditBody`, `SharedPromptEditBody`, `SkillEditorBody`, `DeviceManageBody`, `ModelConfigForm`, `FormSelectRow`, `PublishProgressPanel`, `PluginUpdateRailPill`, `PluginUpdateCompactDot`, `PluginUpdateSettingsCard`, `PluginVersionAboutCard`) must remain stateless (0 React hooks) and preserve hook ordering covered by `plugin/tests/ui-schedule-switch.test.ts`.
 2. **Bundled `sync.py` Single Source of Truth**:
    - Edit repo-root `sync.py` only, then immediately run `node scripts/sync-embedded-sync-py.mjs` to regenerate `plugin/server/embedded-sync-py.ts`.
    - Never hand-edit `plugin/server/embedded-sync-py.ts`. CI enforces byte-for-byte parity via `node scripts/sync-embedded-sync-py.mjs --check`.

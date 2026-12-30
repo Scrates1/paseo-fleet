@@ -388,6 +388,7 @@ interface ConnectedUpstreamProps {
   setConfirmDisconnect: React.Dispatch<React.SetStateAction<boolean>>;
   openSwitchUpstreamForm: () => void;
   setSwitchFormOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  onOpenSharedPrompt?: () => void;
 }
 
 function ConnectedUpstream({
@@ -418,7 +419,11 @@ function ConnectedUpstream({
   setConfirmDisconnect,
   openSwitchUpstreamForm,
   setSwitchFormOpen,
+  onOpenSharedPrompt,
 }: ConnectedUpstreamProps) {
+  const showPromptAction =
+    kit.upstream?.warningCode === "UPSTREAM_PROMPT_DROPPED_SKILL_DISABLED" &&
+    Boolean(onOpenSharedPrompt);
   return (
     <>
       {/* Offline-cache / upstream warning banner */}
@@ -428,14 +433,26 @@ function ConnectedUpstream({
           message={upstreamWarningMsg}
           colors={colors}
           actions={
-            <ActionButton
-              label={t("upstream.retryFetchBtn")}
-              variant="secondary"
-              size="sm"
-              disabled={revalidating || loading || isRunning}
-              onPress={onTestAndRefreshGit}
-              colors={colors}
-            />
+            <>
+              {showPromptAction && onOpenSharedPrompt ? (
+                <ActionButton
+                  label={t("sharedPrompt.handleWarningAction")}
+                  variant="primary"
+                  size="sm"
+                  disabled={isRunning}
+                  onPress={onOpenSharedPrompt}
+                  colors={colors}
+                />
+              ) : null}
+              <ActionButton
+                label={t("upstream.retryFetchBtn")}
+                variant="secondary"
+                size="sm"
+                disabled={revalidating || loading || isRunning}
+                onPress={onTestAndRefreshGit}
+                colors={colors}
+              />
+            </>
           }
         />
       )}
@@ -567,8 +584,16 @@ export function UpstreamCard(inputs: UpstreamCardProps) {
     localeOptions,
     canDisconnectDrop,
   } = inputs.model;
-  const { colors, compact, onReloadKit, revalidating, loading, onTestAndRefreshGit, writable } =
-    inputs.props;
+  const {
+    colors,
+    compact,
+    onReloadKit,
+    revalidating,
+    loading,
+    onTestAndRefreshGit,
+    writable,
+    onOpenSharedPrompt,
+  } = inputs.props;
   const {
     activeExtends,
     effectiveUpstreamLocale,
@@ -663,6 +688,7 @@ export function UpstreamCard(inputs: UpstreamCardProps) {
               setConfirmDisconnect,
               openSwitchUpstreamForm,
               setSwitchFormOpen,
+              onOpenSharedPrompt,
             }}
           />
         ) : (

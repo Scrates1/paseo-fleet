@@ -17,11 +17,21 @@ export function DashboardRoles(page: DashboardPageProps) {
     nextCreateKeyRef,
     policy,
   } = page.workspace;
-  const { kitStore, kitProfiles, repoConfigured, hostModels, roleReorder, hiddenRestore, trialSaving } =
-    page.kitData;
+  const {
+    kitStore,
+    kitProfiles,
+    repoConfigured,
+    hostModels,
+    roleReorder,
+    hiddenRestore,
+    trialSaving,
+    promptCopied,
+  } = page.kitData;
   const {
     syncableTargets,
     openDuplicateRole,
+    openSharedPrompt,
+    copySharedPromptFromCard,
     openConnectPrivateRepo,
     activeTrialLocale,
     switchTrialLocale,
@@ -65,6 +75,9 @@ export function DashboardRoles(page: DashboardPageProps) {
         setRoleEditor({ open: true, mode: "edit", roleId });
       }}
       onDuplicateRole={openDuplicateRole}
+      promptCopied={promptCopied}
+      onOpenSharedPrompt={openSharedPrompt}
+      onCopySharedPrompt={copySharedPromptFromCard}
       onConnectPrivateRepo={openConnectPrivateRepo}
       trialLocale={activeTrialLocale}
       trialLocaleBusy={trialSaving || policy.saving}
@@ -300,6 +313,7 @@ export function DashboardSettings(page: DashboardPageProps) {
       onInitRepo={(opts) => kitStore.initKitRepo(opts)}
       onReloadKit={reloadKitFresh}
       onNavigateTab={(tab) => requestNavSwitch(tab)}
+      onOpenSharedPrompt={() => page.commands.transition.request({ kind: "sharedPrompt" })}
       onPolicySaved={(saved) => {
         if (isRepositoryConfigured(saved.repository)) {
           setHighlightRepo(false);

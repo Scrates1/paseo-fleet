@@ -194,10 +194,6 @@
         "lines": 527,
         "branches": 100
       },
-      "plugin/client/roles-view.tsx::RolesView": {
-        "lines": 638,
-        "branches": 108
-      },
       "plugin/client/sidebar-observer.tsx::SidebarObserver": {
         "lines": 303,
         "branches": 74

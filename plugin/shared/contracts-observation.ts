@@ -41,14 +41,6 @@ const allowedObservationKeys = new Set([
   "syncMode",
 ]);
 const blockerKeys = new Set(["blockers", "probeBlockers", "rpcBlockers"]);
-const RETIRED_LEGACY_BLOCKERS = new Set([
-  "GIT_MISSING",
-  "CHEZMOI_MISSING",
-  "REPO_UNAUTHORIZED",
-  "CONFLICTING_INSTALL",
-  "PROBE_FAILED",
-  "REMOTE_OPERATION_FAILED",
-]);
 const stringNullableKeys = new Set([
   "label",
   "lastObservedAt",
@@ -88,13 +80,11 @@ export function sanitizeObservationRecord(input: unknown): ObservationRecord {
       if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !/^[A-Z_]{1,80}$/.test(x))) {
         throw Error("Invalid blockers");
       }
-      out[k] = [...new Set(v.filter((x) => !RETIRED_LEGACY_BLOCKERS.has(x)))];
+      out[k] = [...new Set(v)];
       continue;
     } else if (k === "observationKind") {
       if (v !== "rpc" && v !== "remote") throw Error("Invalid observationKind");
     } else if (k === "syncMode") {
-      // Strip legacy git_pull syncMode seamlessly on live upgrade from dual-track builds.
-      if (v === "git_pull") continue;
       if (v !== null && v !== "hub_push") throw Error("Invalid syncMode");
     } else if (stringNullableKeys.has(k)) {
       if (v !== null && typeof v !== "string") throw Error(`Invalid ${k}`);

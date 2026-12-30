@@ -1,3 +1,4 @@
+import { readDeviceQuota } from "../shared/remote-ops-quota.ts";
 import { executeHubSnapshotPush, inspectHostViaRpc } from "../shared/remote-ops.ts";
 import type { HostInspectionResult } from "../shared/remote-ops.ts";
 import { normalizeRefreshProviders } from "../shared/remote-ops-catalog.ts";
@@ -13,7 +14,7 @@ import type { EnrollmentPolicy } from "../shared/settings.ts";
 import { buildCompressedPushPayload, readCachedMirrorSummary } from "./hub-sync.ts";
 import type { HubSnapshot } from "./hub-sync.ts";
 
-import type { KitProfileOverride } from "../shared/kit-profile.ts";
+import { collectRoutedProfileIds, type KitProfileOverride } from "../shared/kit-profile.ts";
 import type { PaseoApi, HubHostItem } from "./hub-manager-types.ts";
 import {
   sanitizeErrorMessage,
@@ -43,6 +44,21 @@ export abstract class HubHostService extends HubKitService {
   protected abstract pruneExpiredPendingRegs(): void;
   protected abstract scheduleAutoAlignHost(paseo: PaseoApi, serverId: string, label: string): void;
   protected abstract ensurePendingAutoAlignWatcher(): void;
+
+  async deviceQuota(paseo: PaseoApi, input: { targetServerId: string; refresh: boolean }) {
+    const serverId = input.targetServerId;
+    const gen = this.hostGen(serverId);
+    const assertActive = () => this.assertPushHostActive(serverId, gen);
+    try {
+      assertActive();
+      const projection = await this.withHostClient(paseo, serverId, api =>
+        readDeviceQuota(api, this.localRpc(), input, assertActive));
+      assertActive();
+      return { serverId, projection };
+    } catch {
+      return { serverId, projection: { version: 1 as const, pools: [] } };
+    }
+  }
 
   async listHosts(paseo: PaseoApi, input: { refreshSnapshot?: boolean } = {}) {
     this.bindRuntime(paseo);
@@ -222,7 +238,11 @@ export abstract class HubHostService extends HubKitService {
     const kit = await this.getExpectedKit(policy);
     const startedAt = refreshProviders.length ? undefined : new Date().toISOString();
     const rawInspection = await this.withHostClient(paseo, input.targetServerId, (api) =>
-      inspectHostViaRpc(api, kit.profiles, kit.skills, { refreshProviders }),
+      inspectHostViaRpc(api, kit.profiles, kit.skills, {
+        refreshProviders,
+        overrideRecord: this.overrideStore.get(input.targetServerId),
+        routedProfileIds: collectRoutedProfileIds(kit.roleRoutes),
+      }),
     );
     const inspectedAt = startedAt ?? new Date().toISOString();
     const active = !this.disposed && this.hostGen(input.targetServerId) === gen;
@@ -318,22 +338,26 @@ export abstract class HubHostService extends HubKitService {
     const snapshot = input.snapshotOverride ?? (await this.ensureSnapshot(Boolean(input.forceRefresh)));
     this.assertPushHostActive(input.targetServerId, gen);
     return this.withHostClient(paseo, input.targetServerId, async (api) => {
-      const inspection = await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills);
+      const mirroredRecord = this.overrideStore.get(input.targetServerId);
+      const routedProfileIds = collectRoutedProfileIds(snapshot.roleRoutes);
+      const inspection = await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills, {
+        overrideRecord: mirroredRecord,
+        routedProfileIds,
+      });
       this.assertPushHostActive(input.targetServerId, gen);
       const explicitOverrides = input.profileOverrides ?? {};
       const autoAdapt = input.autoAdaptModels !== false;
-      const mirroredRecord = this.overrideStore.get(input.targetServerId);
 
       validateRoleAvailability(inspection, explicitOverrides, autoAdapt, mirroredRecord);
 
-      const { legacyProfileOverrides, overrideIntents, appliedOverrides } = buildPushOverridePayloads(
+      const { overrideIntents, appliedOverrides } = buildPushOverridePayloads(
         snapshot,
         inspection,
         explicitOverrides,
         autoAdapt,
         mirroredRecord,
       );
-      const compressedPayload = buildCompressedPushPayload(snapshot, legacyProfileOverrides, {
+      const compressedPayload = buildCompressedPushPayload(snapshot, undefined, {
         overrideIntents,
       });
       let observation;
@@ -363,6 +387,8 @@ export abstract class HubHostService extends HubKitService {
       const rawRefreshed =
         !this.disposed && this.hostGen(input.targetServerId) === gen
           ? await inspectHostViaRpc(api, snapshot.bundle.profiles, snapshot.skills, {
+              overrideRecord: this.overrideStore.get(input.targetServerId),
+              routedProfileIds,
               cachedCatalog: { catalog: inspection.catalog, providers: inspection.providers },
             }).catch(() => null)
           : null;
@@ -444,6 +470,7 @@ export abstract class HubHostService extends HubKitService {
             fetchedAt: null,
             error: null,
             ...(cached.profiles ? { profiles: cached.profiles } : {}),
+            ...(cached.roleRoutes ? { roleRoutes: cached.roleRoutes } : {}),
             ...(cached.skills ? { skills: cached.skills } : {}),
             ...(cached.enablePaseoTools !== undefined ? { enablePaseoTools: cached.enablePaseoTools } : {}),
             ...(cached.extends !== undefined ? { extends: cached.extends } : {}),

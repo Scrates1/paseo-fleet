@@ -1042,6 +1042,76 @@ sync.install(**p, apply=True)
         self.assertEqual(meta_f["r1"]["source"], "auto")
         self.assertEqual(sum_f["r1"]["source"], "auto")
 
+    def test_deepseek_model_is_accepted_for_auto_overrides_and_patch_base(self):
+        profiles = [{"id": "r1", "name": "Worker", "provider": "openai", "model": "gpt-5"}]
+        deepseek = {"provider": "openai", "model": "deepseek-flash", "thinkingOptionId": "high"}
+        manual = {"provider": "codex", "model": "gpt-4"}
+        stored = {
+            "profile_overrides": {"r1": deepseek},
+            "profile_override_meta": {"r1": {
+                "source": "auto", "fp": sync.override_fingerprint(deepseek), "suspended": manual,
+            }},
+        }
+        intents = {"default_ok": {"r1": False}, "current_ok": {"r1": True},
+                   "auto": {"r1": deepseek}, "base": {"r1": deepseek}}
+
+        def resolve(host, **patch):
+            return sync.resolve_host_overrides(host, self._override_payload(profiles, {**intents, **patch}), ["r1"])
+
+        ov, meta, summary = resolve(stored, auto={"r1": deepseek})
+        self.assertEqual(ov["r1"], deepseek)
+        self.assertEqual(meta["r1"]["source"], "auto")
+        self.assertEqual(meta["r1"]["suspended"], manual)
+        self.assertEqual(summary["r1"]["source"], "auto")
+        self.assertEqual(sync.effective_profiles({"profiles": profiles}, stored)[0]["model"], "deepseek-flash")
+        self.assertEqual(resolve({}, explicit={"r1": {"thinkingOptionId": "low"}})[0],
+                         {"r1": {**deepseek, "thinkingOptionId": "low"}})
+        safe = {"provider": "openai", "model": "gpt-4"}
+        ov, meta, _ = resolve(stored, auto={"r1": safe})
+        self.assertEqual(ov["r1"], safe)
+        self.assertEqual(meta["r1"]["suspended"], manual)
+        self.assertEqual(meta["r1"]["source"], "auto")
+        ov, meta, _ = resolve(stored, explicit={"r1": deepseek})
+        self.assertEqual(meta["r1"]["source"], "explicit")
+        explicit = {"profile_overrides": ov, "profile_override_meta": meta}
+        self.assertEqual(resolve(explicit, auto={"r1": safe})[0]["r1"], deepseek)
+        ov, meta, _ = resolve(explicit, current_ok={"r1": False}, auto={})
+        self.assertEqual(ov, {})
+        self.assertEqual(meta["r1"]["suspended"], deepseek)
+        ov_fb, meta_fb, _ = resolve(explicit, current_ok={"r1": False}, auto={"r1": safe})
+        self.assertEqual(ov_fb["r1"], safe)
+        self.assertEqual(meta_fb["r1"]["source"], "auto")
+        self.assertEqual(meta_fb["r1"]["suspended"], deepseek)
+
+    def test_catalog_exclusions_cover_stored_auto_and_incoming_patch_bases_by_provider(self):
+        profiles = [{"id": "r1", "name": "Worker", "provider": "openai", "model": "gpt-5"}]
+        alias = {"model": "flash"}
+        pin = {"provider": "codex", "model": "gpt-4"}
+        stored = {
+            "profile_overrides": {"r1": alias},
+            "profile_override_meta": {"r1": {
+                "source": "auto", "fp": sync.override_fingerprint(alias), "suspended": pin,
+            }},
+        }
+        intents = {
+            "auto_exclusions": [["openai", "flash"]], "default_ok": {"r1": False},
+            "auto": {"r1": alias}, "base": {"r1": alias},
+        }
+
+        def resolve(**patch):
+            return sync.resolve_host_overrides(stored, self._override_payload(profiles, {**intents, **patch}), ["r1"])
+
+        ov, meta, _ = resolve()
+        self.assertEqual(ov, {})
+        self.assertEqual(meta["r1"]["suspended"], pin)
+        partial = {"r1": {"modeId": "review"}}
+        self.assertEqual(resolve(explicit=partial)[0], partial)
+        allowed = {"provider": "gemini", "model": "flash"}
+        self.assertEqual(resolve(auto={"r1": allowed})[0], {"r1": allowed})
+        self.assertEqual(resolve(explicit={"r1": alias})[0], {"r1": alias})
+        with self.assertRaisesRegex(ValueError, "Invalid automatic model exclusions"):
+            resolve(auto_exclusions=[["flash"]])
+
     def test_g4_auto_heal_partial_explicit_patch_and_provider_feature_drop(self):
         prof = [{"id": "r1", "name": "Worker", "provider": "antigravity", "model": "gemini-4-neon"}]
         auto_row = {"provider": "codex", "model": "gpt-5.4-mini", "thinkingOptionId": "high"}
@@ -1235,6 +1305,371 @@ sync.install(**p, apply=True)
         self.assertEqual(recovered_res["status"], "recovered")
         self.assertEqual(calls.count(("daemon", "status")), 2)
         self.assertEqual(calls.count(("provider", "ls")), 2)
+
+    def test_optional_base_model_presets_skipped_on_unsupported_host_while_personal_agents_required(self):
+        bundle = {
+            "version": 1,
+            "enable_paseo_tools": True,
+            "source_revision": "b" * 40,
+            "profiles": [
+                {
+                    "id": "gemini_carbon",
+                    "name": "Gemini 4 Carbon",
+                    "provider": "antigravity",
+                    "model": "gemini-4-carbon",
+                    "modeId": "full-access",
+                    "thinkingOptionId": "high",
+                },
+                {
+                    "id": "codex_astra",
+                    "name": "Codex Astra",
+                    "provider": "codex",
+                    "model": "test-model",
+                    "thinkingOptionId": "high",
+                },
+                {
+                    "id": "fp_critic",
+                    "name": "第一性原理审校官",
+                    "provider": "antigravity",
+                    "model": "gemini-4-carbon",
+                    "thinkingOptionId": "high",
+                    "systemPrompt": "从根本性原理核实机理。",
+                },
+                {
+                    "id": "product_verifier",
+                    "name": "产品实证验收官",
+                    "provider": "antigravity",
+                    "model": "gemini-4-carbon",
+                    "thinkingOptionId": "high",
+                    "systemPrompt": "从最终产品入口实测。",
+                },
+            ],
+            "files": {"oss-showcase/SKILL.md": "# Showcase\n"},
+        }
+        # 1. Without overrides for the two Personal Agents, Codex-only host still rejects missing antigravity.
+        with patch.object(sync, "call_cli", self.fake_cli):
+            with self.assertRaisesRegex(RuntimeError, "Provider unavailable: antigravity"):
+                sync.install(bundle, self.host, apply=True)
+
+        # 2. Once Personal Agents are mapped to Codex, unmapped Gemini base preset is skipped cleanly.
+        adapted_host = {
+            **self.host,
+            "profile_overrides": {
+                "fp_critic": {"provider": "codex", "model": "test-model", "thinkingOptionId": "high"},
+                "product_verifier": {"provider": "codex", "model": "test-model", "thinkingOptionId": "high"},
+            },
+        }
+        with patch.object(sync, "call_cli", self.fake_cli):
+            preview = sync.install(bundle, adapted_host, apply=False)
+            self.assertEqual(preview["status"], "preview")
+            report = sync.install(bundle, adapted_host, apply=True)
+        self.assertEqual(report["status"], "applied")
+        cfg = sync.read_json(self.config)
+        installed_ids = [p["id"] for p in cfg["daemon"]["agentProfiles"]]
+        self.assertEqual(installed_ids, ["custom", "codex_astra", "fp_critic", "product_verifier"])
+        marker = sync.read_json(self.home / "shared-config/installed.json")
+        self.assertEqual(marker["managed_profile_ids"], ["codex_astra", "fp_critic", "product_verifier"])
+        prompt = cfg["daemon"]["appendSystemPrompt"]
+        self.assertIn("&第一性原理审校官 (id: fp_critic)", prompt)
+        self.assertIn("&产品实证验收官 (id: product_verifier)", prompt)
+        self.assertNotIn("gemini_carbon", prompt)
+
+        # 3. If a preset was explicitly overridden and later unpinned on that host, re-sync removes it.
+        pinned_host = copy.deepcopy(adapted_host)
+        pinned_host["profile_overrides"]["gemini_carbon"] = {
+            "provider": "codex",
+            "model": "test-model",
+            "thinkingOptionId": "high",
+        }
+        with patch.object(sync, "call_cli", self.fake_cli):
+            sync.install(bundle, pinned_host, apply=True)
+        self.assertIn(
+            "gemini_carbon",
+            [p["id"] for p in sync.read_json(self.config)["daemon"]["agentProfiles"]],
+        )
+        with patch.object(sync, "call_cli", self.fake_cli):
+            sync.install(bundle, adapted_host, apply=True)
+        self.assertNotIn(
+            "gemini_carbon",
+            [p["id"] for p in sync.read_json(self.config)["daemon"]["agentProfiles"]],
+        )
+
+        # 4. Profiles referenced by active role-routes.json remain mandatory even without systemPrompt.
+        routed_bundle = copy.deepcopy(bundle)
+        routed_bundle["files"][sync.ROUTE_FILE] = json.dumps(
+            {
+                "version": 1,
+                "roles": {r: ["gemini_carbon"] for r in sync.ROUTE_ROLES},
+            }
+        )
+        with patch.object(sync, "call_cli", self.fake_cli):
+            with self.assertRaisesRegex(RuntimeError, "Provider unavailable: antigravity"):
+                sync.install(routed_bundle, adapted_host, apply=True)
+
+
+class RoleRoutesTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.file = self.root / "skills" / sync.ROUTE_FILE
+        self.file.parent.mkdir(parents=True)
+        self.defaults = {"version": 1, "roles": {role: ["one"] for role in sync.ROUTE_ROLES}}
+        self.source = json.dumps(self.defaults) + "\n"
+        self.file.write_text(self.source, encoding="utf-8")
+        self.routes = copy.deepcopy(self.defaults)
+        self.routes["roles"]["worker"] = ["two", "one"]
+        self.doc = {"version": 1, "enable_paseo_tools": True, "profiles": [
+            {"id": "one", "provider": "codex", "model": "gpt-code"},
+            {"id": "two", "provider": "antigravity", "model": "gemini-review"},
+        ]}
+
+    def load(self):
+        (self.root / "profiles.json").write_text(json.dumps(self.doc), encoding="utf-8")
+        return sync.load_bundle(self.root)
+
+    def test_checkout_keeps_defaults_and_compiles_order_into_existing_skill_only(self):
+        self.assertEqual(self.load()["files"][sync.ROUTE_FILE], self.source)
+        self.doc["role_routes"] = self.routes
+        bundle = self.load()
+        self.assertEqual(bundle["files"][sync.ROUTE_FILE], json.dumps(self.routes, indent=2) + "\n")
+        self.assertNotIn("role_routes", bundle)
+        self.assertEqual(bundle["profiles"], self.doc["profiles"])
+        self.assertEqual(self.file.read_text(encoding="utf-8"), self.source)
+        self.file.unlink()
+        with self.assertRaises(ValueError):
+            self.load()
+        del self.doc["role_routes"]
+        self.assertEqual(self.load()["files"], {})
+
+    def test_checkout_rejects_invalid_or_unavailable_candidates(self):
+        self.doc["role_routes"] = copy.deepcopy(self.routes)
+        for ids in [[], ["two", "two"], ["missing"], ["two", None], list(map(str, range(51)))]:
+            self.doc["role_routes"]["roles"]["worker"] = ids
+            with self.assertRaises(ValueError):
+                self.load()
+        self.doc["role_routes"] = self.routes
+        profile = self.doc["profiles"][1]
+        for changes in [
+            {"disabled": True}, {"provider": "acp"}, {"provider": "constructor"},
+            {"provider": "__proto__"}, {"provider": "codex\n"}, {"model": "-x"},
+            {"model": "foo/:70b"}, {"model": "deepseek\u3000flash"}, {"status": "offline"},
+            {"enabled": [True]}, {"archivedAt": "2026-12-01T00:00:00Z"},
+        ]:
+            self.doc["profiles"][1] = {**profile, **changes}
+            with self.assertRaisesRegex(ValueError, "two.*worker"):
+                self.load()
+        for valid in [
+            {"provider": "deepseek", "model": "deepseek-flash"},
+            {"provider": "claude", "model": "claude-opus-4-8[1m]"},
+            {"provider": "antigravity", "model": "claude-opus-5-5"},
+            {"provider": "openrouter", "model": "anthropic/claude-3.7-sonnet"},
+            {"provider": "gemini", "model": "auto"},
+            {"provider": "antigravity", "model": "gemini-pro-orchestrator-neon"},
+        ]:
+            self.doc["profiles"][1] = {**profile, **valid}
+            self.load()
+        self.assertFalse(sync.route_candidate(None))
+        self.assertFalse(sync.route_candidate([]))
+        for bad in [
+            {"id": None, "provider": "codex", "model": "gpt-5"},
+            {"id": "__proto__", "provider": "codex", "model": "gpt-5"},
+            {"id": "constructor", "provider": "codex", "model": "gpt-5"},
+            {"id": "prototype", "provider": "codex", "model": "gpt-5"},
+            {"provider": "codex", "model": "gpt-5", "enabled": [True]},
+            {"provider": "codex\n", "model": "gpt-5"},
+            {"provider": "constructor", "model": "gpt-5"},
+            {"provider": "deepseek", "model": "deepseek\u3000flash"},
+            {"provider": "deepseek", "model": "-x"},
+            {"provider": "deepseek", "model": "foo/:70b"},
+            {"provider": "deepseek", "model": "-"},
+            {"provider": "deepseek", "model": "/lead"},
+            {"provider": "deepseek", "model": "trail/"},
+            {"provider": "deepseek", "model": "a//b"},
+            {"provider": "deepseek", "model": "a\ufeffb"},
+            {"provider": "deepseek", "model": "a\x7fb"},
+            {"provider": "deepseek", "model": "a\x85b"},
+        ]:
+            self.assertFalse(sync.route_candidate(bad), f"Expected invalid candidate: {bad!r}")
+
+    def test_personal_agents_ampersand_roster_synced_only_when_active(self):
+        bare_only = sync.merge_config(
+            {},
+            [{"id": "gemini_carbon", "name": "Gemini Carbon", "provider": "antigravity", "model": "gemini-4-carbon"}],
+            Path("/tmp/skills/oss-showcase/SKILL.md"),
+            True,
+        )
+        self.assertNotIn("可用个人 Agent", bare_only["daemon"]["appendSystemPrompt"])
+
+        with_personal_zh = sync.merge_config(
+            {},
+            [
+                {"id": "gemini_carbon", "name": "Gemini Carbon", "provider": "antigravity", "model": "gemini-4-carbon"},
+                {
+                    "id": "prose_editor",
+                    "name": "文章润色官",
+                    "provider": "claude",
+                    "model": "claude-sonnet-4-6",
+                    "systemPrompt": "专注中文技术文章精修。",
+                },
+            ],
+            Path("/tmp/skills/oss-showcase/SKILL.md"),
+            True,
+        )
+        zh_prompt = with_personal_zh["daemon"]["appendSystemPrompt"]
+        self.assertIn("&文章润色官 (id: prose_editor)", zh_prompt)
+        self.assertIn("settings={modeId, thinkingOptionId, systemPrompt, features: options}", zh_prompt)
+        self.assertNotIn("&Gemini Carbon", zh_prompt)
+
+        with_personal_en = sync.merge_config(
+            {},
+            [
+                {
+                    "id": "rust_auditor",
+                    "name": "Rust Auditor",
+                    "provider": "codex",
+                    "model": "gpt-5.4",
+                    "systemPrompt": "Audit concurrency boundaries.",
+                },
+            ],
+            Path("/tmp/skills/oss-showcase/SKILL.md"),
+            True,
+            prompt_locale="en",
+        )
+        en_prompt = with_personal_en["daemon"]["appendSystemPrompt"]
+        self.assertIn("&Rust Auditor (id: rust_auditor)", en_prompt)
+        self.assertIn("settings={modeId, thinkingOptionId, systemPrompt, features: options}", en_prompt)
+        self.assertIsNone(sync.CJK_RE.search(en_prompt))
+
+        after_disable = sync.merge_config(
+            with_personal_zh,
+            [{"id": "gemini_carbon", "name": "Gemini Carbon", "provider": "antigravity", "model": "gemini-4-carbon"}],
+            Path("/tmp/skills/oss-showcase/SKILL.md"),
+            True,
+            removed_profile_ids=["prose_editor"],
+        )
+        self.assertNotIn("prose_editor", after_disable["daemon"]["appendSystemPrompt"])
+        self.assertNotIn("可用个人 Agent", after_disable["daemon"]["appendSystemPrompt"])
+
+    def test_reconcile_personal_agent_plugin_lifecycle(self):
+        plugin_v1 = {
+            "paseo-plugin.json": '{"id":"paseo-personal-agents","requirements":{"paseo":">=0.15.2"}}\n',
+            "index.client.tsx": "export default function contribute() { return () => {}; }\n",
+            "index.server.ts": "export default function contribute() { return () => {}; }\n",
+            "shared/contracts-invoke.ts": "export const V = 1;\n",
+        }
+        bundle_v1 = {"personal_agent_plugin": plugin_v1}
+        bundle_v2 = {
+            "personal_agent_plugin": {
+                **plugin_v1,
+                "shared/contracts-invoke.ts": "export const V = 2;\n",
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "paseo-home"
+            home.mkdir(parents=True)
+            cfg_path = home / "config.json"
+            cli_calls = []
+            plugin_state = []
+
+            def fake_call_cli(_cli, _home, *args):
+                cli_calls.append(args)
+                if args == ("plugin", "ls"):
+                    return list(plugin_state)
+                if len(args) >= 3 and args[:2] == ("plugin", "install"):
+                    plugin_state[:] = [
+                        {
+                            "id": "paseo-personal-agents",
+                            "path": args[2],
+                            "enabled": True,
+                            "status": "running",
+                        }
+                    ]
+                    return plugin_state[0]
+                if args == ("plugin", "reload", "paseo-personal-agents"):
+                    if plugin_state:
+                        plugin_state[0]["status"] = "running"
+                    return {"status": "running"}
+                if args == ("plugin", "remove", "paseo-personal-agents"):
+                    plugin_state.clear()
+                    return {"removed": True}
+                raise AssertionError(f"Unexpected CLI call: {args}")
+
+            orig_call = sync.call_cli
+            sync.call_cli = fake_call_cli
+            try:
+                # 1. Plugins globally disabled -> never alters config or calls plugin CLI
+                cfg_path.write_text(json.dumps({"pluginsEnabled": False}), encoding="utf-8")
+                self.assertEqual(
+                    sync.reconcile_personal_agent_plugin("paseo", home, bundle_v1),
+                    "skipped_plugins_disabled",
+                )
+                self.assertEqual(cli_calls, [])
+
+                # 2. Fleet Hub machine with active paseo-fleet -> avoids duplicate composer pill & removes stale companion
+                cfg_path.write_text(
+                    json.dumps(
+                        {
+                            "pluginsEnabled": True,
+                            "plugins": {
+                                "paseo-fleet": {"source": "directory", "path": "/hub/plugin", "enabled": True},
+                                "paseo-personal-agents": {"source": "directory", "path": "/old", "enabled": True},
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    sync.reconcile_personal_agent_plugin("paseo", home, bundle_v1),
+                    "removed_on_hub",
+                )
+                self.assertEqual(cli_calls, [("plugin", "remove", "paseo-personal-agents")])
+                cli_calls.clear()
+
+                cfg_path.write_text(
+                    json.dumps(
+                        {
+                            "pluginsEnabled": True,
+                            "plugins": {
+                                "paseo-fleet": {"source": "directory", "path": "/hub/plugin", "enabled": True}
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    sync.reconcile_personal_agent_plugin("paseo", home, bundle_v1),
+                    "skipped_hub",
+                )
+                self.assertEqual(cli_calls, [])
+
+                # 3. Managed host with pluginsEnabled=True -> installs once, stays unchanged on same digest, reloads & prunes old release on update
+                cfg_path.write_text(json.dumps({"pluginsEnabled": True, "plugins": {}}), encoding="utf-8")
+                self.assertEqual(
+                    sync.reconcile_personal_agent_plugin("paseo", home, bundle_v1),
+                    "installed",
+                )
+                stable_dir = home / "shared-config/personal-agents-plugin"
+                self.assertTrue((stable_dir / "paseo-plugin.json").is_file())
+                cli_calls.clear()
+
+                self.assertEqual(
+                    sync.reconcile_personal_agent_plugin("paseo", home, bundle_v1),
+                    "unchanged",
+                )
+                self.assertEqual(cli_calls, [("plugin", "ls")])
+                cli_calls.clear()
+
+                self.assertEqual(
+                    sync.reconcile_personal_agent_plugin("paseo", home, bundle_v2),
+                    "reloaded",
+                )
+                self.assertIn(("plugin", "reload", "paseo-personal-agents"), cli_calls)
+                self.assertIn("V = 2", (stable_dir / "shared/contracts-invoke.ts").read_text(encoding="utf-8"))
+                releases_root = home / "shared-config/personal-agents-plugin-releases"
+                self.assertEqual(len(list(releases_root.iterdir())), 1)
+            finally:
+                sync.call_cli = orig_call
 
 
 if __name__ == "__main__":

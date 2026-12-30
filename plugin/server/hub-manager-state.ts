@@ -305,13 +305,19 @@ export abstract class HubManagerState {
 
   protected async getExpectedKit(
     policy: EnrollmentPolicy,
-  ): Promise<{ profiles: KitProfile[]; skills?: string[]; sourceRevision?: string | null }> {
+  ): Promise<{
+    profiles: KitProfile[];
+    roleRoutes?: c.HubKitGetOutput["roleRoutes"];
+    skills?: string[];
+    sourceRevision?: string | null;
+  }> {
     if (!isRepositoryConfigured(policy.repository)) {
       return { profiles: DEFAULT_SHARED_PROFILES as KitProfile[], sourceRevision: null };
     }
     if (this.sameSnapshotForPolicy(policy)) {
       return {
         profiles: this.lastSnapshot!.bundle.profiles,
+        roleRoutes: this.lastSnapshot!.roleRoutes,
         skills: this.lastSnapshot!.skills,
         sourceRevision: this.lastSnapshot!.sourceRevision,
       };
@@ -319,6 +325,7 @@ export abstract class HubManagerState {
     if (this.sameSourceForPolicy(policy) && this.lastSource!.profiles?.length) {
       return {
         profiles: this.lastSource!.profiles,
+        roleRoutes: this.lastSource!.roleRoutes,
         skills: this.lastSource!.skills,
         sourceRevision: this.lastSource!.sourceRevision,
       };
@@ -337,6 +344,7 @@ export abstract class HubManagerState {
     if (cached.profiles?.length) {
       return {
         profiles: cached.profiles,
+        roleRoutes: cached.roleRoutes,
         skills: cached.skills,
         sourceRevision: cached.sourceRevision,
       };
@@ -345,6 +353,7 @@ export abstract class HubManagerState {
       const snap = await this.ensureSnapshot(false);
       return {
         profiles: snap.bundle.profiles,
+        roleRoutes: snap.roleRoutes,
         skills: snap.skills,
         sourceRevision: snap.sourceRevision,
       };
@@ -416,6 +425,7 @@ export abstract class HubManagerState {
       fetchedAt: snapshot.fetchedAt,
       error: null,
       profiles: snapshot.bundle.profiles,
+      ...(snapshot.roleRoutes ? { roleRoutes: snapshot.roleRoutes } : {}),
       skills: snapshot.skills,
       enablePaseoTools: snapshot.bundle.enable_paseo_tools,
       ...(snapshot.extends !== undefined ? { extends: snapshot.extends } : {}),

@@ -28,9 +28,9 @@ export interface DashboardPageProps {
 }
 
 function renderDashboardDetail(page: DashboardPageProps) {
-  const { activeNav, roleEditor } = page.workspace;
+  const { roleEditor } = page.workspace;
   const { isSkillDetailOpen, isDeviceDetailOpen, managedModel } = page.overview;
-  return activeNav === "roles" && roleEditor.open ? (
+  return roleEditor.open ? (
     <DashboardRoleDetail {...page} roleEditor={roleEditor} />
   ) : isSkillDetailOpen ? (
     <DashboardSkillDetail {...page} />
@@ -40,13 +40,11 @@ function renderDashboardDetail(page: DashboardPageProps) {
 }
 
 export function renderWorkspacePages(page: DashboardPageProps) {
-  const { pendingNav, t, colors, publishBusy, compact, setHighlightRepo, activeNav } = page.workspace;
+  const { t, colors, publishBusy, compact, setHighlightRepo, activeNav } = page.workspace;
   const { repoConfigured, kitStore, kitInitDraft } = page.kitData;
   const { requestNavSwitch, fleetObsSettled, attentionCount } = page.commands;
   const { isRoleDetailOpen, isSkillDetailOpen, isDeviceDetailOpen } = page.overview;
-  const pendingNavBanner = pendingNav ? (
-    <PendingNavigationBanner {...page} pendingNav={pendingNav} />
-  ) : null;
+  const pendingNavBanner = renderPendingBanner(page);
 
   // Stage A suppresses empty Roles/Skills list below the Welcome Setup Card when no kit data exists.
   // Stage B suppresses empty Roles/Skills list below the Initialize Repository Card.
@@ -57,7 +55,6 @@ export function renderWorkspacePages(page: DashboardPageProps) {
 
   const mainContent = (
     <View style={{ gap: 14 }}>
-      {pendingNavBanner}
 
       {/* Stage A: Welcome Setup Card on roles / skills / devices tabs */}
       {!repoConfigured && activeNav !== "settings" && welcomeSetupCard}
@@ -65,6 +62,7 @@ export function renderWorkspacePages(page: DashboardPageProps) {
       {/* Stage B: Unified Initialize Repository Card on roles / skills; compact banner on devices */}
       {repoConfigured && kitStore.needsInit && (activeNav === "roles" || activeNav === "skills") && (
         <KitInitCard
+          t={t}
           initKind={kitStore.initKind}
           initBusy={kitStore.initBusy}
           initError={kitStore.initError}
@@ -136,4 +134,26 @@ export function renderWorkspacePages(page: DashboardPageProps) {
 
   const fullHeightDetailView = renderDashboardDetail(page);
   return { pendingNavBanner, fullHeightDetailView, mainContent };
+}
+
+function renderPendingBanner(page: DashboardPageProps) {
+  const { activeNav, t, colors, pendingNav } = page.workspace;
+  const { kitStore } = page.kitData;
+  const { isRoleDetailOpen, isSkillDetailOpen } = page.overview;
+  const { flow } = page.kitData.hiddenRestore;
+  const source = flow.ui.source;
+  const inFlow = source && activeNav === "skills" && !isRoleDetailOpen && !isSkillDetailOpen &&
+    flow.ui.expanded[source.skillName] && (
+      !kitStore.kit?.disabledUpstreamSkills?.some((item) => item.name === source.skillName) ||
+      page.kitData.hiddenRestore.skillsExpanded
+    );
+  return pendingNav ? (
+    <PendingNavigationBanner {...page} pendingNav={pendingNav} />
+  ) : source && flow.failed && (!inFlow || flow.ui.offscreen) ? (
+    <InlineBanner
+      tone="danger" colors={colors} message={t("flow.offscreen", { skill: source.skillName })}
+      actions={<ActionButton colors={colors} label={t("flow.review")} size="sm"
+        onPress={() => page.commands.transition.request({ kind: "review" })} />}
+    />
+  ) : null;
 }

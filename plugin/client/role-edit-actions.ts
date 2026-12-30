@@ -18,6 +18,7 @@ import {
 import type { KitPublishController } from "./use-kit-publish.ts";
 
 export function createRoleValidation({
+  missing,
   kit,
   roleForm,
   effectiveRoleId,
@@ -27,6 +28,7 @@ export function createRoleValidation({
   fleetProviderCatalog,
 }: {
   kit: HubKitGetOutput | null;
+  missing: string;
   roleForm: KitProfile;
   effectiveRoleId: string;
   existingRole: KitProfile | null;
@@ -36,6 +38,10 @@ export function createRoleValidation({
 }) {
   function buildValidatedNormalizedRole(): KitProfile | null {
     if (!kit) return null;
+    if (missing) {
+      setFormError(missing);
+      return null;
+    }
     const candidate: Partial<KitProfile> = { ...roleForm, id: effectiveRoleId };
     delete candidate.origin;
     const hiddenIds = (kit.disabledUpstreamProfiles ?? []).map((p) => p.id);
@@ -43,7 +49,11 @@ export function createRoleValidation({
       setFormError(t("validation.role.idHiddenDuplicate", { id: effectiveRoleId }));
       return null;
     }
-    const existingIds = [...kit.profiles.map((p) => p.id), ...hiddenIds];
+    const existingIds = [
+      ...kit.profiles.map((p) => p.id),
+      ...(kit.disabledProfiles ?? []).map((p) => p.id),
+      ...hiddenIds,
+    ];
     const err = validateRoleDraft(candidate, existingIds, existingRole?.id, t);
     if (err) {
       setFormError(err);

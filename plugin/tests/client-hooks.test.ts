@@ -27,6 +27,7 @@ registerHooks({
 const { useManagerRpc } = await import("../client/use-manager-rpc.ts");
 const c = await import("../shared/contracts.ts");
 const pushContracts = await import("../shared/contracts-push.ts");
+const { hubQuotaRpc } = await import("../shared/contracts-quota.ts");
 
 test("UI dispatcher binds all twelve client-facing pure-Hub SDK RPC contracts and rejects server-internal ones", async () => {
   const rpc = useManagerRpc();
@@ -36,7 +37,7 @@ test("UI dispatcher binds all twelve client-facing pure-Hub SDK RPC contracts an
     c.hubHostsAddRpc,
     c.hubHostsRemoveRpc,
     c.hubInspectRpc,
-    c.hubPushRpc,
+    hubQuotaRpc,
     pushContracts.hubPushStartRpc,
     pushContracts.hubPushStatusRpc,
     c.hubKitGetRpc,

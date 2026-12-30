@@ -7,7 +7,16 @@ import { SettingsView } from "./settings-view.tsx";
 import { SkillsView } from "./skills-view.tsx";
 
 export function DashboardRoles(page: DashboardPageProps) {
-  const { fleet, compact, colors, toast, t, setRoleEditor, nextCreateKeyRef, policy } = page.workspace;
+  const {
+    fleet,
+    compact,
+    colors,
+    toast,
+    t,
+    setRoleEditor,
+    nextCreateKeyRef,
+    policy,
+  } = page.workspace;
   const { kitStore, kitProfiles, repoConfigured, hostModels, roleReorder, hiddenRestore, trialSaving } =
     page.kitData;
   const {
@@ -18,8 +27,14 @@ export function DashboardRoles(page: DashboardPageProps) {
     switchTrialLocale,
   } = page.commands;
   const { reloadKitFresh } = page.overview;
+  function createRole(intent: "personal" | "preset") {
+    if (!kitStore.kit) return toast.show(t("nav.loadingKitWait"));
+    setRoleEditor({ open: true, mode: "create", intent, instanceKey: `create_${nextCreateKeyRef.current++}` });
+  }
   return (
     <RolesView
+      t={t}
+      upstreamLocale={page.workspace.upstreamLocale}
       kit={kitStore.kit}
       profiles={kitProfiles}
       loading={
@@ -38,18 +53,10 @@ export function DashboardRoles(page: DashboardPageProps) {
       hiddenRestore={hiddenRestore}
       syncableTargetsCount={syncableTargets.length}
       compact={compact}
+      canvasWidth={page.workspace.canvasWidth}
       colors={colors}
-      onOpenCreateRole={() => {
-        if (!kitStore.kit) {
-          toast.show(t("nav.loadingKitWait"));
-          return;
-        }
-        setRoleEditor({
-          open: true,
-          mode: "create",
-          instanceKey: `create_${nextCreateKeyRef.current++}`,
-        });
-      }}
+      onOpenCreatePreset={() => createRole("preset")}
+      onOpenCreatePersonalAgent={() => createRole("personal")}
       onOpenEditRole={(roleId) => {
         if (!kitStore.kit) {
           toast.show(t("nav.loadingKitWait"));
@@ -71,14 +78,31 @@ export function DashboardRoles(page: DashboardPageProps) {
 }
 
 export function DashboardSkills(page: DashboardPageProps) {
-  const { fleet, compact, colors, toast, t, setSkillEditor, nextCreateKeyRef, policy } = page.workspace;
-  const { kitStore, kitSkillsList, repoConfigured, hostModels, hiddenRestore, trialSaving } =
-    page.kitData;
+  const {
+    fleet,
+    compact,
+    colors,
+    toast,
+    t,
+    setRoleEditor,
+    policy,
+  } = page.workspace;
+  const {
+    kitStore,
+    kitSkillsList,
+    repoConfigured,
+    hostModels,
+    roleReorder,
+    hiddenRestore,
+    trialSaving,
+  } = page.kitData;
   const { syncableTargets, openConnectPrivateRepo, activeTrialLocale, switchTrialLocale } =
     page.commands;
   const { reloadKitFresh } = page.overview;
   return (
     <SkillsView
+      t={t}
+      upstreamLocale={page.workspace.upstreamLocale}
       kit={kitStore.kit}
       skills={kitSkillsList}
       loading={
@@ -91,35 +115,44 @@ export function DashboardSkills(page: DashboardPageProps) {
       isCheckingWritable={kitStore.isCheckingWritable}
       hubSupported={fleet.hubDirectory.supported}
       hostModels={hostModels}
+      fleetCatalog={fleet.fleetCatalog}
+      reorder={roleReorder}
       remoteUpdateNotice={kitStore.remoteUpdateNotice}
       hiddenRestore={hiddenRestore}
       syncableTargetsCount={syncableTargets.length}
       compact={compact}
+      canvasWidth={page.workspace.canvasWidth}
       colors={colors}
       onOpenCreateSkill={() => {
         if (!kitStore.kit) {
           toast.show(t("nav.loadingKitWait"));
           return;
         }
-        setSkillEditor({
-          open: true,
-          originalName: null,
-          instanceKey: `skill_create_${nextCreateKeyRef.current++}`,
-        });
+        page.commands.transition.request({ kind: "skill" });
       }}
       onOpenEditSkill={(skillName) => {
         if (!kitStore.kit) {
           toast.show(t("nav.loadingKitWait"));
           return;
         }
-        setSkillEditor({ open: true, originalName: skillName });
+        page.commands.transition.request({ kind: "skill", name: skillName });
+      }}
+      onOpenEditRole={(roleId, location) => {
+        if (!kitStore.kit) {
+          toast.show(t("nav.loadingKitWait"));
+          return;
+        }
+        setRoleEditor({
+          open: true, mode: "edit", roleId,
+          returnTo: { nav: "skills", ...location, sourceEpoch: page.workspace.sourceEpoch },
+        });
       }}
       onConnectPrivateRepo={openConnectPrivateRepo}
       trialLocale={activeTrialLocale}
       trialLocaleBusy={trialSaving || policy.saving}
       onSwitchTrialLocale={(loc) => void switchTrialLocale(loc)}
       onRetryLoad={() => void kitStore.refreshKit({ manual: true, forceRefresh: true })}
-      onApplyRemoteUpdate={kitStore.applyRemoteUpdate}
+      onApplyRemoteUpdate={() => page.commands.transition.request({ kind: "latest" })}
       onDismissRemoteUpdate={kitStore.dismissRemoteUpdate}
       onReloadKit={reloadKitFresh}
     />
@@ -144,6 +177,8 @@ export function DashboardDevices(page: DashboardPageProps) {
   const { visibleModels, retryableFailedIds } = page.overview;
   return (
     <DevicesView
+      t={page.workspace.t}
+      locale={page.workspace.locale}
       hubSupported={fleet.hubDirectory.supported}
       hubLoaded={fleet.hubLoaded}
       hubLoadError={fleet.hubLoadError}

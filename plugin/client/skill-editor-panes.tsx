@@ -5,7 +5,7 @@ import type { TranslateFn } from "./i18n.ts";
 import { createNewSkillTemplate } from "./kit-model.ts";
 import type { SkillEditorInputs } from "./skill-editor-layout.tsx";
 import type { SkillEditorBodyProps } from "./skill-editor-view.tsx";
-import { SectionHeader } from "./ui-primitives.tsx";
+import { NO_FOCUS_RING_STYLE, SectionHeader } from "./ui-primitives.tsx";
 
 export function SkillNameField(inputs: Pick<SkillEditorInputs, "draft" | "props">) {
   const { t, skillName, setSkillName, setFormError, templateDirty, setSkillMd } = inputs.draft;
@@ -43,6 +43,7 @@ export function SkillNameField(inputs: Pick<SkillEditorInputs, "draft" | "props"
           borderRadius: 10,
           paddingHorizontal: 12,
           paddingVertical: 9,
+          ...NO_FOCUS_RING_STYLE,
         }}
       />
     </View>
@@ -198,6 +199,7 @@ export function SkillSourcePane({
             lineHeight: 20,
             color: colors.foreground,
             minHeight: 380,
+            ...NO_FOCUS_RING_STYLE,
           }}
         />
       </ScrollView>

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { createRequire, registerHooks } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -133,7 +134,7 @@ registerHooks({
           encodeURIComponent(`
    export default {Fragment:'Fragment',createElement:(type,props,...children)=>({type,props:{...(props||{}),children:children.length<=1?children[0]:children}})};
    export const Fragment='Fragment';
-   export function useState(init){globalThis.__uiHook.hooks.push('useState');const idx=globalThis.__uiHook.cursor++;if(!(idx in globalThis.__uiHook.states))globalThis.__uiHook.states[idx]=typeof init==='function'?init():init;return [globalThis.__uiHook.states[idx],v=>{globalThis.__uiHook.states[idx]=typeof v==='function'?v(globalThis.__uiHook.states[idx]):v;}];}
+   export function useState(init){globalThis.__uiHook.hooks.push('useState');const idx=globalThis.__uiHook.cursor++;const slots=globalThis.__uiHook.states;if(!(idx in slots))slots[idx]=typeof init==='function'?init():init;return [slots[idx],v=>{slots[idx]=typeof v==='function'?v(slots[idx]):v;}];}
    export function useRef(init){globalThis.__uiHook.hooks.push('useRef');const idx=globalThis.__uiHook.cursor++;if(!(idx in globalThis.__uiHook.states))globalThis.__uiHook.states[idx]={current:init};return globalThis.__uiHook.states[idx];}
    export function useEffect(fn){globalThis.__uiHook.hooks.push('useEffect');if(typeof fn==='function')globalThis.__uiHook.effects.push(fn);}
    export function useMemo(fn){globalThis.__uiHook.hooks.push('useMemo');return fn();}
@@ -166,6 +167,8 @@ registerHooks({
         url:
           'data:text/javascript,' +
           encodeURIComponent(`
+   export function useWorkspaceLayout(id){return globalThis.__uiHook.workspaceLayout?.(id);}
+   export function useComposers(){return globalThis.__uiHook.composers;}
    export function useSettings(){return globalThis.__uiHook.settings();}
    export function useRpc(c){return input=>globalThis.__uiHook.rpc(c,input);}
    export function defineTranslations(definition){
@@ -218,6 +221,8 @@ const toasts: Array<[string, string]> = [];
 const copiedTexts: string[] = [];
 
 const uiHook = {
+  composers: [] as unknown[],
+  workspaceLayout: undefined as undefined | ((id: string) => { open(input: unknown): unknown }),
   locale: 'zh-CN',
   resolveTranslation: (messages: any, key: string, options: any, locale?: string) =>
     resolveFromResources(messages?.resources ?? {}, key, options, locale),
@@ -302,6 +307,368 @@ function findHubSlot(): number {
   assert.ok(idx >= 0, 'expected hubDirectory state slot');
   return idx;
 }
+
+
+function routeFixture() {
+  const profiles = [
+    { id: 'coder', name: 'Builder', provider: 'codex', model: 'gpt-5', modeId: 'auto-review', thinkingOptionId: 'high' },
+    { id: 'review', name: 'Auditor', provider: 'antigravity', model: 'gemini-pro', thinkingOptionId: 'medium' },
+    { id: 'backup', name: 'Alternative', provider: 'gemini', model: 'gemini-lab' },
+    { id: 'unsupported', name: 'Excluded', provider: 'acp', model: 'gpt-auto' },
+    { id: 'not an id', name: 'Invalid', provider: 'codex', model: 'gpt-5' },
+  ];
+  const roles = {
+    coordinator: ['review'], triage: ['review'], explorer: ['review'], redteam: ['coder'],
+    worker: ['coder', 'review'], reviewer: ['review', 'coder'],
+  };
+  return makeSampleKit({
+    profiles, roleRoutes: { version: 1, roles }, roleRoutesOverridden: true,
+    effectiveRevision: 'a'.repeat(40) + '+' + 'e'.repeat(40),
+  });
+}
+
+test('Dispatch priorities preserve ordered references through conflicts, commit only a delta and reset via null', async () => {
+  const kit = routeFixture();
+  const original = structuredClone(kit);
+  const payloads: Record<string, unknown>[] = [];
+  let conflict = true;
+  let remoteChanged = false;
+  let ctrl: ReturnType<typeof useRoleReorderController>;
+  function Harness() {
+    ctrl = useRoleReorderController({
+      kit, writable: kit.writable, hostModels: [], remoteChanged,
+      rpc: (command, data) => uiHook.rpc(command, data),
+      onPublishBusyChange: () => {}, onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    return null;
+  }
+  rpcHandler = (name, data) => {
+    assert.equal(name, 'paseoshared.hub.kit.publish');
+    payloads.push(data);
+    return conflict ? { ok: false, code: 'CONFLICT', message: 'Changed' } : {
+      ok: true, previousRevision: kit.baseRevision, newRevision: 'b'.repeat(40), kit,
+      hubSource: { repository: kit.repository, branch: kit.branch, sourceRevision: kit.effectiveRevision },
+    };
+  };
+  states = [];
+  expectedHookOrder = null;
+  try {
+    const redraw = () => render(Harness);
+    redraw();
+    expectedHookOrder = [...hookOrderLog];
+    assert.equal(ctrl!.active, false);
+    assert.equal(ctrl!.dirty, false);
+    ctrl!.priority.change({ type: 'move', id: 'review', delta: -1 });
+    redraw();
+    assert.equal(ctrl!.active, true);
+    ctrl!.priority.change({ type: 'add', id: 'backup' });
+    redraw();
+    ctrl!.priority.change({ type: 'add', id: 'backup' });
+    ctrl!.priority.change({ type: 'add', id: 'unsupported' });
+    ctrl!.priority.change({ type: 'add', id: 'missing' });
+    redraw();
+    assert.deepEqual(ctrl!.priority.draft?.routes.roles.worker, ['review', 'coder', 'backup']);
+    assert.equal(ctrl!.dirty, true);
+    assert.deepEqual(kit, original);
+    await ctrl!.save(false);
+    redraw();
+    assert.equal(ctrl!.publish.state.gitError?.code, 'CONFLICT');
+    assert.equal(ctrl!.dirty, true);
+    ctrl!.publish.reset();
+    redraw();
+    assert.deepEqual(ctrl!.priority.draft?.routes.roles.worker, ['review', 'coder', 'backup']);
+    const delta = payloads[0];
+    assert.equal(delta.roleRoutesBaseRevision, original.effectiveRevision);
+    assert.equal(delta.profileOrder, undefined);
+    assert.equal(delta.profiles, undefined);
+    assert.equal(delta.upsertedProfiles, undefined);
+    assert.deepEqual(delta.roleRoutes, { version: 1, roles: { ...original.roleRoutes.roles, worker: ['review', 'coder', 'backup'] } });
+    kit.effectiveRevision = 'c'.repeat(40);
+    redraw();
+    await ctrl!.save(false);
+    kit.effectiveRevision = original.effectiveRevision;
+    remoteChanged = true;
+    redraw();
+    await ctrl!.save(false);
+    remoteChanged = false;
+    kit.stale = true;
+    redraw();
+    await ctrl!.save(false);
+    kit.stale = false;
+    kit.writable = false;
+    redraw();
+    await ctrl!.save(false);
+    assert.equal(payloads.length, 1);
+    kit.writable = true;
+    redraw();
+    ctrl!.priority.change({ type: 'select', role: 'triage' });
+    redraw();
+    ctrl!.priority.change({ type: 'remove', id: 'review' });
+    redraw();
+    assert.deepEqual(ctrl!.priority.draft?.routes.roles.triage, ['review']);
+    ctrl!.priority.change({ type: 'reset' });
+    redraw();
+    conflict = false;
+    await ctrl!.save(false);
+    redraw();
+    assert.equal(ctrl!.active, false);
+    assert.equal(payloads[1].roleRoutes, null);
+    assert.equal(payloads[1].roleRoutesBaseRevision, original.effectiveRevision);
+  } finally {
+    rpcHandler = null;
+    states = [];
+    expectedHookOrder = null;
+  }
+});
+
+test('Workflow dispatch priorities offer only eligible IDs, support node navigation, repair broken references, and respect read-only state', async () => {
+  const { SkillWorkflowCard } = await import('../client/skill-workflow-card.tsx');
+  const kit = routeFixture();
+  const routes = kit.roleRoutes;
+  let compact = false;
+  let edited = '';
+  let selectedStageId = 'build';
+  const previous = uiHook.locale;
+  const wf = {
+    version: 1 as const,
+    skill: 'paseo-engineering',
+    roles: [
+      { id: 'worker', writable: true, name: { en: 'Isolated Worker', 'zh-CN': '隔离执行员' }, summary: 'Builds' },
+      { id: 'triage', writable: false, name: { en: 'Essence Triage', 'zh-CN': '本质分流官' }, summary: 'Triages' },
+    ],
+    modes: [
+      {
+        id: 'gear-1',
+        name: 'Gear 1',
+        stages: [
+          { id: 'triage', name: { en: 'Root Triage', 'zh-CN': '本质分流' }, role: 'triage' },
+          { id: 'build', name: { en: 'Build', 'zh-CN': '隔离实现' }, role: 'worker' },
+        ],
+      },
+    ],
+  };
+  function RolesOnlyHarness() {
+    const reorder = useRoleReorderController({
+      kit, writable: kit.writable, hostModels: [], rpc: uiHook.rpc,
+      onPublishBusyChange: () => {}, onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    return RolesView({
+      ...useFleetTranslation(),
+      kit, writable: kit.writable, profiles: kit.profiles, loading: false, revalidating: false,
+      loadError: null, isCheckingWritable: false, hubSupported: true, hostModels: [],
+      fleetCatalog: makeSampleFleetCatalog(), remoteUpdateNotice: null, syncableTargetsCount: 2,
+      reorder, compact, colors: FALLBACK_COLORS, onOpenCreatePreset: () => {}, onOpenCreatePersonalAgent: () => {},
+      onOpenEditRole: (id) => { edited = id; }, onDuplicateRole: () => {}, onRetryLoad: () => {},
+      onApplyRemoteUpdate: () => {}, onDismissRemoteUpdate: () => {}, onReloadKit: async () => true,
+    });
+  }
+  function WorkflowHarness() {
+    const locale = uiHook.locale === 'zh-CN' ? 'zh-CN' : 'en';
+    const reorder = useRoleReorderController({
+      kit, writable: kit.writable, hostModels: [], rpc: uiHook.rpc,
+      onPublishBusyChange: () => {}, onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    const { flow } = useHiddenUpstreamController({
+      onRequestLatest: unexpectedWorkflowConflict,
+      kit, priority: reorder.priority, writable: kit.writable, hostModels: [], rpc: uiHook.rpc,
+      onPublishBusyChange: () => {}, onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} }, t: createStaticTranslator(locale),
+    });
+    return SkillWorkflowCard({
+      flow,
+      skillName: 'paseo-engineering',
+      workflow: wf,
+      skillEnabled: true,
+      kit,
+      reorder,
+      fleetCatalog: makeSampleFleetCatalog(),
+      hostModels: [],
+      writable: kit.writable,
+      busy: false,
+      syncableTargetsCount: 2,
+      selectedStageId,
+      onSelectStage: (id) => { selectedStageId = id; },
+      onSelectDuty: (duty) => reorder.priority.selectRole(duty),
+      onOpenEditRole: (id) => { edited = id; },
+      locale,
+      compact,
+      colors: FALLBACK_COLORS,
+      t: createStaticTranslator(locale),
+    });
+  }
+  states = [];
+  expectedHookOrder = null;
+  uiHook.locale = 'en';
+  try {
+    // RolesView never renders skill-internal candidate panels even when roleRoutes is present!
+    assert.doesNotMatch(textOf(render(RolesOnlyHarness)), /Add Candidate/);
+    assert.match(textOf(render(RolesOnlyHarness)), /Builder.*Codex · gpt-5/);
+
+    states = [];
+    expectedHookOrder = null;
+    const button = (name: string) => {
+      const item = collect(render(WorkflowHarness), (el) => el.type === 'Pressable' && el.props.accessibilityLabel === name);
+      assert.equal(item.length, 1, 'Expected a unique button for ' + name);
+      return item[0].props;
+    };
+    const press = (name: string) => {
+      const item = button(name);
+      assert.ok(!item.disabled, name);
+      item.onPress();
+    };
+    kit.roleRoutes = routes;
+    const initial = textOf(render(WorkflowHarness));
+    expectedHookOrder = [...hookOrderLog];
+    assert.deepEqual(kit.roleRoutes.roles.worker, ['coder', 'review']);
+    assert.match(initial, /Model priority \(Isolated Worker\)/);
+    assert.match(initial, /gpt-5/);
+    assert.doesNotMatch(initial, /[\u4e00-\u9fff]/);
+    assert.ok(button('Move up coder').disabled);
+    // Inline add reuses only selectable existing profiles not already in this duty.
+    press('+ Add Candidate');
+    const [picker] = collect(render(WorkflowHarness), (el) => el.type === FormSelectRow);
+    assert.deepEqual(picker.props.options.map((option: {value: string}) => option.value), ['backup']);
+    picker.props.onSelect('backup');
+    assert.match(textOf(render(WorkflowHarness)), /gemini-lab/);
+    press('Move up backup');
+    const panel = collect(render(WorkflowHarness), (el) => el.props?.testID === 'workflow-inspector-candidates')[0];
+    assert.ok(textOf(panel).indexOf('gemini-lab') < textOf(panel).indexOf('gemini-pro'));
+    press('Remove backup from this priority list');
+    // Click triage node on flowchart -> switches inspector to Essence Triage (1 candidate, remove disabled)
+    const triageNode = collect(render(WorkflowHarness), (el) => el.props?.testID === 'workflow-stage-node-triage')[0];
+    triageNode.props.onPress();
+    assert.ok(button('Remove review from this priority list').disabled);
+    compact = true;
+    uiHook.locale = 'zh-CN';
+    const buildNode = collect(render(WorkflowHarness), (el) => el.props?.testID === 'workflow-stage-node-build')[0];
+    buildNode.props.onPress();
+    press('上移角色 review');
+    assert.ok(!button('保存').disabled);
+    press('放弃修改');
+    uiHook.locale = 'en';
+    press('Change model for candidate #1');
+    assert.equal(collect(render(WorkflowHarness), (el) => el.type === ModelConfigForm).length, 1);
+    press('Cancel');
+    press('Edit role coder');
+    assert.equal(edited, 'coder');
+    // A new upstream skill may reference a profile hidden in the overlay before this editor existed.
+    kit.roleRoutesOverridden = false;
+    kit.roleRoutes = { ...routes, roles: { ...routes.roles, worker: ['hidden', 'coder', 'review'] } };
+    assert.match(textOf(render(WorkflowHarness)), /Missing or ineligible configuration \(hidden\)/);
+    press('Remove hidden from this priority list');
+    assert.doesNotMatch(textOf(render(WorkflowHarness)), /Missing or ineligible configuration/);
+    assert.ok(!button('Save').disabled);
+    press('Discard');
+    kit.roleRoutes = routes;
+    kit.roleRoutesOverridden = true;
+    uiHook.locale = 'zh-CN';
+    kit.writable = false;
+    assert.ok(button('上移角色 review').disabled);
+    assert.ok(button('+ 添加备选模型').disabled);
+  } finally {
+    uiHook.locale = previous;
+    states = [];
+    expectedHookOrder = null;
+  }
+});
+
+test('Dispatch priorities protect referenced shared profiles against deletion while allowing removal of other profiles', () => {
+  const kit = routeFixture();
+  const previous = uiHook.locale;
+  uiHook.locale = 'en';
+  function edit(roleId: string) {
+    states = [];
+    expectedHookOrder = null;
+    return textOf(render(RoleEditBody, {
+      open: true, kit, roleId, writable: true, isCheckingWritable: false, hostModels: [],
+      fleetCatalog: makeSampleFleetCatalog(), rpc: uiHook.rpc, compact: true, colors: FALLBACK_COLORS,
+      closeHandlerRef: { current: null }, onClose: () => {}, onPublishBusyChange: () => {},
+      onGitPublished: () => {}, onPushHost: async () => ({ ok: true, message: 'ok' }),
+      onClearHostRoleOverride: () => {}, onReloadKit: async () => true,
+      toast: { show: () => {}, error: () => {} },
+    }));
+  }
+  try {
+    assert.match(edit('review'), /Remove this configuration from dispatch priorities first/);
+    assert.doesNotMatch(edit('backup'), /Remove this configuration from dispatch priorities first/);
+  } finally {
+    uiHook.locale = previous;
+    states = [];
+    expectedHookOrder = null;
+  }
+});
+
+test('Dispatch priorities sync once to eligible hosts and lock changes during publish', async () => {
+  const kit = routeFixture();
+  kit.roleRoutesOverridden = false;
+  const hosts = [
+    { serverId: 'active', label: 'Online', online: true },
+    { serverId: 'paused', label: 'Paused', online: true, paused: true },
+    { serverId: 'excluded', label: 'Excluded', online: true, excluded: true },
+    { serverId: 'offline', label: 'Offline', online: false },
+  ].map(makeHostModel);
+  let ctrl: ReturnType<typeof useRoleReorderController>;
+  const pushed: string[] = [];
+  let writes = 0;
+  const gate = Promise.withResolvers<void>();
+  rpcHandler = async () => {
+    writes++;
+    await gate.promise;
+    return {
+      ok: true, previousRevision: kit.baseRevision, newRevision: 'b'.repeat(40), kit,
+      hubSource: { repository: kit.repository, branch: kit.branch, sourceRevision: kit.effectiveRevision },
+    };
+  };
+  function Harness() {
+    ctrl = useRoleReorderController({
+      kit, writable: true, hostModels: hosts, rpc: uiHook.rpc,
+      onPublishBusyChange: () => {}, onGitPublished: () => {},
+      onPushHost: async (id) => {
+        pushed.push(id);
+        return { ok: true, message: 'ok' };
+      },
+      toast: { show: () => {}, error: () => {} },
+    });
+    return null;
+  }
+  expectedHookOrder = null;
+  states = [];
+  try {
+    render(Harness);
+    ctrl!.priority.change({ type: 'reset' });
+    render(Harness);
+    assert.equal(ctrl!.dirty, false);
+    ctrl!.priority.change({ type: 'add', id: 'backup' });
+    render(Harness);
+    const pending = ctrl!.save(true);
+    render(Harness);
+    assert.equal(ctrl!.publish.isRunning, true);
+    ctrl!.priority.change({ type: 'remove', id: 'backup' });
+    ctrl!.cancel();
+    await ctrl!.save(true);
+    render(Harness);
+    assert.deepEqual(ctrl!.priority.draft?.routes.roles.worker, ['coder', 'review', 'backup']);
+    assert.deepEqual(pushed, []);
+    gate.resolve();
+    await pending;
+    render(Harness);
+    assert.deepEqual(pushed, ['active']);
+    assert.equal(writes, 1);
+    assert.equal(ctrl!.active, false);
+  } finally {
+    gate.resolve();
+    rpcHandler = null;
+    states = [];
+    expectedHookOrder = null;
+  }
+});
 
 function makeSampleKit(overrides: Partial<any> = {}): any {
   const rev = overrides.baseRevision ?? 'a'.repeat(40);
@@ -848,6 +1215,7 @@ test('FormSelectRow auto-shows search & smart family pills for >10 options and s
   // Search for a non-existent custom model -> 1-tap escape hatch appears!
   const searchInput = collect(tree, (el) => el.type === 'TextInput')[0];
   assert.ok(searchInput);
+  assertNoInputOutlines(tree);
   searchInput.props.onChangeText('my-next-model');
   tree = render(FormSelectRow, {
     label: '模型',
@@ -986,6 +1354,7 @@ test('RoleEditBody create mode auto-generates valid ID from pure Chinese name, h
   // Enter pure Chinese role name
   const nameInput = collect(tree, (el) => el.type === 'TextInput' && /资深架构师/.test(el.props.placeholder ?? ''))[0];
   assert.ok(nameInput);
+  assertNoInputOutlines(tree);
   nameInput.props.onChangeText('资深架构师');
   tree = render(RoleEditBody, baseProps);
 
@@ -1367,6 +1736,7 @@ test('SkillsView shows truthful 待同步 when host is versionBehind despite ski
 
   let openedSkill: string | null = null;
   const listTree = render(SkillsView, {
+    ...useFleetTranslation(),
     kit,
     skills: kit.skills,
     loading: false,
@@ -1465,6 +1835,7 @@ test('SkillsView shows truthful 待同步 when host is versionBehind despite ski
   const narrowTree = render(SkillEditorBody, { ...editorProps, canvasWidth: 700 });
   assert.doesNotMatch(textOf(narrowTree), /分屏/);
 
+  assertNoInputOutlines(tree);
   const mdInput = collect(tree, (el) => el.type === 'TextInput' && el.props.multiline)[0];
   mdInput.props.onChangeText('---\nname: paseo-auto-dev\n---\n\n# Updated Skill\n');
   tree = render(SkillEditorBody, editorProps);
@@ -1646,6 +2017,7 @@ test('SettingsView uses unified HairlineList (zero legacy SettingsCard), hides p
   // Editing interval reveals conditional save bar, reverting hides it, editing again saves!
   const intervalInput = collect(tree, (el) => el.type === 'TextInput' && el.props.accessibilityLabel === '检查间隔（分钟）')[0];
   assert.ok(intervalInput);
+  assertNoInputOutlines(tree);
   intervalInput.props.onChangeText('30');
   tree = render(SettingsView, baseProps);
   assert.match(textOf(tree), /有未保存的策略更改/);
@@ -2640,6 +3012,7 @@ test('DevicesView exposes 1-click 复制配对命令 and batch outcome anchorNee
   anchorHost.isConfirmedSynced = false;
 
   const tree = render(DevicesView, {
+    ...useFleetTranslation(),
     hubSupported: true,
     hubLoaded: true,
     hubLoadError: null,
@@ -2697,6 +3070,7 @@ test('DevicesView exposes 1-click 复制配对命令 and batch outcome anchorNee
     onToggleExclude: () => {},
   });
 
+  assertNoInputOutlines(tree);
   const copyBtn = collect(tree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === '复制配对命令')[0];
   assert.ok(copyBtn);
   copyBtn.props.onPress();
@@ -3275,6 +3649,7 @@ test('Phase 4B (i18n): Switching locale to "en" translates ALL client views with
     expectedHookOrder = null;
     const rolesTxt = textOf(
       render(RolesView, {
+        ...useFleetTranslation(),
         kit: enKit,
         profiles: enKit.profiles,
         loading: false,
@@ -3299,7 +3674,7 @@ test('Phase 4B (i18n): Switching locale to "en" translates ALL client views with
         },
         compact: false,
         colors: FALLBACK_COLORS,
-        onOpenCreateRole: () => {},
+        onOpenCreatePreset: () => {}, onOpenCreatePersonalAgent: () => {},
         onOpenEditRole: () => {},
         onDuplicateRole: () => {},
         onRetryLoad: () => {},
@@ -3319,6 +3694,7 @@ test('Phase 4B (i18n): Switching locale to "en" translates ALL client views with
     expectedHookOrder = null;
     const skillsTxt = textOf(
       render(SkillsView, {
+        ...useFleetTranslation(),
         kit: enKit,
         skills: enKit.skills,
         loading: false,
@@ -3348,6 +3724,7 @@ test('Phase 4B (i18n): Switching locale to "en" translates ALL client views with
     expectedHookOrder = null;
     const devicesTxt = textOf(
       render(DevicesView, {
+        ...useFleetTranslation(),
         hubSupported: true,
         hubLoaded: true,
         hubLoadError: null,
@@ -3575,6 +3952,7 @@ test('Phase 4B (Stage A & Trial): Welcome Setup Card suppresses empty lists, 1-c
     states = [];
     expectedHookOrder = null;
     const rolesTrial = render(RolesView, {
+      ...useFleetTranslation(),
       kit: trialKit,
       profiles: trialKit.profiles,
       loading: false,
@@ -3599,7 +3977,7 @@ test('Phase 4B (Stage A & Trial): Welcome Setup Card suppresses empty lists, 1-c
       },
       compact: false,
       colors: FALLBACK_COLORS,
-      onOpenCreateRole: () => {},
+      onOpenCreatePreset: () => {}, onOpenCreatePersonalAgent: () => {},
       onOpenEditRole: () => {},
       onDuplicateRole: () => {},
       onConnectPrivateRepo: () => {
@@ -3622,6 +4000,7 @@ test('Phase 4B (Stage A & Trial): Welcome Setup Card suppresses empty lists, 1-c
     states = [];
     expectedHookOrder = null;
     const skillsTrial = render(SkillsView, {
+      ...useFleetTranslation(),
       kit: trialKit,
       skills: trialKit.skills,
       loading: false,
@@ -3692,6 +4071,7 @@ test('Phase 4B (Stage B KitInitCard): 3 presets default to paseo_engineering and
     function InitHarness() {
       const draft = useKitInitDraft('en');
       return KitInitCard({
+        ...useFleetTranslation(),
         initKind: 'empty_repo',
         initBusy: false,
         initError: currentInitError,
@@ -3800,6 +4180,7 @@ test('Phase 4B (Provenance & Hidden Upstream): Suppresses tags in standalone mod
     const standaloneKit = makeSampleKit();
     const standaloneTxt = textOf(
       render(RolesView, {
+        ...useFleetTranslation(),
         kit: standaloneKit,
         profiles: standaloneKit.profiles,
         loading: false,
@@ -3824,7 +4205,7 @@ test('Phase 4B (Provenance & Hidden Upstream): Suppresses tags in standalone mod
         },
         compact: false,
         colors: FALLBACK_COLORS,
-        onOpenCreateRole: () => {},
+        onOpenCreatePreset: () => {}, onOpenCreatePersonalAgent: () => {},
         onOpenEditRole: () => {},
         onDuplicateRole: () => {},
         onRetryLoad: () => {},
@@ -3868,6 +4249,7 @@ test('Phase 4B (Provenance & Hidden Upstream): Suppresses tags in standalone mod
 
     function RolesHiddenHarness() {
       const hiddenRestore = useHiddenUpstreamController({
+        onRequestLatest: unexpectedWorkflowConflict,
         kit: layeredKit,
         writable: true,
         hostModels: [],
@@ -3879,6 +4261,7 @@ test('Phase 4B (Provenance & Hidden Upstream): Suppresses tags in standalone mod
         t: createStaticTranslator('en'),
       });
       return RolesView({
+        ...useFleetTranslation(),
         kit: layeredKit,
         profiles: layeredKit.profiles,
         loading: false,
@@ -3905,7 +4288,7 @@ test('Phase 4B (Provenance & Hidden Upstream): Suppresses tags in standalone mod
         syncableTargetsCount: 0,
         compact: false,
         colors: FALLBACK_COLORS,
-        onOpenCreateRole: () => {},
+        onOpenCreatePreset: () => {}, onOpenCreatePersonalAgent: () => {},
         onOpenEditRole: () => {},
         onDuplicateRole: () => {},
         onRetryLoad: () => {},
@@ -4934,6 +5317,7 @@ test('QA Suspect #3 (Full English Mode CJK Leak & Error Localization): PublishPr
     expectedHookOrder = null;
     const hostRowTxt = textOf(
       render(HostRow, {
+        ...useFleetTranslation(),
         model: hubSelfWithAnchorErr,
         index: 0,
         compact: false,
@@ -5001,23 +5385,40 @@ test('QA Suspect #3 (Full English Mode CJK Leak & Error Localization): PublishPr
     expectedHookOrder = null;
     const fleetToasts: string[] = [];
     let pushShouldThrow = false;
-    rpcHandler = (name) => {
-      if (name === 'paseoshared.hub.push') {
+    rpcHandler = (name, data) => {
+      if (name === 'paseoshared.hub.push.start') {
         if (pushShouldThrow) {
           throw new Error('远端目标设备 Python 不可用，请先安装 Python 3。');
         }
         return {
-          status: 'applied',
-          observation: {
-            serverId: 'srv_hub_en',
-            installedDigest: 'd1',
+          jobId: 'job_en_1',
+          targetServerId: data.targetServerId,
+          status: 'running',
+          startedAt: '2026-12-05T10:05:00Z',
+        };
+      }
+      if (name === 'paseoshared.hub.push.status') {
+        return {
+          found: true,
+          jobId: data.jobId,
+          targetServerId: data.targetServerId,
+          status: 'succeeded',
+          updatedAt: '2026-12-05T10:05:01Z',
+          result: {
             sourceRevision: rev,
-            targetRevision: rev,
-            lastSyncAt: '2026-12-05T10:05:00Z',
-            lastStatus: 'applied',
-            syncMode: 'hub_push',
+            appliedOverrides: {},
+            inspection: null,
+            hubSource: null,
+            observation: {
+              serverId: 'srv_hub_en',
+              installedDigest: 'd1',
+              sourceRevision: rev,
+              targetRevision: rev,
+              lastSyncAt: '2026-12-05T10:05:00Z',
+              status: 'applied',
+              syncMode: 'hub_push',
+            },
           },
-          blockers: [],
         };
       }
       return {};
@@ -5104,6 +5505,7 @@ test('QA Suspect #3 (Full English Mode CJK Leak & Error Localization): PublishPr
     expectedHookOrder = null;
     const devicesEnTxt = textOf(
       render(DevicesView, {
+        ...useFleetTranslation(),
         hubSupported: true,
         hubLoaded: true,
         hubLoadError: null,
@@ -5162,6 +5564,7 @@ test('QA Suspect #3 (Full English Mode CJK Leak & Error Localization): PublishPr
     expectedHookOrder = null;
     const modalEnTxt = textOf(
       render(AnchorPromptModal, {
+        ...useFleetTranslation(),
         anchorPrompt: { serverId: 'srv_hub_en', hostLabel: 'hub-self-box' },
         busy: false,
         onConfirm: () => {},
@@ -5533,6 +5936,7 @@ test('Wave 2 P0-1: Read-Only Trial saves locale, exposes 1-click English/zh-CN t
     states = [];
     expectedHookOrder = null;
     const rolesTrial = render(RolesView, {
+      ...useFleetTranslation(),
       kit: trialKit,
       profiles: trialKit.profiles,
       loading: false,
@@ -5561,7 +5965,7 @@ test('Wave 2 P0-1: Read-Only Trial saves locale, exposes 1-click English/zh-CN t
       onSwitchTrialLocale: (loc: string) => {
         switchedLocale = loc;
       },
-      onOpenCreateRole: () => {},
+      onOpenCreatePreset: () => {}, onOpenCreatePersonalAgent: () => {},
       onOpenEditRole: () => {},
       onDuplicateRole: () => {},
       onConnectPrivateRepo: () => {},
@@ -5869,6 +6273,7 @@ test('Wave 2 P0-4 & P2-3: Restoring last hidden upstream item keeps PublishProgr
     let latestHiddenCtrl: any = null;
     function RestoreLastHarness() {
       latestHiddenCtrl = useHiddenUpstreamController({
+        onRequestLatest: unexpectedWorkflowConflict,
         kit: activeKit,
         writable: true,
         hostModels: [onlineHost],
@@ -5882,6 +6287,7 @@ test('Wave 2 P0-4 & P2-3: Restoring last hidden upstream item keeps PublishProgr
         t: createStaticTranslator('en'),
       });
       return RolesView({
+        ...useFleetTranslation(),
         kit: activeKit,
         profiles: activeKit.profiles,
         loading: false,
@@ -5907,7 +6313,7 @@ test('Wave 2 P0-4 & P2-3: Restoring last hidden upstream item keeps PublishProgr
         syncableTargetsCount: 1,
         compact: false,
         colors: FALLBACK_COLORS,
-        onOpenCreateRole: () => {},
+        onOpenCreatePreset: () => {}, onOpenCreatePersonalAgent: () => {},
         onOpenEditRole: () => {},
         onDuplicateRole: () => {},
         onRetryLoad: () => {},
@@ -5929,6 +6335,7 @@ test('Wave 2 P0-4 & P2-3: Restoring last hidden upstream item keeps PublishProgr
 
     // SkillsView must NOT show role's PublishProgressPanel
     const skillsTree = render(SkillsView, {
+      ...useFleetTranslation(),
       kit: activeKit,
       skills: activeKit.skills,
       loading: false,
@@ -5994,6 +6401,7 @@ test('Wave 2 P0-4 & P2-3: Restoring last hidden upstream item keeps PublishProgr
     assert.equal(activeKit.disabledUpstreamSkills.length, 0);
     assert.equal(latestHiddenCtrl.activeKind, 'skill');
     const skillsAfterLastRestore = render(SkillsView, {
+      ...useFleetTranslation(),
       kit: activeKit,
       skills: activeKit.skills,
       loading: false,
@@ -6198,30 +6606,48 @@ test('Wave 2 P1-2, P1-3 & P1-4: Bounded parallel E2EE push (concurrency=4), sing
           hubSource: { repository: TEST_REPO, branch: 'main', sourceRevision: 'd'.repeat(40), fetchedAt: '2026-12-06T02:00:00Z', error: null },
         };
       }
-      if (name === 'paseoshared.hub.push') {
+      if (name === 'paseoshared.hub.push.start') {
+        return {
+          jobId: `job_${data.targetServerId}`,
+          targetServerId: data.targetServerId,
+          status: 'running',
+          startedAt: '2026-12-06T02:00:00Z',
+        };
+      }
+      if (name === 'paseoshared.hub.push.status') {
         batchInFlight++;
         batchPeak = Math.max(batchPeak, batchInFlight);
         await new Promise((r) => setTimeout(r, data.targetServerId === 'b1' ? 30 : 12));
         batchInFlight--;
         const failed = data.targetServerId === 'b2' || data.targetServerId === 'b5';
         return {
-          observation: {
-            serverId: data.targetServerId,
-            status: failed ? 'failed' : 'applied',
-            lastError: failed ? 'dial tcp timeout' : null,
+          found: true,
+          jobId: data.jobId,
+          targetServerId: data.targetServerId,
+          status: 'succeeded',
+          updatedAt: '2026-12-06T02:00:01Z',
+          result: {
             sourceRevision: 'd'.repeat(40),
-            targetRevision: 'd'.repeat(40),
-            lastSyncAt: '2026-12-06T02:00:00Z',
-          },
-          inspection: {
-            inspectedAt: '2026-12-06T02:00:00Z',
-            skillMounted: true,
-            mcpEnabled: true,
-            roleStatuses: [],
-            detectedOverrides: {},
-            autoMatchedOverrides: {},
-            blockers: [],
-            catalog: {},
+            appliedOverrides: {},
+            hubSource: null,
+            observation: {
+              serverId: data.targetServerId,
+              status: failed ? 'failed' : 'applied',
+              lastError: failed ? 'dial tcp timeout' : null,
+              sourceRevision: 'd'.repeat(40),
+              targetRevision: 'd'.repeat(40),
+              lastSyncAt: '2026-12-06T02:00:00Z',
+            },
+            inspection: {
+              inspectedAt: '2026-12-06T02:00:00Z',
+              skillMounted: true,
+              mcpEnabled: true,
+              roleStatuses: [],
+              detectedOverrides: {},
+              autoMatchedOverrides: {},
+              blockers: [],
+              catalog: {},
+            },
           },
         };
       }
@@ -6726,6 +7152,7 @@ test('UX Information Density: HostRow hides composite SHA, keeps healthy rows qu
   states = [];
   expectedHookOrder = null;
   const okTree = render(HostRow, {
+    ...useFleetTranslation(),
     model: healthyDefaultVm,
     index: 0,
     compact: false,
@@ -6777,6 +7204,7 @@ test('UX Information Density: HostRow hides composite SHA, keeps healthy rows qu
   });
   const adaptedTxt = textOf(
     render(HostRow, {
+      ...useFleetTranslation(),
       model: adaptedVm,
       index: 1,
       compact: false,
@@ -6816,6 +7244,7 @@ test('UX Information Density: HostRow hides composite SHA, keeps healthy rows qu
   });
   const offlineTxt = textOf(
     render(HostRow, {
+      ...useFleetTranslation(),
       model: offlineFailedVm,
       index: 2,
       compact: false,
@@ -6855,7 +7284,7 @@ test('Background Sync Non-Blocking Navigation: single-device push and batch sync
       save: async () => true,
       reload: async () => {},
     };
-    rpcHandler = (name: string) => {
+    rpcHandler = (name: string, data: Record<string, unknown>) => {
       if (name === 'paseoshared.hub.hosts.list') {
         return {
           supported: true,
@@ -6925,10 +7354,31 @@ test('Background Sync Non-Blocking Navigation: single-device push and batch sync
           skills: [{ name: 'paseo-engineering', skillMd: '# Eng\n', companionFiles: [] }],
         };
       }
-      if (name === 'paseoshared.hub.push') {
+      if (name === 'paseoshared.hub.push.start') {
+        return {
+          jobId: 'job_bg_1',
+          targetServerId: data.targetServerId,
+          status: 'running',
+          startedAt: '2026-12-06T12:00:00Z',
+        };
+      }
+      if (name === 'paseoshared.hub.push.status') {
         return new Promise((resolve) => {
           resolvePush1 = resolve;
-        });
+        }).then((res) => ({
+          found: true,
+          jobId: data.jobId,
+          targetServerId: data.targetServerId,
+          status: 'succeeded',
+          updatedAt: '2026-12-06T12:00:01Z',
+          result: {
+            sourceRevision: revNew,
+            appliedOverrides: {},
+            inspection: null,
+            hubSource: null,
+            ...(res && typeof res === 'object' ? res : {}),
+          },
+        }));
       }
       return {};
     };
@@ -7192,6 +7642,8 @@ test('plugin stable-release update notifier: zero sidebar noise, rail pill & mob
     let railTree = render(
       WorkspaceNavRail,
       {
+        ...useFleetTranslation(),
+        ...useFleetTranslation(),
         activeNav: 'roles',
         navItems,
         fleetHealthSummary: { text: '1/1 已同步', tone: 'success', quiet: true },
@@ -7214,6 +7666,8 @@ test('plugin stable-release update notifier: zero sidebar noise, rail pill & mob
     railTree = render(
       WorkspaceNavRail,
       {
+        ...useFleetTranslation(),
+        ...useFleetTranslation(),
         activeNav: 'roles',
         navItems,
         fleetHealthSummary: { text: '1/1 已同步', tone: 'success', quiet: true },
@@ -7252,6 +7706,8 @@ test('plugin stable-release update notifier: zero sidebar noise, rail pill & mob
     const compactTree = render(
       WorkspaceCompactBar,
       {
+        ...useFleetTranslation(),
+        ...useFleetTranslation(),
         activeNav: 'roles',
         navItems,
         fleetHealthSummary: { text: '1/1 已同步', tone: 'success', quiet: true },
@@ -7914,30 +8370,49 @@ test('Holistic audit regressions [P0-1], [P1-1], [P1-2], [P1-4] & [P2-2]: rpc/po
     let releaseFirstPush: (() => void) | null = null;
     const pushInputs: any[] = [];
     const pushTestRpc: any = async (contract: any, input: any) => {
-      if (contract.name === 'paseoshared.hub.push') {
+      if (contract.name === 'paseoshared.hub.push.start') {
         pushInputs.push(input);
-        if (pushInputs.length === 1) {
+        const idx = pushInputs.length;
+        return {
+          jobId: `job_wait_${idx}`,
+          targetServerId: input.targetServerId,
+          status: 'running',
+          startedAt: '2026-12-07T10:20:00Z',
+        };
+      }
+      if (contract.name === 'paseoshared.hub.push.status') {
+        if (input.jobId === 'job_wait_1') {
           await new Promise<void>((r) => {
             releaseFirstPush = r;
           });
         }
         return {
-          observation: {
-            serverId: input.targetServerId,
-            status: 'applied',
+          found: true,
+          jobId: input.jobId,
+          targetServerId: input.targetServerId,
+          status: 'succeeded',
+          updatedAt: '2026-12-07T10:20:01Z',
+          result: {
             sourceRevision: revA,
-            lastSyncAt: '2026-12-07T10:20:00Z',
-            lastObservedAt: '2026-12-07T10:20:00Z',
-          },
-          inspection: {
-            inspectedAt: '2026-12-07T10:20:00Z',
-            skillMounted: true,
-            mcpEnabled: true,
-            roleStatuses: [],
-            detectedOverrides: {},
-            autoMatchedOverrides: {},
-            blockers: [],
-            catalog: {},
+            appliedOverrides: {},
+            hubSource: null,
+            observation: {
+              serverId: input.targetServerId,
+              status: 'applied',
+              sourceRevision: revA,
+              lastSyncAt: '2026-12-07T10:20:00Z',
+              lastObservedAt: '2026-12-07T10:20:00Z',
+            },
+            inspection: {
+              inspectedAt: '2026-12-07T10:20:00Z',
+              skillMounted: true,
+              mcpEnabled: true,
+              roleStatuses: [],
+              detectedOverrides: {},
+              autoMatchedOverrides: {},
+              blockers: [],
+              catalog: {},
+            },
           },
         };
       }
@@ -8053,6 +8528,7 @@ test('Holistic audit regressions [P0-1], [P1-1], [P1-2], [P1-4] & [P2-2]: rpc/po
       { id: 'settings' as const, label: '同步设置', compactLabel: '设置', icon: 'Settings', group: 'config' as const },
     ];
     const railIdle = WorkspaceNavRail({
+      ...useFleetTranslation(),
       activeNav: 'roles',
       navItems: sampleNavItems,
       fleetHealthSummary: { text: '1/1 已同步', tone: 'success', quiet: true },
@@ -8068,6 +8544,7 @@ test('Holistic audit regressions [P0-1], [P1-1], [P1-2], [P1-4] & [P2-2]: rpc/po
       onBatchPush: () => {},
     });
     const railSyncing = WorkspaceNavRail({
+      ...useFleetTranslation(),
       activeNav: 'roles',
       navItems: sampleNavItems,
       fleetHealthSummary: { text: '后台同步 1 台…', tone: 'accent', quiet: false, spinning: true },
@@ -8123,12 +8600,31 @@ test('Holistic audit regressions [P0-1], [P1-1], [P1-2], [P1-4] & [P2-2]: rpc/po
           kit: { ...kitA, baseRevision: '3'.repeat(40), profiles: [...kitA.profiles].reverse() },
         };
       }
-      if (name === 'paseoshared.hub.push') {
+      if (name === 'paseoshared.hub.push.start') {
+        return {
+          jobId: 'job_reorder_1',
+          targetServerId: data.targetServerId,
+          status: 'running',
+          startedAt: '2026-12-07T10:31:00Z',
+        };
+      }
+      if (name === 'paseoshared.hub.push.status') {
         await new Promise<void>((r) => {
           releaseReorderHostPush = r;
         });
         return {
-          observation: { serverId: 'srv_1', status: 'applied', sourceRevision: '3'.repeat(40), lastSyncAt: '2026-12-07T10:31:01Z', lastObservedAt: '2026-12-07T10:31:01Z' },
+          found: true,
+          jobId: data.jobId,
+          targetServerId: data.targetServerId,
+          status: 'succeeded',
+          updatedAt: '2026-12-07T10:31:01Z',
+          result: {
+            sourceRevision: '3'.repeat(40),
+            appliedOverrides: {},
+            inspection: null,
+            hubSource: null,
+            observation: { serverId: 'srv_1', status: 'applied', sourceRevision: '3'.repeat(40), lastSyncAt: '2026-12-07T10:31:01Z', lastObservedAt: '2026-12-07T10:31:01Z' },
+          },
         };
       }
       return {};
@@ -8690,4 +9186,1854 @@ test('Catalog refresh keeps separate pending checks for two providers on one dev
   for (const effect of effectCallbacks) effect();
   props.model = model;
   assert.doesNotMatch(textOf(draw()), /snapshot only/, 'changing devices clears the refresh map');
+});
+
+test('Quota actions are explicit and discard late or mismatched device responses', async () => {
+  const { useDeviceQuota } = await import('../client/device-quota.tsx');
+  const inputs: unknown[] = [];
+  let finish!: (result: unknown) => void;
+  const rpc: import('../shared/remote-api.ts').Rpc = async (contract, input) => {
+    assert.equal(contract.name, 'paseoshared.hub.quota');
+    inputs.push(input);
+    return contract.output.parse(await new Promise(resolve => { finish = resolve; }));
+  };
+  let quota!: ReturnType<typeof useDeviceQuota>;
+  function draw(serverId: string) {
+    const model = makeHostModel({ serverId, label: serverId });
+    render(() => { quota = useDeviceQuota({ rpc, model }); });
+    return quota;
+  }
+  const response = (serverId: string) => ({ serverId, projection: { version: 1, pools: [{
+    source: 'codex', pool: 'codex', state: 'available',
+    fetchedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString(),
+  }] } });
+  states = [];
+  expectedHookOrder = null;
+  try {
+    draw('one');
+    expectedHookOrder = [...hookOrderLog];
+    assert.deepEqual(inputs, []);
+    const first = quota.read(false);
+    const late = finish;
+    const second = draw('two').read(true);
+    finish(response('two'));
+    await second;
+    late(response('one'));
+    await first;
+    assert.deepEqual(inputs, [{ targetServerId: 'one', refresh: false }, { targetServerId: 'two', refresh: true }]);
+    assert.equal(draw('two').active?.pools[0].state, 'available');
+    assert.equal(draw('one').active, null);
+    const wrong = draw('two').read(false);
+    finish(response('one'));
+    await wrong;
+    assert.deepEqual(draw('two').active?.pools, []);
+  } finally {
+    states = [];
+    expectedHookOrder = null;
+  }
+});
+
+test('role editor fallback pre-selects DeepSeek default models cleanly', () => {
+  const role = { id: 'worker', name: 'Worker', provider: 'openai', model: 'gpt-5' };
+  const catalog = { openai: [
+    { id: 'flash', label: 'DeepSeek Flash', isDefault: true, thinkingOptions: [] },
+    { id: 'gpt-4', thinkingOptions: [] },
+  ] };
+  const host = makeHostModel({
+    serverId: 'srv_pending', label: 'device', catalog,
+    providers: [{ id: 'openai', available: true, status: 'ready', modes: [] }],
+    roleStatuses: [{ id: 'worker', state: 'blocked', expectedProvider: 'openai', expectedModel: 'gpt-5' }],
+  });
+  const draft = initialHostDraftForRole(host, role);
+  assert.equal(draft.mode, 'custom');
+  assert.equal(draft.config.model, 'flash');
+  assert.equal(catalog.openai.length, 2);
+});
+
+test('SkillWorkflowCard candidate picker offers DeepSeek and Claude profiles and saves cleanly', async () => {
+  const { SkillWorkflowCard } = await import('../client/skill-workflow-card.tsx');
+  const baseKit = routeFixture();
+  const kit = makeSampleKit({
+    ...baseKit,
+    profiles: [
+      ...baseKit.profiles,
+      { id: 'ds_worker', name: 'DeepSeek Worker', provider: 'deepseek', model: 'deepseek-flash', thinkingOptionId: 'high' },
+      { id: 'claude_rev', name: 'Claude Reviewer', provider: 'claude', model: 'claude-opus-4-8[1m]' },
+    ],
+  });
+  const wf = {
+    version: 1 as const,
+    skill: 'paseo-engineering',
+    roles: [{ id: 'worker', writable: true, name: 'Isolated Worker', summary: 'Builds' }],
+    modes: [{ id: 'gear-1', name: 'Gear 1', stages: [{ id: 'build', name: 'Build', role: 'worker' }] }],
+  };
+  const payloads: Record<string, unknown>[] = [];
+  let ctrl!: ReturnType<typeof useRoleReorderController>;
+  function Harness() {
+    ctrl = useRoleReorderController({
+      kit, writable: kit.writable, hostModels: [],
+      rpc: (command, data) => uiHook.rpc(command, data),
+      onPublishBusyChange: () => {}, onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    return SkillWorkflowCard({
+      skillName: 'paseo-engineering',
+      workflow: wf,
+      skillEnabled: true,
+      kit,
+      reorder: ctrl,
+      fleetCatalog: makeSampleFleetCatalog(),
+      hostModels: [],
+      writable: kit.writable,
+      busy: false,
+      syncableTargetsCount: 0,
+      locale: 'en',
+      compact: false,
+      colors: FALLBACK_COLORS,
+      t: createStaticTranslator('en'),
+    });
+  }
+  rpcHandler = (name, data) => {
+    assert.equal(name, 'paseoshared.hub.kit.publish');
+    payloads.push(data);
+    return {
+      ok: true, previousRevision: kit.baseRevision, newRevision: 'b'.repeat(40), kit,
+      hubSource: { repository: kit.repository, branch: kit.branch, sourceRevision: kit.effectiveRevision },
+    };
+  };
+  states = [];
+  expectedHookOrder = null;
+  const previousLocale = uiHook.locale;
+  uiHook.locale = 'en';
+  try {
+    render(Harness);
+    ctrl.priority.startAdd('worker');
+    const [picker] = collect(render(Harness), (el) => el.type === FormSelectRow);
+    const values = picker.props.options.map((option: { value: string }) => option.value);
+    assert.deepEqual(values, ['backup', 'ds_worker', 'claude_rev']);
+    picker.props.onSelect('ds_worker');
+    render(Harness);
+    ctrl.priority.startAdd('worker');
+    const [picker2] = collect(render(Harness), (el) => el.type === FormSelectRow);
+    picker2.props.onSelect('claude_rev');
+    render(Harness);
+    await ctrl.save(false);
+    assert.equal(payloads.length, 1);
+    const saved = payloads[0].roleRoutes as { roles: { worker: string[] } };
+    assert.deepEqual(saved.roles.worker, ['coder', 'review', 'ds_worker', 'claude_rev']);
+  } finally {
+    rpcHandler = null;
+    uiHook.locale = previousLocale;
+    states = [];
+    expectedHookOrder = null;
+  }
+});
+
+test('DeviceQuota displays DeepSeek balance alongside dynamic provider pools without hardcoded catalog rows', async (ctx) => {
+  const { DeviceQuota, useDeviceQuota } = await import('../client/device-quota.tsx');
+  states = [];
+  expectedHookOrder = null;
+  ctx.after(() => { states = []; expectedHookOrder = null; });
+  const serverId = 'sample';
+  const model = makeHostModel({ serverId, label: serverId });
+  const row = {
+    source: 'deepseek', pool: 'deepseek', state: 'available',
+    fetchedAt: new Date(Date.now() - 60000).toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString(),
+  };
+  const claudeRow = { ...row, source: 'claude', pool: 'claude', state: 'available' };
+  const copilotRow = { ...row, source: 'copilot', pool: 'copilot', state: 'exhausted' };
+  let pools: unknown[] = [row, claudeRow, copilotRow];
+  const inputs: unknown[] = [];
+  const rpc: import('../shared/remote-api.ts').Rpc = async (contract, input) => {
+    inputs.push(input);
+    return contract.output.parse({ serverId, projection: { version: 1, pools } });
+  };
+  let quota!: ReturnType<typeof useDeviceQuota>;
+  function draw(locale: 'en' | 'zh-CN' = 'en') {
+    return textOf(render(() => {
+      quota = useDeviceQuota({ model, rpc });
+      return DeviceQuota({ quota, t: createStaticTranslator(locale), colors: FALLBACK_COLORS, locked: false });
+    })).replace(/\s+/g, ' ');
+  }
+  const before = draw();
+  assert.doesNotMatch(before, /deepseek-flash/);
+  assert.match(before, /Dispatch skips only Exhausted pools.*DeepSeek balance Unknown/);
+  expectedHookOrder = [...hookOrderLog];
+  assert.deepEqual(inputs, []);
+  await quota.read(false);
+  const zhOut = draw('zh-CN');
+  assert.doesNotMatch(zhOut, /deepseek-flash/);
+  assert.match(zhOut, /DeepSeek 余额 可用 获取时间 .*过期时间 .*claude \/ claude 可用 .*copilot \/ copilot 已耗尽/);
+  pools = [{ ...row, state: 'exhausted' }];
+  const refresh = quota.read(true);
+  assert.doesNotMatch(draw(), /balance Available/);
+  await refresh;
+  assert.match(draw(), /DeepSeek balance Exhausted/);
+  assert.deepEqual(inputs, [{ targetServerId: serverId, refresh: false }, { targetServerId: serverId, refresh: true }]);
+  for (pools of [[], [{ ...row, expiresAt: row.fetchedAt }], [{ ...row, state: 'unknown', fetchedAt: null, expiresAt: null }],
+    [{ ...row, account: 'private' }], [row, row]]) {
+    await quota.read(true);
+    assert.match(draw(), /DeepSeek balance Unknown/);
+  }
+  pools = [row];
+  await quota.read(false);
+  assert.match(draw(), /balance Available/);
+  model.online = false;
+  assert.match(draw(), /DeepSeek balance Unknown/);
+  assert.equal(quota.enabled, false);
+});
+
+test('RolesView and SkillsView render Personal Agents, disabled-skill Agent Flow Diagram, and 1-click enable/disable switches with clean publish reset', async (ctx) => {
+  const { useHiddenUpstreamController } = await import('../client/use-hidden-upstream.ts');
+  states = [];
+  expectedHookOrder = null;
+  const previousLocale = uiHook.locale;
+  ctx.after(() => {
+    uiHook.locale = previousLocale;
+    rpcHandler = null;
+    states = [];
+    expectedHookOrder = null;
+  });
+
+  const publishedPayloads: Record<string, unknown>[] = [];
+  const sampleWorkflow = {
+    version: 1 as const,
+    skill: 'paseo-engineering',
+    roles: [
+      {
+        id: 'coordinator',
+        tag: '[Coordinator]',
+        writable: false,
+        name: { en: 'Coordinator', 'zh-CN': '总诊·协调官' },
+        summary: { en: 'Aligns architecture and merges', 'zh-CN': '主导方案对齐与合入' },
+      },
+      {
+        id: 'worker',
+        tag: '[Worker]',
+        writable: true,
+        name: { en: 'Isolated Worker', 'zh-CN': '隔离执行员' },
+        summary: { en: 'Implements in isolated worktree', 'zh-CN': '在隔离工作树完成实现' },
+      },
+    ],
+    modes: [
+      {
+        id: 'gear-1',
+        name: { en: 'Gear 1 · Fast Fix', 'zh-CN': 'Gear 1 · 快速修复' },
+        stages: [
+          { id: 'implement', name: { en: 'Isolated Fix', 'zh-CN': '隔离实现' }, role: 'worker', count: '1' },
+          { id: 'integrate', name: { en: 'Merge', 'zh-CN': '合入' }, role: 'coordinator', count: '1' },
+        ],
+      },
+      {
+        id: 'gear-2',
+        name: { en: 'Gear 2 · Deep Solve', 'zh-CN': 'Gear 2 · 深度攻坚' },
+        stages: [
+          { id: 'align', name: { en: 'User Align', 'zh-CN': '方案对齐' }, role: 'coordinator', count: '1', humanStop: true },
+          { id: 'implement', name: { en: 'Isolated Build', 'zh-CN': '隔离实现' }, role: 'worker', count: '1..2', parallel: true },
+        ],
+      },
+    ],
+  };
+
+  const kit = {
+    ...makeSampleKit(),
+    baseRevision: 'a'.repeat(40),
+    effectiveRevision: `${'a'.repeat(40)}+${'b'.repeat(40)}`,
+    writable: true,
+    roleRoutes: undefined,
+    profiles: [
+      { id: 'gemini_carbon', name: 'Gemini 4 Carbon', provider: 'antigravity', model: 'gemini-4-carbon', modeId: 'full-access', thinkingOptionId: 'high' },
+      { id: 'my_architect', name: 'Root Architect', provider: 'antigravity', model: 'gemini-4-carbon', systemPrompt: 'Think from root invariants.' },
+    ],
+    skills: [
+      { name: 'article-publisher', skillMd: '---\nname: article-publisher\ndescription: Publish posts\n---\n# Article\n', companionFiles: [], sizeBytes: 64, origin: 'private' as const },
+      { name: 'oss-showcase', skillMd: '---\nname: oss-showcase\ndescription: Showcase\n---\n# OSS\n', companionFiles: [], sizeBytes: 48, origin: 'upstream' as const },
+    ],
+    disabledUpstreamSkills: [
+      { name: 'paseo-engineering', description: 'Disabled workflow', companionFiles: ['workflow.json'] },
+    ],
+    skillWorkflows: {
+      'paseo-engineering': sampleWorkflow,
+    },
+    unmanagedProfiles: [
+      { id: 'local_coder', name: 'Local Coder', provider: 'codex', model: 'gpt-6.3-astra', systemPrompt: 'Local prompt' },
+    ],
+  };
+
+  rpcHandler = (name, data) => {
+    assert.equal(name, 'paseoshared.hub.kit.publish');
+    publishedPayloads.push(data);
+    return {
+      ok: true,
+      unchanged: false,
+      previousRevision: kit.baseRevision,
+      newRevision: 'c'.repeat(40),
+      commitShortSha: 'ccccccc',
+      kit,
+      hubSource: { repository: kit.repository, branch: kit.branch, sourceRevision: 'c'.repeat(40) },
+    };
+  };
+
+  let hiddenCtrl!: ReturnType<typeof useHiddenUpstreamController>;
+  function RolesHarness() {
+    const reorder = useRoleReorderController({
+      kit,
+      writable: true,
+      hostModels: [],
+      rpc: uiHook.rpc,
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    hiddenCtrl = useHiddenUpstreamController({
+      onRequestLatest: unexpectedWorkflowConflict,
+      kit,
+      writable: true,
+      hostModels: [],
+      rpc: uiHook.rpc,
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    return RolesView({
+      ...useFleetTranslation(),
+      kit,
+      profiles: kit.profiles,
+      loading: false,
+      revalidating: false,
+      loadError: null,
+      writable: true,
+      isCheckingWritable: false,
+      hubSupported: true,
+      hostModels: [],
+      fleetCatalog: makeSampleFleetCatalog(),
+      remoteUpdateNotice: null,
+      reorder,
+      hiddenRestore: hiddenCtrl,
+      syncableTargetsCount: 0,
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onOpenCreatePreset: () => {}, onOpenCreatePersonalAgent: () => {},
+      onOpenEditRole: () => {},
+      onDuplicateRole: () => {},
+      onRetryLoad: () => {},
+      onApplyRemoteUpdate: () => {},
+      onDismissRemoteUpdate: () => {},
+      onReloadKit: async () => true,
+    });
+  }
+
+  uiHook.locale = 'en';
+  const enTree = render(RolesHarness);
+  expectedHookOrder = [...hookOrderLog];
+  const enText = textOf(enTree);
+  assert.doesNotMatch(enText, /[\u4e00-\u9fff]/, 'Zero CJK leaks in English RolesView');
+  assert.match(enText, /Personal Agents.*Root Architect.*Think from root invariants/);
+  assert.match(enText, /Type & in a chat.*New chat.*model menu at bottom-left/);
+  uiHook.locale = 'zh-CN';
+  assert.match(textOf(render(RolesHarness)), /已有对话输入 & 点名派活.*新会话.*左下角模型菜单/);
+  uiHook.locale = 'en';
+  assert.match(enText, /Model Presets.*Gemini 4 Carbon/);
+  assert.match(enText, /Import Local Paseo Profiles.*Local Coder/);
+  assert.doesNotMatch(enText, /Isolated Worker/, 'RolesView must not leak disabled skill workflows');
+
+  // Toggle Personal Agent OFF via CompactSwitch -> publishes enabled:false and cleanly resets publish.isActive
+  const toggleAgentSwitch = collect(
+    render(RolesHarness),
+    (el) => el.type === 'Pressable' && el.props.accessibilityRole === 'switch' && el.props.accessibilityLabel === 'Toggle agent Root Architect',
+  )[0];
+  assert.ok(toggleAgentSwitch);
+  toggleAgentSwitch.props.onPress();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(publishedPayloads.length, 1);
+  assert.deepEqual(publishedPayloads[0].upsertedProfiles, [
+    {
+      id: 'my_architect',
+      name: 'Root Architect',
+      provider: 'antigravity',
+      model: 'gemini-4-carbon',
+      systemPrompt: 'Think from root invariants.',
+      enabled: false,
+    },
+  ]);
+  assert.equal(hiddenCtrl.publish.isActive, false, 'publish controller must reset cleanly after toggle');
+  publishedPayloads.length = 0;
+
+  // Verify SkillsView hosts the expandable Skill Workflow Studio (under collapsed Hidden Upstream Skills when disabled) and toggles private skills OFF
+  states = [];
+  expectedHookOrder = null;
+  uiHook.locale = 'en';
+  function SkillsHarness() {
+    const reorder = useRoleReorderController({
+      kit,
+      writable: true,
+      hostModels: [],
+      rpc: uiHook.rpc,
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    hiddenCtrl = useHiddenUpstreamController({
+      onRequestLatest: unexpectedWorkflowConflict,
+      kit,
+      writable: true,
+      hostModels: [],
+      rpc: uiHook.rpc,
+      onPublishBusyChange: () => {},
+      onGitPublished: () => {},
+      onPushHost: async () => ({ ok: true, message: 'ok' }),
+      toast: { show: () => {}, error: () => {} },
+    });
+    return SkillsView({
+      ...useFleetTranslation(),
+      kit,
+      skills: kit.skills,
+      loading: false,
+      revalidating: false,
+      loadError: null,
+      writable: true,
+      isCheckingWritable: false,
+      hubSupported: true,
+      hostModels: [],
+      fleetCatalog: makeSampleFleetCatalog(),
+      reorder,
+      remoteUpdateNotice: null,
+      hiddenRestore: hiddenCtrl,
+      syncableTargetsCount: 0,
+      compact: false,
+      colors: FALLBACK_COLORS,
+      onOpenCreateSkill: () => {},
+      onOpenEditSkill: () => {},
+      onRetryLoad: () => {},
+      onApplyRemoteUpdate: () => {},
+      onDismissRemoteUpdate: () => {},
+      onReloadKit: async () => true,
+    });
+  }
+  const initialSkillsTree = render(SkillsHarness);
+  expectedHookOrder = [...hookOrderLog];
+  assert.doesNotMatch(textOf(initialSkillsTree), /Isolated Worker/, 'Hidden disabled skill workflow stays collapsed initially');
+
+  // Expand Hidden Upstream Skills (1) -> click Agent Flow (2) on paseo-engineering
+  const hiddenSectionToggle = collect(
+    initialSkillsTree,
+    (el) => el.type === 'Pressable' && textOf(el).includes('Hidden Upstream Skills'),
+  )[0];
+  assert.ok(hiddenSectionToggle);
+  hiddenSectionToggle.props.onPress();
+  const expandedHiddenTree = render(SkillsHarness);
+  const openFlowBtn = collect(
+    expandedHiddenTree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Toggle agent flow diagram for paseo-engineering',
+  )[0];
+  assert.ok(openFlowBtn);
+  openFlowBtn.props.onPress();
+  const flowTree = render(SkillsHarness);
+  assert.match(textOf(flowTree), /Disabled.*Isolated Worker.*Writable/);
+
+  const svgIcons = collect(flowTree, (el) => typeof el.props?.icon?.svg === 'string');
+  assert.ok(svgIcons.length >= 1, 'Expected vertical Bézier workflow SVG connector icon in SkillsView');
+  assert.match(String(svgIcons[0].props.icon.svg), /\bC\s+\d+/);
+
+  const gear2Btn = collect(flowTree, (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Gear 2 · Deep Solve')[0];
+  assert.ok(gear2Btn);
+  gear2Btn.props.onPress();
+  const gear2Tree = render(SkillsHarness);
+  assert.match(textOf(gear2Tree), /Selected Node.*1\. User Align.*Human Gate/);
+
+  const buildNode = collect(
+    gear2Tree,
+    (el) => el.type === 'Pressable' && el.props.testID === 'workflow-stage-node-implement',
+  )[0];
+  assert.ok(buildNode);
+  buildNode.props.onPress();
+  const afterStageSelectTree = render(SkillsHarness);
+  assert.match(textOf(afterStageSelectTree), /Selected Node.*2\. Isolated Build.*Parallel/);
+
+  const editNodeBtn = collect(
+    afterStageSelectTree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Edit Node Text',
+  )[0];
+  assert.equal(editNodeBtn, undefined);
+  const editingNodeTree = render(SkillsHarness);
+  const nameInput = collect(
+    editingNodeTree,
+    (el) => el.type === 'TextInput' && el.props.accessibilityLabel === 'Node Name',
+  )[0];
+  assert.ok(nameInput);
+  nameInput.props.onChangeText('Worktree Build v2');
+  const saveNodeTree = render(SkillsHarness);
+  const saveNodeBtn = collect(
+    saveNodeTree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityLabel === 'Save',
+  )[0];
+  assert.ok(saveNodeBtn);
+  saveNodeBtn.props.onPress();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(publishedPayloads.length, 1);
+  assert.equal(publishedPayloads[0].upsertedSkills[0].name, 'paseo-engineering');
+  assert.equal(publishedPayloads[0].upsertedSkills[0].preserveDisabled, true);
+  assert.equal(
+    publishedPayloads[0].upsertedSkills[0].workflow.modes[1].stages[1].name.en,
+    'Worktree Build v2',
+  );
+
+  // Toggle private skill OFF via CompactSwitch
+  uiHook.locale = 'zh-CN';
+  const skillsTree = render(SkillsHarness);
+  const toggleSkillSwitch = collect(
+    skillsTree,
+    (el) => el.type === 'Pressable' && el.props.accessibilityRole === 'switch' && el.props.accessibilityLabel === '切换技能 article-publisher 启用状态',
+  )[0];
+  assert.ok(toggleSkillSwitch);
+  toggleSkillSwitch.props.onPress();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(publishedPayloads.length, 2);
+  assert.deepEqual(publishedPayloads[1].disabledSkills, ['article-publisher']);
+  assert.deepEqual(publishedPayloads[1].deletedSkills, []);
+  assert.equal(hiddenCtrl.publish.isActive, false);
+});
+
+function beginRedesignTest(ctx: import('node:test').TestContext) {
+  const previous = { locale: uiHook.locale, settingsState, rpcHandler };
+  states = [];
+  expectedHookOrder = null;
+  uiHook.locale = 'zh-CN';
+  ctx.after(() => {
+    uiHook.composers = [];
+    uiHook.locale = previous.locale;
+    settingsState = previous.settingsState;
+    rpcHandler = previous.rpcHandler;
+    states = [];
+    expectedHookOrder = null;
+    clearKitClientCache();
+  });
+}
+
+function unexpectedWorkflowConflict() {
+  assert.fail('Unexpected workflow conflict');
+}
+
+function flowKit() {
+  const kit = routeFixture();
+  const workflow = {
+    version: 1 as const,
+    roles: [
+      { id: 'worker', writable: true, name: '执行', summary: '实现功能' },
+      { id: 'triage', writable: false, name: '分流', summary: '明确范围' },
+    ],
+    modes: ['日常', '深入'].map((name, i) => ({
+      id: 'gear' + i, name, stages: [
+        { id: 'plan', name: '计划', role: 'triage' },
+        { id: 'build', name: { en: 'Build', 'zh-CN': '实现' }, role: 'worker', count: '1' },
+      ],
+    })),
+  };
+  kit.skillWorkflows = { 'code-review': workflow };
+  return { kit, workflow };
+}
+
+function flowDashboard(devices: string[] = []) {
+  clearKitClientCache();
+  settingsState = {
+    status: 'ready', values: PolicySchema.parse({ repository: TEST_REPO }),
+    revision: 'r1', saving: false, save: async () => true, reload: async () => {},
+  };
+  const draw = () => render(Dashboard, { layout: { compact: false, platform: 'web' } });
+  draw();
+  assert.equal(stateCursor, 115);
+  const hub = findHubSlot();
+  const slot = states.findIndex((s, i) => i > hub + 12 && s === null && states[i + 1] === false && states[i + 2] === false);
+  assert.ok(slot > 0);
+  const { kit } = flowKit();
+  const hosts = devices.map((id) => ({
+    registrationId: 'reg_' + id, serverId: id, label: id, status: 'online', enabled: true, isSelf: false,
+  }));
+  states[hub] = { supported: true, self: null, hosts, hubSource: null };
+  states[hub + 1] = true;
+  states[slot] = kit;
+  expectedHookOrder = [...hookOrderLog];
+  const press = (label: string) => {
+    const action = catalogButton(draw(), label);
+    assert.ok(!action.disabled, label);
+    action.onPress();
+  };
+  const select = (stage: string) => collect(draw(), (el) => el.props?.testID === 'workflow-stage-node-' + stage)[0].props.onPress();
+  return { draw, press, select, kit, slot };
+}
+
+function assertNoInputOutlines(tree: unknown) {
+  const inputs = collect(tree, (el) => el.type === 'TextInput');
+  assert.ok(inputs.length > 0);
+  for (const { props } of inputs) {
+    const label = props.accessibilityLabel ?? props.placeholder;
+    assert.equal(props.style.outlineWidth, 0, label);
+    assert.equal(props.style.outlineColor, 'transparent', label);
+  }
+}
+
+function field(tree: unknown, label: string) {
+  const inputs = collect(tree, (el) => el.type === 'TextInput' && el.props.accessibilityLabel === label);
+  assert.equal(inputs.length, 1, label);
+  return inputs[0].props;
+}
+
+const flowToggle = '切换技能 code-review 的 Agent 流程图';
+
+test('Flow keeps node drafts across gears and collapse, restores discarded changes, and guards navigation', (ctx) => {
+  beginRedesignTest(ctx);
+  const { draw, press, select } = flowDashboard();
+  press('共享技能');
+  press(flowToggle);
+  assert.doesNotMatch(textOf(draw()), /编辑节点属性|处未保存/);
+  assertNoInputOutlines(draw());
+  field(draw(), '节点名称').onChangeText('计划甲');
+  select('build');
+  field(draw(), '并发实例数').onChangeText('2..1');
+  assert.match(textOf(draw()), /请写数字/);
+  assert.match(textOf(draw()), /还差：并发实例数格式/);
+  assert.equal(catalogButton(draw(), '保存').disabled, true);
+  field(draw(), '并发实例数').onChangeText('1..N');
+  assert.ok(!catalogButton(draw(), '保存').disabled);
+  press('深入');
+  select('build');
+  assert.equal(field(draw(), '并发实例数').value, '1');
+  field(draw(), '节点名称').onChangeText('深入实现');
+  assert.match(textOf(draw()), /● 3 处未保存/);
+  press(flowToggle);
+  assert.match(textOf(draw()), /● 3 处未保存/);
+  press('同步设备');
+  assert.match(textOf(draw()), /流程图还有 3 处修改没保存/);
+  press('回去看看');
+  assert.equal(field(draw(), '节点名称').value, '计划甲');
+  select('build');
+  assert.equal(field(draw(), '并发实例数').value, '1..N');
+  field(draw(), '并发实例数').onChangeText('1');
+  assert.match(textOf(draw()), /● 2 处未保存/);
+  press('放弃修改');
+  assert.match(textOf(draw()), /已放弃 2 处修改/);
+  press('撤销');
+  press('深入');
+  select('build');
+  assert.equal(field(draw(), '节点名称').value, '深入实现');
+  press('编辑 SKILL.md');
+  assert.match(textOf(draw()), /流程图还有 2 处修改没保存/);
+  press('放弃并离开');
+  const editor = collect(draw(), (el) => el.type === SkillEditorBody)[0];
+  assert.equal(editor.props.originalName, 'code-review');
+  editor.props.onClose();
+  assert.doesNotMatch(textOf(draw()), /处未保存/);
+});
+
+test('Candidate role opens in Shared Skills, same-tab back goes through the editor and only a save flashes the row', (ctx) => {
+  beginRedesignTest(ctx);
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  const { draw, press, select } = flowDashboard();
+  press('共享技能');
+  press(flowToggle);
+  press('深入');
+  select('build');
+  field(draw(), '节点名称').onChangeText('实现草稿');
+  press('上移角色 review');
+  press('编辑角色 coder');
+  assert.match(textOf(draw()), /先保存或放弃执行模型优先级的修改，再去编辑角色。/);
+  assert.equal(collect(draw(), (el) => el.type === RoleEditBody).length, 0);
+  press('上移角色 coder');
+  press('编辑角色 coder');
+  const editor = collect(draw(), (el) => el.type === RoleEditBody)[0].props;
+  assert.deepEqual(editor.returnTo, { nav: 'skills', skillName: 'code-review', modeId: 'gear1', stageId: 'build', sourceEpoch: 0 });
+  assert.equal(editor.stageName, '实现草稿');
+  assert.equal(editor.usageCount, 2);
+  assert.equal(catalogButton(draw(), '共享技能').accessibilityState.selected, true);
+  let requested = false;
+  editor.closeHandlerRef.current = () => { requested = true; };
+  press('共享技能');
+  assert.ok(requested);
+  editor.onClose();
+  assert.equal(field(draw(), '节点名称').value, '实现草稿');
+  assert.doesNotMatch(textOf(draw()), /已保存/);
+  press('编辑角色 coder');
+  collect(draw(), (el) => el.type === RoleEditBody)[0].props.onSaved();
+  assert.match(textOf(draw()), /已保存/);
+  ctx.mock.timers.tick(2000);
+  assert.doesNotMatch(textOf(draw()), /已保存/);
+  assert.equal(field(draw(), '节点名称').value, '实现草稿');
+});
+
+test('Role creation intents, explicit conversions, prompt validation and return banner keep their hook order', (ctx) => {
+  beginRedesignTest(ctx);
+  const { draw, press } = flowDashboard();
+  assert.doesNotMatch(textOf(draw()), /添加角色|我的角色|systemPrompt/);
+  for (const [label, intent] of [['新建个人 Agent', 'personal'], ['新建模型预设', 'preset']]) {
+    press(label);
+    const editor = collect(draw(), (el) => el.type === RoleEditBody)[0].props;
+    assert.equal(editor.intent, intent);
+    editor.onClose();
+  }
+  states = [];
+  expectedHookOrder = null;
+  const base = catalogRoleProps();
+  const create = () => render(RoleEditBody, { ...base, roleId: null, intent: 'preset' });
+  assert.match(textOf(create()), /新建模型预设/);
+  assert.equal(stateCursor, 20);
+  expectedHookOrder = [...hookOrderLog];
+  assert.equal(collect(create(), (el) => el.type === 'TextInput' && el.props.multiline).length, 0);
+  field(create(), '名称').onChangeText('代码 审阅');
+  const model = collect(create(), (el) => el.type === ModelConfigForm)[0].props.value;
+  collect(create(), (el) => el.type === 'Pressable' && /改建个人 Agent/.test(textOf(el)))[0].props.onPress();
+  assert.match(textOf(create()), /新建个人 Agent.*在对话里输入 &「代码 审阅」 召唤它。/);
+  assert.deepEqual(collect(create(), (el) => el.type === ModelConfigForm)[0].props.value, model);
+  assert.match(textOf(create()), /还差：系统提示词/);
+  assert.equal(catalogButton(create(), '保存并同步角色').disabled, true);
+  field(create(), '系统提示词').onChangeText('核对变更。');
+  assert.ok(!catalogButton(create(), '保存并同步角色').disabled);
+  states = [];
+  const kit = makeSampleKit({ profiles: [{ ...base.kit.profiles[0], systemPrompt: 'Review' }] });
+  const edit = () => render(RoleEditBody, {
+    ...base, kit, usageCount: 2, stageName: '检查', returnTo: { skillName: 'code-review' },
+  });
+  assert.match(textOf(edit()), /共享技能 \/ code-review \/ 检查.*修改会影响所有用到「Reviewer」的地方：2 个节点/);
+  field(edit(), '系统提示词').onChangeText(' ');
+  assert.equal(catalogButton(edit(), '保存并同步角色').disabled, true);
+  catalogButton(edit(), '← 返回流程图').onPress();
+  assert.match(textOf(edit()), /继续编辑.*放弃并返回/);
+  catalogButton(edit(), '继续编辑').onPress();
+  catalogButton(edit(), '转为模型预设').onPress();
+  assert.match(textOf(edit()), /编辑模型预设/);
+  assert.ok(!catalogButton(edit(), '保存并同步角色').disabled);
+});
+
+test('Workflow save retains drafts on Git failure, clears them at Git success and retries only failed devices', async (ctx) => {
+  beginRedesignTest(ctx);
+  const { SkillWorkflowCard } = await import('../client/skill-workflow-card.tsx');
+  const { kit, workflow } = flowKit();
+  const writes: Record<string, unknown>[] = [];
+  const pushes: string[] = [];
+  const gate = Promise.withResolvers<void>();
+  const hosts = ['alpha', 'beta'].map((label) => makeHostModel({ label, serverId: label }));
+  let hidden!: ReturnType<typeof useHiddenUpstreamController>;
+  const options = {
+    kit, writable: true, hostModels: hosts, t: createStaticTranslator('zh-CN'), rpc: uiHook.rpc,
+    onRequestLatest: unexpectedWorkflowConflict,
+    onPublishBusyChange: () => {}, onGitPublished: () => {},
+    onPushHost: async (id: string) => {
+      pushes.push(id);
+      await gate.promise;
+      if (id === 'beta' && pushes.length === 2) return { ok: false, message: 'offline' };
+      return { ok: true, message: 'ok' };
+    },
+    toast: { show: () => {}, error: () => {} },
+  };
+  rpcHandler = (_name, input) => {
+    writes.push(input);
+    if (writes.length === 1) return { ok: false, code: 'PUSH_FAILED', message: 'Unavailable' };
+    return { ok: true, kit, newRevision: 'b'.repeat(40), hubSource: {} };
+  };
+  function Harness() {
+    const reorder = useRoleReorderController(options);
+    hidden = useHiddenUpstreamController({ ...options, priority: reorder.priority });
+    return SkillWorkflowCard({
+      skillName: 'code-review', workflow, skillEnabled: true, kit, reorder, flow: hidden.flow,
+      fleetCatalog: makeSampleFleetCatalog(), hostModels: hosts, writable: true, busy: hidden.publish.isActive,
+      selectedStageId: 'build', locale: 'zh-CN', compact: false, colors: FALLBACK_COLORS, t: options.t,
+    });
+  }
+  const draw = () => render(Harness);
+  const press = (label: string) => {
+    const button = catalogButton(draw(), label);
+    assert.ok(!button.disabled, label);
+    button.onPress();
+  };
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  field(draw(), '节点名称').onChangeText('构建');
+  expectedHookOrder = [...hookOrderLog];
+  press('上移角色 review');
+  const dirty = /● 2 处未保存：节点设置 · 执行模型优先级（同时用于 2 个节点）/;
+  assert.match(textOf(draw()), dirty);
+  press('放弃修改');
+  assert.match(textOf(draw()), /已放弃 2 处修改/);
+  assert.equal(hidden.flow.count, 0);
+  press('撤销');
+  assert.match(textOf(draw()), dirty);
+  press('保存并同步到 2 台设备');
+  assert.match(textOf(draw()), /正在保存到配置仓库/);
+  assert.equal(collect(draw(), (el) => el.type === 'TextInput').length, 0);
+  await flush();
+  assert.equal(writes.length, 1);
+  const saved = writes[0] as { upsertedSkills: { workflow: typeof workflow }[]; roleRoutes: { roles: { worker: string[] } } };
+  assert.deepEqual(saved.upsertedSkills[0].workflow.modes[0].stages[1].name, { en: 'Build', 'zh-CN': '构建' });
+  assert.deepEqual(saved.roleRoutes.roles.worker, ['review', 'coder']);
+  assert.match(textOf(draw()), /没保存成功.*你的修改还在/);
+  assert.equal(hidden.flow.count, 2);
+  press('重试');
+  await flush();
+  assert.match(textOf(draw()), /正在同步 0\/2 台设备.*alpha.*beta/);
+  assert.equal(hidden.flow.count, 0);
+  assert.equal(hidden.flow.priorityDirty, false);
+  assert.equal(hidden.flow.ui.priorityOrigin, undefined);
+  assert.deepEqual(hidden.flow.ui.nodeDrafts, {});
+  assert.doesNotMatch(textOf(draw()), /完成|处未保存/);
+  gate.resolve();
+  await flush();
+  assert.match(textOf(draw()), /1\/2 台已同步。「beta」失败：offline/);
+  assert.equal(hidden.flow.count, 0);
+  assert.ok(!catalogButton(draw(), '完成').disabled);
+  press('详情 ▾');
+  assert.match(textOf(draw()), /重试此设备/);
+  press('重试失败的设备');
+  await flush();
+  assert.match(textOf(draw()), /已同步到 2 台设备 ✓/);
+  assert.equal(hidden.flow.count, 0);
+  assert.deepEqual(pushes, ['alpha', 'beta', 'beta']);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[0], writes[1]);
+});
+
+test('Workflow conflict confirms replacement, preserves drafts on failed reload and saves against the refreshed revision', async (ctx) => {
+  beginRedesignTest(ctx);
+  const { draw, press, select, kit, slot } = flowDashboard();
+  const writes: Record<string, unknown>[] = [];
+  const reads: Record<string, unknown>[] = [];
+  const latest = structuredClone(kit);
+  latest.baseRevision = 'b'.repeat(40);
+  latest.effectiveRevision = latest.baseRevision + '+' + 'e'.repeat(40);
+  latest.skillWorkflows['code-review'].modes[0].stages[1].name['zh-CN'] = '远端名称';
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  rpcHandler = (name, input) => {
+    if (name === 'paseoshared.hub.kit.get') {
+      reads.push(input);
+      if (reads.length === 1) throw Error('Offline');
+      return latest;
+    }
+    if (name === 'paseoshared.hub.kit.publish') {
+      writes.push(input);
+      if (writes.length === 1) return { ok: false, code: 'CONFLICT', message: 'Changed', remoteRevision: latest.baseRevision };
+      return { ok: true, kit: latest, newRevision: latest.baseRevision, hubSource: {} };
+    }
+    throw Error(name);
+  };
+  press('共享技能');
+  press(flowToggle);
+  select('build');
+  field(draw(), '节点名称').onChangeText('本地草稿');
+  press('上移角色 review');
+  press('保存');
+  await flush();
+  assert.match(textOf(draw()), /没保存成功.*继续编辑.*加载最新/);
+  assert.doesNotMatch(textOf(draw()), /重试/);
+  press('加载最新');
+  assert.match(textOf(draw()), /加载最新会覆盖流程图的 2 处未保存修改/);
+  press('回去看看');
+  assert.equal(states[slot], kit);
+  assert.equal(reads.length, 0);
+  press('加载最新');
+  press('放弃并离开');
+  await flush();
+  assert.equal(reads.length, 1);
+  assert.equal(states[slot], kit);
+  assert.match(textOf(draw()), /本地草稿.*没保存成功/s);
+  press('加载最新');
+  assert.match(textOf(draw()), /加载最新会覆盖流程图的 2 处未保存修改/);
+  press('放弃并离开');
+  await flush();
+  assert.equal(writes.length, 1);
+  assert.deepEqual(reads, Array(2).fill({ mode: 'refresh', forceRefresh: true, checkWritable: true }));
+  assert.equal(states[slot], latest);
+  assert.equal(field(draw(), '节点名称').value, '远端名称');
+  assert.doesNotMatch(textOf(draw()), /处未保存|没保存成功|加载最新会覆盖/);
+  field(draw(), '节点名称').onChangeText('重新编辑');
+  press('上移角色 review');
+  press('保存');
+  await flush();
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].baseRevision, latest.baseRevision);
+  assert.equal(writes[1].roleRoutesBaseRevision, latest.effectiveRevision);
+  assert.match(textOf(draw()), /已保存/);
+});
+
+test('A stale or uninitialized conflict reload keeps the original workflow accessible for continued editing', async (ctx) => {
+  beginRedesignTest(ctx);
+  const { draw, press, kit, slot } = flowDashboard();
+  const gate = Promise.withResolvers<unknown>();
+  let reads = 0;
+  rpcHandler = (name) => {
+    if (name === 'paseoshared.hub.kit.publish') return { ok: false, code: 'CONFLICT', message: 'Changed' };
+    if (name === 'paseoshared.hub.kit.get') {
+      reads++;
+      if (reads === 1) return gate.promise;
+      return { ...kit, stale: true, fromCache: true, writable: false };
+    }
+    throw Error(name);
+  };
+  press('共享技能');
+  press(flowToggle);
+  field(draw(), '节点名称').onChangeText('保留草稿');
+  press('保存');
+  await new Promise((resolve) => setImmediate(resolve));
+  press('加载最新');
+  press('放弃并离开');
+  assert.match(textOf(draw()), /刷新中/);
+  assert.doesNotMatch(textOf(draw()), /放弃并离开|继续编辑|重试/);
+  gate.resolve({ ...kit, needsInit: true, baseRevision: null, effectiveRevision: null, skills: [], skillWorkflows: {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(states[slot], kit);
+  press('加载最新');
+  press('放弃并离开');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reads, 2);
+  press('继续编辑');
+  assert.equal(field(draw(), '节点名称').value, '保留草稿');
+  assert.match(textOf(draw()), /● 1 处未保存/);
+});
+
+test('Completing a failed device sync unlocks editing and toggles without discarding the published kit or re-publishing', async (ctx) => {
+  beginRedesignTest(ctx);
+  const { draw, press, kit, slot } = flowDashboard(['alpha', 'beta']);
+  const saved = structuredClone(kit);
+  saved.baseRevision = 'b'.repeat(40);
+  saved.skillWorkflows['code-review'].modes[0].stages[0].name = '仓库已写入';
+  let writes = 0;
+  const pushes: unknown[] = [];
+  rpcHandler = (name, input) => {
+    if (name === 'paseoshared.hub.kit.publish') {
+      writes++;
+      return { ok: true, kit: saved, newRevision: saved.baseRevision, hubSource: {} };
+    }
+    if (name === 'paseoshared.hub.push.start') {
+      pushes.push(input.targetServerId);
+      if (input.targetServerId === 'beta') throw Error('Offline');
+      return { jobId: 'job_alpha', targetServerId: 'alpha', status: 'running' };
+    }
+    if (name === 'paseoshared.hub.push.status') {
+      return {
+        found: true, jobId: 'job_alpha', targetServerId: 'alpha', status: 'succeeded',
+        result: {
+          sourceRevision: saved.baseRevision, appliedOverrides: {}, inspection: null, hubSource: null,
+          observation: { serverId: 'alpha', sourceRevision: saved.baseRevision, status: 'applied' },
+        },
+      };
+    }
+    return {};
+  };
+  press('共享技能');
+  press(flowToggle);
+  field(draw(), '节点名称').onChangeText('仓库已写入');
+  press('保存并同步到 2 台设备');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(textOf(draw()), /1\/2 台已同步。「beta」失败/);
+  assert.equal(states[slot], saved);
+  press('同步设备');
+  assert.doesNotMatch(textOf(draw()), /流程图还有.*没保存/);
+  assert.equal(catalogButton(draw(), '同步设备').accessibilityState.selected, true);
+  press('去处理');
+  assert.match(textOf(draw()), /重试此设备/);
+  press('完成');
+  assert.doesNotMatch(textOf(draw()), /失败|处未保存|重试此设备|去处理/);
+  assert.equal(field(draw(), '节点名称').value, '仓库已写入');
+  assert.ok(!catalogButton(draw(), '切换技能 code-review 启用状态').disabled);
+  field(draw(), '节点名称').onChangeText('再次修改');
+  assert.ok(!catalogButton(draw(), '保存并同步到 2 台设备').disabled);
+  assert.equal(writes, 1);
+  assert.deepEqual(pushes.sort(), ['alpha', 'beta']);
+});
+
+test('Legacy instance counts survive unrelated edits, but changed invalid counts still block saving', async (ctx) => {
+  beginRedesignTest(ctx);
+  const { draw, press, kit } = flowDashboard();
+  kit.skillWorkflows['code-review'].modes[0].stages[0].count = 'auto';
+  const writes: Record<string, unknown>[] = [];
+  rpcHandler = (_name, input) => {
+    writes.push(input);
+    return { ok: true, kit, newRevision: 'b'.repeat(40), hubSource: {} };
+  };
+  press('共享技能');
+  press(flowToggle);
+  field(draw(), '节点名称').onChangeText('本地名称');
+  assert.doesNotMatch(textOf(draw()), /请写数字|还差：并发实例数格式/);
+  assert.ok(!catalogButton(draw(), '保存').disabled);
+  field(draw(), '并发实例数').onChangeText('2..1');
+  assert.match(textOf(draw()), /请写数字.*还差：并发实例数格式/);
+  assert.equal(catalogButton(draw(), '保存').disabled, true);
+  field(draw(), '并发实例数').onChangeText('auto');
+  assert.doesNotMatch(textOf(draw()), /请写数字|还差：并发实例数格式/);
+  press('保存');
+  await new Promise((resolve) => setImmediate(resolve));
+  const skills = writes[0].upsertedSkills as { workflow: ReturnType<typeof flowKit>['workflow'] }[];
+  assert.equal(skills[0].workflow.modes[0].stages[0].count, 'auto');
+  assert.equal(skills[0].workflow.modes[0].stages[0].name, '本地名称');
+});
+
+const settlePicker = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function setupPicker(ctx: import('node:test').TestContext, prompt: string, compact = false) {
+  beginRedesignTest(ctx);
+  const { registerPersonalAgentComposer } = await import('../client/composer-personal-agent.tsx');
+  let pill!: (props: object) => unknown;
+  let popup!: (props: object) => unknown;
+  let cleaned = false;
+  const events = { opened: 0, closed: 0, screen: null as unknown };
+  const focused: unknown[] = [];
+  const panels: unknown[] = [];
+  const calls: unknown[] = [];
+  async function focus(options?: unknown) { focused.push(options); }
+  function setPrompt(value: string) {
+    composer = Object.freeze({ prompt: value, setPrompt, focus });
+    uiHook.composers = [composer];
+  }
+  let composer = Object.freeze({ prompt, setPrompt, focus });
+  const props = {
+    workspaceId: 'demo', agentId: 'current', theme: { colors: FALLBACK_COLORS }, layout: { compact },
+    openPopover(component: typeof popup) { popup = component; events.opened++; },
+    openScreen(input: unknown) { events.screen = input; },
+    close() { events.closed++; },
+  };
+  const client = {
+    i18n: { locale: 'zh-CN' },
+    composers: undefined as undefined | ((selector: { agentId: string }) => readonly unknown[]),
+    addSlashCommand() { assert.fail('Unexpected command registration'); },
+    addComposerPillItem(item: { id: string; Component: typeof pill }) {
+      assert.equal(item.id, 'personal-agent');
+      pill = item.Component;
+      return () => { cleaned = true; };
+    },
+    workspaceLayout(id: string) {
+      assert.equal(id, 'demo');
+      return { open(panel: unknown) { panels.push(panel); } };
+    },
+  };
+  function install(canOpenStudio: boolean) {
+    const cleanups = registerPersonalAgentComposer(client as never, { canOpenStudio });
+    assert.equal(cleanups.length, 1);
+    ctx.after(() => { cleanups[0](); assert.ok(cleaned); });
+  }
+  ctx.after(() => { uiHook.workspaceLayout = undefined; });
+  const profile = { id: 'check', name: 'Code Review', provider: 'codex', model: 'sample', systemPrompt: 'One\nline' };
+  const host = {
+    profiles: [profile, { ...profile, id: 'second', name: 'Writer' }],
+    invoke: (): unknown => ({ ok: true, childAgentId: 'child', profileId: 'check', profileName: 'Code Review' }),
+  };
+  rpcHandler = (name, input) => {
+    if (name === 'paseoshared.personal.list') return { profiles: host.profiles };
+    assert.equal(name, 'paseoshared.personal.invoke');
+    calls.push(input);
+    return host.invoke();
+  };
+  install(true);
+  const pillSlots = states;
+  function drawPill() {
+    states = pillSlots;
+    const tree = render(() => pill(props));
+    effectCallbacks[0]();
+    return tree;
+  }
+  assert.equal(drawPill(), null);
+  uiHook.composers = [composer];
+  const manual = () => collect(drawPill(), (el) => el.type === 'Pressable')[0].props.onPress();
+  let pickerHooks: string[] | undefined;
+  function draw() {
+    const tree = render(() => popup(props));
+    pickerHooks ??= [...hookOrderLog];
+    assert.deepEqual(hookOrderLog, pickerHooks, 'Picker hook order must stay constant across result and focus changes');
+    return tree;
+  }
+  let cleanups: Array<() => void> = [];
+  function unmount() {
+    for (const cleanup of cleanups) cleanup();
+    cleanups = [];
+  }
+  async function load(inputHandle?: object) {
+    unmount();
+    states = [];
+    const tree = draw();
+    if (inputHandle) field(tree, '召唤名或 ID').ref.current = inputHandle;
+    cleanups = effectCallbacks.map((run) => run()).filter((fn) => typeof fn === 'function');
+    await settlePicker();
+    return draw();
+  }
+  const search = () => field(draw(), '召唤名或 ID');
+  function key(key: string, modifiers = {}) {
+    let prevented = false;
+    const input = search();
+    input.onKeyPress({ nativeEvent: { key, ...modifiers }, preventDefault() { prevented = true; } });
+    if (key === 'Enter') input.onSubmitEditing();
+    return prevented;
+  }
+  return {
+    host, client, drawPill, manual, draw, load, unmount, search, key, events, focused, panels, calls, install,
+    get composer() { return composer; },
+  };
+}
+
+function mockPickerFocus(ctx: import('node:test').TestContext) {
+  const frames = new Map<number, FrameRequestCallback>();
+  let nextId = 0;
+  const { requestAnimationFrame, cancelAnimationFrame } = globalThis;
+  globalThis.requestAnimationFrame = (callback) => {
+    frames.set(++nextId, callback);
+    return nextId;
+  };
+  globalThis.cancelAnimationFrame = (id) => { frames.delete(id); };
+  ctx.after(() => {
+    if (requestAnimationFrame) globalThis.requestAnimationFrame = requestAnimationFrame;
+    else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
+    if (cancelAnimationFrame) globalThis.cancelAnimationFrame = cancelAnimationFrame;
+    else Reflect.deleteProperty(globalThis, 'cancelAnimationFrame');
+  });
+  const ownerDocument = Object.assign(new EventTarget(), { activeElement: null as unknown, body: {}, documentElement: {} });
+  class SearchInput extends EventTarget {
+    ownerDocument = ownerDocument;
+    focus = ctx.mock.fn(() => {
+      ownerDocument.activeElement = this;
+      this.dispatchEvent(new Event('focus'));
+    });
+    blur() {
+      if (ownerDocument.activeElement !== this) return;
+      ownerDocument.activeElement = ownerDocument.body;
+      this.dispatchEvent(new Event('blur'));
+      this.dispatchEvent(new Event('focusout'));
+    }
+    setSelectionRange = ctx.mock.fn((_start: number, _end: number) => {});
+  }
+  const input = new SearchInput();
+  function frame() {
+    for (const [id, run] of [...frames]) {
+      frames.delete(id);
+      run(16);
+    }
+  }
+  return { input, ownerDocument, frames, frame };
+}
+
+for (const open of ['trigger', 'pill']) {
+  test('Desktop picker keeps focus through all three host dismissals via ' + open, async (ctx) => {
+    ctx.mock.timers.enable({ apis: ['setTimeout'] });
+    const { input, ownerDocument, frame } = mockPickerFocus(ctx);
+    const p = await setupPicker(ctx, open === 'trigger' ? '&Co' : '');
+    if (open === 'trigger') p.drawPill();
+    else p.manual();
+    const onBlur = ctx.mock.fn(() => p.search().onBlur());
+    input.addEventListener('focus', () => p.search().onFocus());
+    input.addEventListener('blur', onBlur);
+    await p.load(input);
+    const dismiss = () => input.blur();
+    dismiss();
+    assert.equal(ownerDocument.activeElement, input);
+    requestAnimationFrame(dismiss);
+    setTimeout(dismiss, 150);
+    frame();
+    assert.equal(ownerDocument.activeElement, input);
+    frame();
+    ctx.mock.timers.tick(100);
+    if (open === 'pill') {
+      ownerDocument.dispatchEvent(Object.defineProperty(new Event('pointerdown'), 'target', { value: input }));
+    }
+    ctx.mock.timers.tick(51);
+    assert.equal(ownerDocument.activeElement, input);
+    assert.equal(onBlur.mock.callCount(), 0);
+    assert.equal(input.focus.mock.callCount(), 1);
+    assert.equal(p.draw().props.children[0].props.children[0].props.style.color, FALLBACK_COLORS.accent);
+    const typed = open === 'trigger' ? 'Code' : '写作';
+    p.search().onChangeText(typed);
+    assert.equal(p.search().value, typed);
+    ctx.mock.timers.tick(150);
+    assert.equal(Object.hasOwn(input, 'blur'), false);
+    input.blur();
+    await Promise.resolve();
+    assert.equal(ownerDocument.activeElement, ownerDocument.body);
+    assert.equal(onBlur.mock.callCount(), 1);
+    p.unmount();
+  });
+}
+
+test('Desktop picker recovers lost focus after positioning but leaves another focused control alone', async (ctx) => {
+  const { input, ownerDocument, frame } = mockPickerFocus(ctx);
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load(input);
+  frame();
+  frame();
+  for (const target of [null, ownerDocument.body, ownerDocument.documentElement]) {
+    ownerDocument.activeElement = target;
+    input.dispatchEvent(new Event(target ? 'focusout' : 'blur'));
+    await Promise.resolve();
+    assert.equal(ownerDocument.activeElement, input);
+  }
+  input.dispatchEvent(new Event('blur'));
+  ownerDocument.activeElement = 'another control';
+  await Promise.resolve();
+  assert.equal(ownerDocument.activeElement, 'another control');
+  p.unmount();
+});
+
+test('Desktop picker unmount restores the exact blur descriptor and cancels pending recovery', async (ctx) => {
+  const { input, ownerDocument, frames } = mockPickerFocus(ctx);
+  const p = await setupPicker(ctx, '');
+  p.manual();
+  Object.defineProperty(input, 'blur', { value: input.blur.bind(input), configurable: true });
+  const original = Object.getOwnPropertyDescriptor(input, 'blur');
+  await p.load(input);
+  input.blur();
+  assert.equal(ownerDocument.activeElement, input);
+  input.dispatchEvent(new Event('blur'));
+  p.unmount();
+  assert.deepEqual(Object.getOwnPropertyDescriptor(input, 'blur'), original);
+  assert.equal(frames.size, 0);
+  for (const name of ['keydown', 'pointerdown']) assert.equal(getEventListeners(ownerDocument, name).length, 0);
+  for (const name of ['blur', 'focusout']) assert.equal(getEventListeners(input, name).length, 0);
+  input.blur();
+  await Promise.resolve();
+  assert.equal(ownerDocument.activeElement, ownerDocument.body);
+});
+
+test('Desktop picker recovers from backdrop focus and delayed positioning across two frames', async (ctx) => {
+  const { input, ownerDocument, frame, frames } = mockPickerFocus(ctx);
+  const p = await setupPicker(ctx, '&Co');
+  p.drawPill();
+  const backdrop = { role: 'button', tabIndex: 0 };
+  requestAnimationFrame(() => { ownerDocument.activeElement = backdrop; });
+  const loading = p.load(input);
+  assert.equal(ownerDocument.activeElement, input);
+  assert.deepEqual(input.setSelectionRange.mock.calls.map((call) => call.arguments), [[2, 2]]);
+  frame();
+  assert.equal(ownerDocument.activeElement, input);
+  assert.equal(input.focus.mock.callCount(), 2);
+  ownerDocument.activeElement = backdrop;
+  p.search().onBlur();
+  frame();
+  assert.equal(ownerDocument.activeElement, input);
+  assert.equal(input.focus.mock.callCount(), 3);
+  assert.equal(frames.size, 0);
+  assert.equal(input.setSelectionRange.mock.callCount(), 1);
+  await loading;
+  const prefix = () => p.draw().props.children[0].props.children[0];
+  assert.equal(textOf(prefix()), '&');
+  p.search().onFocus();
+  assert.equal(prefix().props.style.color, FALLBACK_COLORS.accent);
+  p.search().onBlur();
+  assert.equal(prefix().props.style.color, FALLBACK_COLORS.foregroundMuted);
+});
+
+test('Picker skips redundant focus and cancels pending frames on unmount', async (ctx) => {
+  const { input, frames, frame } = mockPickerFocus(ctx);
+  const p = await setupPicker(ctx, '');
+  p.manual();
+  await p.load(input);
+  frame();
+  assert.equal(input.focus.mock.callCount(), 1);
+  assert.equal(input.setSelectionRange.mock.callCount(), 0);
+  assert.equal(frames.size, 1);
+  p.unmount();
+  assert.equal(frames.size, 0);
+  await p.load(input);
+  assert.equal(frames.size, 1);
+  p.unmount();
+  assert.equal(frames.size, 0);
+});
+
+for (const gesture of ['pointerdown', 'Tab', 'Escape']) {
+  test('Picker respects intentional focus changes between frames via ' + gesture, async (ctx) => {
+    const { input, ownerDocument, frame } = mockPickerFocus(ctx);
+    const p = await setupPicker(ctx, '&');
+    p.drawPill();
+    await p.load(input);
+    frame();
+    ownerDocument.dispatchEvent(gesture === 'pointerdown'
+      ? new Event('pointerdown')
+      : Object.assign(new Event('keydown'), { key: gesture }));
+    input.blur();
+    assert.equal(ownerDocument.activeElement, ownerDocument.body);
+    ownerDocument.activeElement = 'another control';
+    p.search().onBlur();
+    frame();
+    assert.equal(ownerDocument.activeElement, 'another control');
+    assert.equal(input.focus.mock.callCount(), 1);
+  });
+}
+
+test('Picker merges a late composer prefix with rapid search input exactly once', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load();
+  p.search().onChangeText('p');
+  p.composer.setPrompt('&f');
+  assert.equal(p.search().value, 'fp');
+  for (const run of effectCallbacks) run();
+  assert.equal(p.search().value, 'fp');
+  p.unmount();
+  await settlePicker();
+  assert.equal(p.composer.prompt, '&fp');
+  assert.deepEqual(p.focused, [{ selection: { start: 3, end: 3 } }]);
+});
+
+test('Picker follows a delayed composer query and moves the untouched caret to its end', async (ctx) => {
+  const { input } = mockPickerFocus(ctx);
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load(input);
+  p.composer.setPrompt('&fp');
+  assert.equal(p.search().value, 'fp');
+  for (const run of effectCallbacks) run();
+  assert.deepEqual(input.setSelectionRange.mock.calls.map((call) => call.arguments), [[2, 2]]);
+});
+
+test('Opening Studio from an empty automatic picker leaves focus in settings', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  p.host.profiles = [];
+  p.drawPill();
+  const empty = await p.load();
+  catalogButton(empty, '去新建个人 Agent').onPress();
+  p.unmount();
+  await settlePicker();
+  assert.deepEqual(p.events.screen, { screenId: 'manager', params: { tab: 'roles', create: 'personal' } });
+  assert.deepEqual(p.focused, []);
+});
+
+test('Compact picker leaves focus on the composer', async (ctx) => {
+  const { input, frames } = mockPickerFocus(ctx);
+  const compact = await setupPicker(ctx, '&', true);
+  compact.drawPill();
+  await compact.load(input);
+  assert.equal(frames.size, 0);
+  assert.equal(input.focus.mock.callCount(), 0);
+});
+
+test('Without animation frames the picker retries focus once and cancels the timer on unmount', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = await setupPicker(ctx, '');
+  const input = { focus: ctx.mock.fn() };
+  p.manual();
+  await p.load(input);
+  assert.equal(input.focus.mock.callCount(), 1);
+  ctx.mock.timers.tick(0);
+  assert.equal(input.focus.mock.callCount(), 2);
+  await p.load(input);
+  p.unmount();
+  ctx.mock.timers.tick(0);
+  assert.equal(input.focus.mock.callCount(), 3);
+});
+
+test('Host-captured Escape preserves the last keystroke and restores the composer after the trigger', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  let active = 'search';
+  p.client.composers = () => [{
+    ...p.composer,
+    focus(options: unknown) {
+      active = 'composer';
+      return p.composer.focus(options);
+    },
+  }];
+  p.drawPill();
+  await p.load();
+  p.search().onChangeText('第');
+  p.search().onChangeText('第一');
+  // The host bypasses onKeyPress and unmounts before React renders the last change.
+  p.unmount();
+  active = 'trigger';
+  assert.deepEqual(p.focused, []);
+  await settlePicker();
+  assert.equal(active, 'composer');
+  assert.equal(p.composer.prompt, '&第一');
+  assert.deepEqual(p.focused, [{ selection: { start: 3, end: 3 } }]);
+});
+
+test('Backdrop dismissal uses the live composer and never overwrites a replacement draft', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load();
+  p.search().onChangeText('第一');
+  const liveFocus = ctx.mock.fn(async (_options: unknown) => {});
+  p.client.composers = ({ agentId }) => {
+    assert.equal(agentId, 'current');
+    return [{ prompt: '新草稿', setPrompt: () => assert.fail('Draft replaced'), focus: liveFocus }];
+  };
+  p.unmount();
+  await settlePicker();
+  assert.deepEqual(liveFocus.mock.calls.map((call) => call.arguments), [[{ selection: { start: 3, end: 3 } }]]);
+  assert.deepEqual(p.focused, []);
+});
+
+test('Untouched automatic picker keeps the original trigger and restores the end selection', async (ctx) => {
+  const p = await setupPicker(ctx, ' ＆Co');
+  p.drawPill();
+  await p.load();
+  p.unmount();
+  await settlePicker();
+  assert.equal(p.composer.prompt, ' ＆Co');
+  assert.deepEqual(p.focused, [{ selection: { start: 4, end: 4 } }]);
+});
+
+test('New chat closes the automatic picker without returning focus to the old composer', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load();
+  p.search().onChangeText('Co');
+  collect(p.draw(), (el) => el.type === 'Pressable' && textOf(el) === '新会话')[0].props.onPress();
+  await settlePicker();
+  assert.equal(p.events.closed, 1);
+  assert.deepEqual(p.panels, [{ panelId: 'paseo/agent', params: { agentId: 'child' } }]);
+  p.unmount();
+  await settlePicker();
+  assert.equal(p.composer.prompt, '');
+  assert.deepEqual(p.focused, []);
+});
+
+test('Composer auto-opens once per trigger, restores edits on Escape and deletes an empty trigger on Backspace', async (ctx) => {
+  const p = await setupPicker(ctx, '＆');
+  assert.match(textOf(p.drawPill()), /& 个人 Agent/);
+  p.composer.setPrompt('＆Co');
+  p.drawPill();
+  assert.equal(p.events.opened, 1);
+  const tree = await p.load();
+  assert.match(textOf(tree), /Code Review.*sample\s+· One line/);
+  assert.doesNotMatch(textOf(tree), /召唤个人 Agent|codex/);
+  assert.equal(p.search().autoFocus, true);
+  assert.equal(p.search().value, 'Co');
+  assert.equal(p.key('Backspace'), false);
+  p.search().onChangeText('missing');
+  assert.match(textOf(p.draw()), /没有叫「missing」的个人 Agent/);
+  assert.ok(p.key('Enter'));
+  assert.equal(p.events.closed, 0);
+  assert.equal(p.composer.prompt, '＆Co');
+  assert.ok(p.key('Escape'));
+  assert.equal(p.composer.prompt, '&missing');
+  p.drawPill();
+  assert.equal(p.events.opened, 1);
+  p.composer.setPrompt('');
+  p.drawPill();
+  p.composer.setPrompt('&');
+  p.drawPill();
+  assert.equal(p.events.opened, 2);
+  await p.load();
+  assert.ok(p.key('Backspace'));
+  p.unmount();
+  await settlePicker();
+  assert.equal(p.composer.prompt, '');
+  assert.equal(p.events.closed, 2);
+  assert.deepEqual(p.focused, [undefined, undefined]);
+  assert.deepEqual(p.calls, []);
+});
+
+test('Flush picker search clears the filter, resets selection and returns focus without editing the draft', async (ctx) => {
+  const p = await setupPicker(ctx, '草稿');
+  p.manual();
+  const tree = await p.load();
+  assert.deepEqual(tree.props.style, { width: 360, maxWidth: '100%', padding: 0 });
+  const header = tree.props.children[0];
+  assert.equal(header.props.style.height, 42);
+  assert.equal(header.props.style.borderBottomWidth, 1);
+  assert.equal(header.props.style.borderBottomColor, FALLBACK_COLORS.border);
+  assert.equal(header.props.style.borderWidth, undefined);
+  assert.equal(header.props.style.borderColor, undefined);
+  assertNoInputOutlines(header);
+  assert.equal(p.search().style.height, 36);
+  assert.equal(p.search().style.borderWidth, 0);
+  const focus = ctx.mock.fn();
+  const scrollTo = ctx.mock.fn();
+  p.search().ref.current = { focus };
+  collect(tree, (el) => el.type === 'ScrollView')[0].props.ref.current = { scrollTo };
+  p.search().onChangeText('＆Writer');
+  assert.ok(catalogButton(p.draw(), '&Writer').accessibilityState.selected);
+  const clear = catalogButton(p.draw(), '清空搜索');
+  assert.equal(textOf(clear.children), '×');
+  assert.equal(clear.style({ pressed: true }).opacity, 0.7);
+  assert.equal(clear.style({ pressed: false }).outlineWidth, 0);
+  scrollTo.mock.resetCalls();
+  clear.onPress();
+  assert.equal(p.search().value, '');
+  assert.equal(focus.mock.callCount(), 1);
+  assert.deepEqual(scrollTo.mock.calls[0].arguments, [{ y: 0, animated: false }]);
+  assert.ok(catalogButton(p.draw(), '&Code Review').accessibilityState.selected);
+  assert.equal(collect(p.draw(), (el) => el.props?.accessibilityLabel === '清空搜索').length, 0);
+  assert.equal(p.composer.prompt, '草稿');
+  assert.equal(p.events.closed, 0);
+});
+
+for (const [platform, shortcut] of [['Linux', 'Ctrl+↵'], ['MacIntel', '⌘↵']]) {
+  test('Desktop picker renders separate shortcut keycaps on ' + platform, async (ctx) => {
+    const p = await setupPicker(ctx, '');
+    ctx.mock.getter(globalThis.navigator, 'platform', () => platform);
+    p.manual();
+    const tree = await p.load();
+    const footer = tree.props.children.at(-1);
+    assert.equal(footer.props.style.borderTopWidth, 1);
+    assert.equal(footer.props.style.flexWrap, 'wrap');
+    const caps = collect(footer, (el) => el.type === 'View' && el.props.style.height === 18);
+    assert.deepEqual(caps.map(textOf), ['↵', shortcut, 'Esc']);
+    assert.deepEqual(collect(footer, (el) => el.type === 'Text').map(textOf),
+      ['↵', '填入 &召唤名', shortcut, '新会话', 'Esc', '收起']);
+    p.composer.setPrompt('check this');
+    uiHook.locale = 'en';
+    assert.deepEqual(collect(p.draw().props.children.at(-1), (el) => el.type === 'Text').map(textOf),
+      ['↵', 'Insert &name', shortcut, 'New chat with text', 'Esc', 'Close']);
+  });
+}
+
+test('Picker arrows, hover, filter, Enter and submit fallback share one selection and never send', async (ctx) => {
+  const p = await setupPicker(ctx, '帮我审一下');
+  p.manual();
+  const tree = await p.load();
+  assert.match(textOf(tree), /带草稿新会话/);
+  assert.equal(collect(tree, (el) => el.type === 'Pressable' && textOf(el) === '新会话').length, 1);
+  const active = () => collect(p.draw(), (el) => el.props?.accessibilityState?.selected).map((el) => el.props.accessibilityLabel);
+  assert.deepEqual(active(), ['&Code Review']);
+  assert.ok(p.key('ArrowUp'));
+  assert.deepEqual(active(), ['&Writer']);
+  assert.ok(p.key('ArrowDown'));
+  assert.deepEqual(active(), ['&Code Review']);
+  catalogButton(p.draw(), '&Writer').onHoverIn();
+  assert.deepEqual(active(), ['&Writer']);
+  p.search().onChangeText('check');
+  assert.deepEqual(active(), ['&Code Review']);
+  p.search().onChangeText('');
+  assert.equal(p.key('Backspace'), false);
+  p.key('ArrowDown');
+  assert.ok(p.key('Enter'));
+  assert.equal(p.composer.prompt, '&Writer 帮我审一下');
+  const end = p.composer.prompt.length;
+  assert.deepEqual(p.focused, [{ selection: { start: end, end } }]);
+  assert.equal(p.events.closed, 1);
+  p.manual();
+  await p.load();
+  p.search().onSubmitEditing();
+  assert.equal(p.composer.prompt, '&「Code Review」 帮我审一下');
+  assert.equal(p.events.closed, 2);
+  assert.deepEqual(p.calls, []);
+});
+
+test('Keyboard selection scrolls beyond five rows and search resets to the first result', async (ctx) => {
+  const p = await setupPicker(ctx, '');
+  p.host.profiles[1].systemPrompt = '  ';
+  for (let n = 3; n <= 7; n++) {
+    p.host.profiles.push({ ...p.host.profiles[0], id: 'id' + n, name: 'Name' + n });
+  }
+  p.manual();
+  const tree = await p.load();
+  const list = collect(tree, (el) => el.type === 'ScrollView')[0].props;
+  assert.equal(list.style.maxHeight, 272);
+  assert.equal(list.contentContainerStyle.padding, 6);
+  assert.equal(list.keyboardShouldPersistTaps, 'handled');
+  const [first, second] = list.children;
+  for (const row of list.children) {
+    assert.equal(row.props.style.height, 52);
+    assert.equal(row.props.style.borderRadius, 6);
+    assert.equal(row.props.style.borderLeftWidth, undefined);
+    assert.equal(row.props.style.borderLeftColor, undefined);
+  }
+  assert.equal(first.props.style.backgroundColor, FALLBACK_COLORS.surface2);
+  assert.equal(second.props.style.backgroundColor, 'transparent');
+  assert.doesNotMatch(textOf(second), /·/);
+  const [main, newChat] = first.props.children;
+  assert.equal(main.props.style({ pressed: true }).opacity, 0.82);
+  assert.equal(newChat.props.style({ pressed: false }).height, 26);
+  assert.equal(newChat.props.style({ pressed: false }).outlineWidth, 0);
+  const offsets: number[] = [];
+  list.ref.current = { scrollTo({ y }: { y: number }) { offsets.push(y); } };
+  p.key('ArrowUp');
+  assert.deepEqual(offsets, [104]);
+  assert.ok(catalogButton(p.draw(), '&Name7').accessibilityState.selected);
+  list.onScroll({ nativeEvent: { contentOffset: { y: 104 } } });
+  for (let i = 0; i < 4; i++) p.key('ArrowUp');
+  assert.deepEqual(offsets, [104]);
+  p.key('ArrowUp');
+  assert.deepEqual(offsets, [104, 52]);
+  list.onScroll({ nativeEvent: { contentOffset: { y: 52 } } });
+  p.search().onChangeText('Name');
+  assert.deepEqual(offsets, [104, 52, 0]);
+  assert.ok(catalogButton(p.draw(), '&Name3').accessibilityState.selected);
+  p.key('Escape');
+  assert.equal(p.composer.prompt, '');
+  assert.deepEqual(p.focused, [undefined]);
+});
+
+test('Ctrl+Enter opens a blank chat once, Meta+Enter sends the draft and prefers the layout hook', async (ctx) => {
+  const p = await setupPicker(ctx, '&Co');
+  p.drawPill();
+  await p.load();
+  assert.ok(p.key('Enter', { ctrlKey: true }));
+  assert.match(textOf(p.draw()), /正在开…/);
+  assert.equal(p.search().editable, false);
+  assert.equal(collect(p.draw(), (el) => el.props?.accessibilityLabel === '清空搜索').length, 0);
+  p.key('Enter', { ctrlKey: true });
+  assert.equal(p.composer.prompt, '&Co');
+  await settlePicker();
+  assert.deepEqual(p.calls, [{ workspaceId: 'demo', profileId: 'check' }]);
+  assert.equal(p.composer.prompt, '');
+  assert.equal(p.events.closed, 1);
+  const panel = { panelId: 'paseo/agent', params: { agentId: 'child' } };
+  assert.deepEqual(p.panels, [panel]);
+  const hookPanels: unknown[] = [];
+  uiHook.workspaceLayout = (id) => {
+    assert.equal(id, 'demo');
+    return { open(input) {
+      assert.equal(p.events.closed, 2);
+      assert.equal(p.composer.prompt, '');
+      hookPanels.push(input);
+    } };
+  };
+  p.composer.setPrompt('&「Code Review」 检查');
+  p.manual();
+  await p.load();
+  p.key('ArrowDown');
+  assert.ok(p.key('Enter', { metaKey: true }));
+  await settlePicker();
+  assert.deepEqual(p.calls[1], { workspaceId: 'demo', profileId: 'second', task: '检查' });
+  assert.deepEqual(hookPanels, [panel]);
+  assert.deepEqual(p.panels, [panel]);
+  assert.deepEqual(p.focused, []);
+});
+
+test('Opening a chat preserves edits made in the main composer while the RPC is pending', async (ctx) => {
+  const p = await setupPicker(ctx, '原来的任务');
+  const request = Promise.withResolvers<unknown>();
+  const success = p.host.invoke;
+  p.host.invoke = () => request.promise;
+  p.manual();
+  await p.load();
+  p.key('Enter', { ctrlKey: true });
+  const original = p.composer;
+  original.setPrompt('后来写的草稿');
+  assert.ok(Object.isFrozen(original));
+  assert.notEqual(original, p.composer);
+  assert.equal(original.prompt, '原来的任务');
+  p.draw();
+  request.resolve(success());
+  await settlePicker();
+  assert.deepEqual(p.calls, [{ workspaceId: 'demo', profileId: 'check', task: '原来的任务' }]);
+  assert.equal(p.panels.length, 1);
+  assert.equal(p.composer.prompt, '后来写的草稿');
+});
+
+for (const [lookup, draft, expected] of [
+  ['live', '新草稿', '新草稿'],
+  ['live', '原任务', ''],
+  ['missing', '原任务', '原任务'],
+  ['empty', '新草稿', '新草稿'],
+  ['throws', '新草稿', '新草稿'],
+] as const) {
+  test('After picker unmount only a current, unchanged snapshot can be cleared: ' + lookup + '/' + draft, async (ctx) => {
+    const p = await setupPicker(ctx, '原任务');
+    if (lookup !== 'missing') {
+      p.client.composers = ({ agentId }) => {
+        if (lookup === 'throws') throw Error('Composer unavailable');
+        return lookup === 'live' && agentId === 'current' ? [p.composer] : [];
+      };
+    }
+    p.manual();
+    await p.load();
+    p.key('Enter', { ctrlKey: true });
+    p.unmount();
+    p.composer.setPrompt(draft);
+    await settlePicker();
+    assert.equal(p.composer.prompt, expected);
+    assert.equal(p.panels.length, 1);
+  });
+}
+
+test('IME confirmation including WebKit keyCode 229 leaves the picker and composer untouched', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load();
+  assert.equal(p.key('Enter', { isComposing: true }), false);
+  assert.equal(p.key('Enter', { isComposing: false, keyCode: 229 }), false);
+  assert.equal(p.key('Enter', { metaKey: true, keyCode: 229 }), false);
+  assert.deepEqual(p.calls, []);
+  assert.equal(p.events.closed, 0);
+  assert.equal(p.composer.prompt, '&');
+  assert.ok(p.key('Enter'));
+  p.unmount();
+  await settlePicker();
+  assert.equal(p.composer.prompt, '&「Code Review」 ');
+  assert.equal(p.focused.length, 1);
+});
+
+test('Compact picker keeps draft and stays open on failure, then supports retry and navigation fallback', async (ctx) => {
+  const p = await setupPicker(ctx, '保留任务', true);
+  const before = toasts.length;
+  uiHook.workspaceLayout = () => ({ open() { throw Error('Navigation unavailable'); } });
+  p.manual();
+  const tree = await p.load();
+  assert.equal(p.search().autoFocus, false);
+  assert.match(textOf(tree), /点一行填入 &召唤名/);
+  assert.doesNotMatch(textOf(tree), /↵|Esc/);
+  const buttons = () => collect(p.draw(), (el) => el.type === 'Pressable' && textOf(el) === '新会话');
+  assert.equal(buttons().length, 2);
+  const success = p.host.invoke;
+  p.host.invoke = () => ({ ok: false, code: 'LAUNCH_FAILED', message: 'Host busy' });
+  buttons()[1].props.onPress();
+  await settlePicker();
+  const banner = p.draw().props.children[1];
+  assert.match(textOf(banner), /没开成：Host busy/);
+  assert.equal(banner.props.style.backgroundColor, FALLBACK_COLORS.surface0);
+  assert.equal(banner.props.children.props.style.color, FALLBACK_COLORS.statusDanger);
+  assert.equal(p.events.closed, 0);
+  assert.equal(p.composer.prompt, '保留任务');
+  assert.deepEqual(p.calls, [{ workspaceId: 'demo', profileId: 'second', task: '保留任务' }]);
+  p.host.invoke = () => { throw Error('Offline'); };
+  buttons()[0].props.onPress();
+  await settlePicker();
+  assert.match(textOf(p.draw()), /没开成：Offline/);
+  assert.equal(p.composer.prompt, '保留任务');
+  assert.equal(p.events.closed, 0);
+  assert.equal(toasts.length, before);
+  p.host.invoke = success;
+  buttons()[0].props.onPress();
+  await settlePicker();
+  assert.equal(p.composer.prompt, '');
+  assert.equal(p.events.closed, 1);
+  assert.match(toasts[before][1], /会话列表最上面/);
+  uiHook.workspaceLayout = () => ({ open: async () => { throw Error('Unsupported'); } });
+  p.manual();
+  await p.load();
+  buttons()[0].props.onPress();
+  await settlePicker();
+  assert.match(toasts[before + 1][1], /会话列表最上面/);
+  toasts.length = before;
+});
+
+test('Picker follows the main composer, supports row presses and distinguishes managed empty states', async (ctx) => {
+  const p = await setupPicker(ctx, '&');
+  p.drawPill();
+  await p.load();
+  p.composer.setPrompt('&Rev');
+  assert.equal(p.search().value, 'Rev');
+  catalogButton(p.draw(), '&Code Review').onPress();
+  assert.equal(p.composer.prompt, '&「Code Review」 ');
+  assert.equal(p.focused.length, 1);
+  p.composer.setPrompt('');
+  p.draw();
+  for (const run of effectCallbacks) run();
+  assert.equal(p.events.closed, 2);
+  p.host.profiles = [];
+  p.manual();
+  const empty = await p.load();
+  catalogButton(empty, '去新建个人 Agent').onPress();
+  assert.deepEqual(p.events.screen, { screenId: 'manager', params: { tab: 'roles', create: 'personal' } });
+  p.install(false);
+  p.manual();
+  const managed = await p.load();
+  assert.match(textOf(managed), /主控设备.*共享配置 › Agent 角色/);
+  assert.doesNotMatch(textOf(managed), /Paseo Fleet|去新建个人 Agent/);
+});
+
+test('Loading latest requires an explicit discard, and undo expires after five seconds', (ctx) => {
+  beginRedesignTest(ctx);
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  const { draw, press, slot, kit } = flowDashboard();
+  press('共享技能');
+  press(flowToggle);
+  field(draw(), '节点名称').onChangeText('待撤销');
+  press('放弃修改');
+  ctx.mock.timers.tick(4999);
+  assert.match(textOf(draw()), /已放弃 1 处修改/);
+  ctx.mock.timers.tick(1);
+  assert.doesNotMatch(textOf(draw()), /已放弃|撤销/);
+  field(draw(), '节点名称').onChangeText('本地修改');
+  const remote = { ...kit, baseRevision: 'b'.repeat(40) };
+  states[slot + 4] = { revision: remote.baseRevision, data: remote };
+  press('加载最新');
+  assert.match(textOf(draw()), /加载最新会覆盖流程图的 1 处未保存修改/);
+  assert.equal(states[slot], kit);
+  press('回去看看');
+  assert.equal(field(draw(), '节点名称').value, '本地修改');
+  press('加载最新');
+  press('放弃并离开');
+  assert.equal(states[slot], remote);
+  assert.equal(field(draw(), '节点名称').value, '计划');
+  assert.doesNotMatch(textOf(draw()), /处未保存|回去看看/);
+});
+
+test('A background failure offers a persistent return to the originating skill, gear, node and retry', async (ctx) => {
+  beginRedesignTest(ctx);
+  const { draw, press, select } = flowDashboard();
+  const gate = Promise.withResolvers<unknown>();
+  rpcHandler = () => gate.promise;
+  press('共享技能');
+  press(flowToggle);
+  press('深入');
+  select('build');
+  field(draw(), '节点名称').onChangeText('恢复草稿');
+  press('保存');
+  assert.match(textOf(draw()), /正在保存到配置仓库/);
+  press('同步设备');
+  assert.equal(catalogButton(draw(), '同步设备').accessibilityState.selected, true);
+  gate.resolve({ ok: false, code: 'PUSH_FAILED', message: 'Unavailable' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(textOf(draw()), /「code-review」同步失败/);
+  press('去处理');
+  assert.equal(catalogButton(draw(), '共享技能').accessibilityState.selected, true);
+  assert.match(textOf(draw()), /没保存成功.*你的修改还在/);
+  press('继续编辑');
+  assert.equal(field(draw(), '节点名称').value, '恢复草稿');
+  assert.match(textOf(draw()), /● 1 处未保存/);
+});
+
+test('Saving a different skill preserves the pending priority and advances its revision only for an unchanged route base', async (ctx) => {
+  beginRedesignTest(ctx);
+  const { kit, workflow } = flowKit();
+  const { createNodeDraft } = await import('../client/workflow-node-draft.ts');
+  const first = { skillName: 'code-review', modeId: 'gear0', stageId: 'build' };
+  const other = { ...first, skillName: 'test-plan' };
+  kit.skillWorkflows[other.skillName] = workflow;
+  let current = kit;
+  const writes: Record<string, unknown>[] = [];
+  const revision = 'b'.repeat(40);
+  const effective = revision + '+' + 'e'.repeat(40);
+  const options = {
+    writable: true, hostModels: [makeHostModel({ serverId: 'beta', label: 'beta' })], rpc: uiHook.rpc,
+    onRequestLatest: unexpectedWorkflowConflict,
+    onPublishBusyChange: () => {},
+    onGitPublished: (next: typeof kit) => { current = next; },
+    onPushHost: async () => writes.length > 1
+      ? { ok: true, message: 'ok' }
+      : { ok: false, message: 'offline' },
+    toast: { show: () => {}, error: () => {} },
+  };
+  rpcHandler = (_name, input) => {
+    writes.push(input);
+    return {
+      ok: true, newRevision: revision, hubSource: {},
+      kit: { ...kit, baseRevision: revision, effectiveRevision: effective },
+    };
+  };
+  let hidden!: ReturnType<typeof useHiddenUpstreamController>;
+  let roles!: ReturnType<typeof useRoleReorderController>;
+  function draw() {
+    render(() => {
+      roles = useRoleReorderController({ ...options, kit: current });
+      hidden = useHiddenUpstreamController({ ...options, kit: current, priority: roles.priority });
+      return null;
+    });
+    return hidden.flow;
+  }
+  draw().atNode(roles.priority, first).change({ type: 'move', id: 'review', role: 'worker', delta: -1 });
+  draw().patch(createNodeDraft(first, workflow, 'en'), { name: 'Review' });
+  draw().patch(createNodeDraft(other, workflow, 'en'), { name: 'Test' });
+  assert.equal(draw().count, 3);
+  await draw().save(other, workflow, true);
+  assert.equal(writes[0].roleRoutes, undefined);
+  assert.equal(draw().failed, true);
+  assert.equal(draw().summary(other.skillName).count, 0);
+  assert.equal(draw().summary(first.skillName).count, 2);
+  draw().reportVisibility(false);
+  draw().toggleDetails();
+  assert.equal(draw().ui.offscreen, true);
+  assert.equal(draw().ui.details, true);
+  draw().closeProgress();
+  assert.equal(draw().ui.source, undefined);
+  assert.equal(draw().ui.offscreen, false);
+  assert.equal(draw().ui.details, false);
+  assert.equal(draw().publish.isActive, false);
+  assert.equal(draw().summary(first.skillName).drafts[0].name, 'Review');
+  assert.equal(roles.priority.stale, false);
+  assert.equal(draw().summary(first.skillName).affected.length, 2);
+  draw().patch(createNodeDraft(first, workflow, 'en'), { name: 'Build' });
+  assert.equal(draw().count, 1);
+  await draw().save(first, workflow, true);
+  assert.equal(writes[1].roleRoutesBaseRevision, effective);
+  assert.deepEqual(writes[1].upsertedSkills, []);
+  assert.equal(draw().count, 0);
 });

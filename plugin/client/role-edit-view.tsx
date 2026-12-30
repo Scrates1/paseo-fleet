@@ -2,6 +2,7 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { ActivityIndicator, Text, View } from "react-native";
 import type { HubKitGetOutput } from "../shared/contracts.ts";
 import type { Rpc } from "../shared/remote-ops.ts";
+import type { FlowReturn } from "./dashboard.tsx";
 import { DetailPageLayout } from "./detail-page-layout.tsx";
 import type { HostViewModel, HubSourceInfo } from "./fleet-model.ts";
 import type { UpstreamLocale } from "./i18n.ts";
@@ -24,6 +25,11 @@ import { ActionButton, InlineBanner } from "./ui-primitives.tsx";
 
 export interface RoleEditViewProps extends Pick<HostCatalogProps, "fleetCatalog" | "onRefreshHostModels"> {
   open?: boolean;
+  intent?: "personal" | "preset";
+  returnTo?: FlowReturn;
+  stageName?: string;
+  usageCount?: number;
+  onSaved?: () => void;
   roleId: string | null; // null = create new role
   initialDraft?: Partial<KitProfile> | null;
   kit: HubKitGetOutput | null;
@@ -105,53 +111,8 @@ export function RoleEditBody(props: RoleEditViewProps) {
   const { handleCopyRoleBackup, executeResetToUpstream } = commands;
 
   // P0-1 & P0-2: Never destroy active PublishProgressPanel mid-delete, and show loading if kit hasn't arrived yet.
-  if (!publish.isActive && !isCreate && !kit) {
-    return (
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: colors.surface0,
-          padding: 28,
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 10,
-        }}
-      >
-        <ActivityIndicator size="small" color={colors.accent} />
-        <Text style={{ fontSize: 13, color: colors.foregroundMuted }}>
-          {t("roleEdit.loadingRoleConfig")}
-        </Text>
-      </View>
-    );
-  }
-
-  if (!publish.isActive && !isCreate && !existingRole) {
-    return (
-      <DetailPageLayout
-        backLabel={t("roleEdit.backLabelArrow")}
-        backTestLabel={t("roleEdit.backLabelA11y")}
-        onBack={onClose}
-        title={t("roles.title")}
-        compact={compact}
-        colors={colors}
-      >
-        <InlineBanner
-          tone="neutral"
-          title={t("roleEdit.missingRoleTitle")}
-          message={t("roleEdit.missingRoleBody")}
-          colors={colors}
-          actions={
-            <ActionButton
-              label={t("roles.backToRolesDone")}
-              variant="primary"
-              size="sm"
-              onPress={onClose}
-              colors={colors}
-            />
-          }
-        />
-      </DetailPageLayout>
-    );
+  if (!publish.isActive && !isCreate && (!kit || !existingRole)) {
+    return renderUnavailableRole(props, draft);
   }
 
   const options = getRoleSaveOptions(draft, navigation, props, details);
@@ -171,13 +132,18 @@ export function RoleEditBody(props: RoleEditViewProps) {
 
   return (
     <DetailPageLayout
-      backLabel={t("roleEdit.backLabelArrow")}
-      backTestLabel={t("roleEdit.backLabelA11y")}
+      backLabel={t(props.returnTo ? "flow.back" : "roleEdit.backLabelArrow")}
+      backTestLabel={t(props.returnTo ? "flow.back" : "roleEdit.backLabelA11y")}
       backDisabled={publish.isGitSaving}
       onBack={requestClose}
       title={pageTitle}
       titleAccessory={titleAccessory}
       headerRight={headerRight}
+      headerExtra={props.returnTo && (
+        <Text style={{ fontSize: 12, color: colors.foregroundMuted }}>
+          {t("flow.trail", { skill: props.returnTo.skillName, node: props.stageName ?? props.returnTo.stageId })}
+        </Text>
+      )}
       topBanner={topBanner}
       footer={footer}
       maxWidth={contentMaxWidth}
@@ -208,7 +174,7 @@ export function RoleEditBody(props: RoleEditViewProps) {
                 : undefined
             }
             onDoneClose={onClose}
-            doneButtonLabel={t("roles.backToRolesDone")}
+            doneButtonLabel={t(props.returnTo ? "flow.back" : "roles.backToRolesDone")}
           />
         </View>
       ) : (
@@ -242,6 +208,13 @@ export function RoleEditBody(props: RoleEditViewProps) {
             />
           )}
 
+          {props.returnTo && existingRole && (
+            <InlineBanner
+              tone="accent"
+              message={t("flow.impact", { name: existingRole.name, count: props.usageCount ?? 0 })}
+              colors={colors}
+            />
+          )}
           {provenanceBanner}
 
           {confirmAction === "reset" && existingRole && (
@@ -281,4 +254,58 @@ export function RoleEditBody(props: RoleEditViewProps) {
       )}
     </DetailPageLayout>
   );
+}
+
+function renderUnavailableRole(props: RoleEditViewProps, draft: ReturnType<typeof useRoleDraft>) {
+  const { kit, colors, onClose, compact } = props;
+  const { t, existingRole } = draft;
+  if (!kit) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: colors.surface0,
+          padding: 28,
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 10,
+        }}
+      >
+        <ActivityIndicator size="small" color={colors.accent} />
+        <Text style={{ fontSize: 13, color: colors.foregroundMuted }}>
+          {t("roleEdit.loadingRoleConfig")}
+        </Text>
+      </View>
+    );
+  }
+
+  if (!existingRole) {
+    return (
+      <DetailPageLayout
+        backLabel={t(props.returnTo ? "flow.back" : "roleEdit.backLabelArrow")}
+        backTestLabel={t(props.returnTo ? "flow.back" : "roleEdit.backLabelA11y")}
+        onBack={onClose}
+        title={t("roles.title")}
+        compact={compact}
+        colors={colors}
+      >
+        <InlineBanner
+          tone="neutral"
+          title={t("roleEdit.missingRoleTitle")}
+          message={t("roleEdit.missingRoleBody")}
+          colors={colors}
+          actions={
+            <ActionButton
+              label={t("roles.backToRolesDone")}
+              variant="primary"
+              size="sm"
+              onPress={onClose}
+              colors={colors}
+            />
+          }
+        />
+      </DetailPageLayout>
+    );
+  }
+  return null;
 }

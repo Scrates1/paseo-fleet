@@ -7,6 +7,7 @@ import {
   type EnrollmentPolicy,
 } from "../shared/settings.ts";
 import { generateDuplicateSkillSlug } from "./dashboard-model.ts";
+import type { Destination } from "./dashboard-transition.ts";
 import type { RoleEditorState, SkillEditorState } from "./dashboard.tsx";
 import type { TranslateFn, UpstreamLocale } from "./i18n.ts";
 import type { KitProfile } from "./kit-model.ts";
@@ -14,6 +15,17 @@ import type { KitStoreState } from "./kit-store.ts";
 import type { useFleetController, UseFleetControllerOptions } from "./use-fleet-controller.ts";
 import type { useRoleReorderController } from "./use-role-reorder.ts";
 import type { WorkspaceNav } from "./workspace-nav-rail.tsx";
+
+export function handleSameTabRolesClick(roleReorder: ReturnType<typeof useRoleReorderController>) {
+  if (roleReorder.publish.isRunning || roleReorder.dirty) return;
+  if (roleReorder.priority?.inlineOpen) {
+    roleReorder.priority.cancelInline();
+    return;
+  }
+  const orderMode =
+    roleReorder.orderModeActive ?? Boolean(roleReorder.active && !roleReorder.priority);
+  if (orderMode) roleReorder.cancel();
+}
 
 export function createEditorActions({
   setRoleEditor,
@@ -30,7 +42,7 @@ export function createEditorActions({
 }: {
   setRoleEditor: React.Dispatch<React.SetStateAction<RoleEditorState>>;
   setRoleDirty: React.Dispatch<React.SetStateAction<boolean>>;
-  setPendingNav: React.Dispatch<React.SetStateAction<WorkspaceNav | null>>;
+  setPendingNav: React.Dispatch<React.SetStateAction<Destination | null>>;
   setSkillEditor: React.Dispatch<React.SetStateAction<SkillEditorState>>;
   setSkillDirty: React.Dispatch<React.SetStateAction<boolean>>;
   fleet: ReturnType<typeof useFleetController>;
@@ -72,6 +84,7 @@ export function createEditorActions({
     setRoleEditor({
       open: true,
       mode: "create",
+      intent: role.systemPrompt?.trim() ? "personal" : "preset",
       instanceKey: key,
       initialDraft: {
         name: `${role.name || role.id} ${t("roles.copySuffix")}`,
@@ -79,7 +92,7 @@ export function createEditorActions({
         model: role.model,
         modeId: role.modeId ?? "",
         thinkingOptionId: role.thinkingOptionId ?? "",
-        notes: role.notes ?? "",
+        systemPrompt: role.systemPrompt ?? "",
       },
     });
   }
@@ -91,6 +104,7 @@ export function createEditorActions({
     }
     const existingNames = [
       ...kitSkillsList.map((s) => s.name),
+      ...(kitStore.kit.disabledSkills ?? []).map((s) => s.name),
       ...(kitStore.disabledUpstreamSkills ?? []).map((s) => s.name),
     ];
     const nextSlug = generateDuplicateSkillSlug(skill.name, existingNames);
@@ -222,7 +236,7 @@ export function createNavSwitch({
   mcpDirty: boolean;
   upstreamDirty: boolean;
   policySettingsDirty: boolean;
-  setPendingNav: React.Dispatch<React.SetStateAction<WorkspaceNav | null>>;
+  setPendingNav: React.Dispatch<React.SetStateAction<Destination | null>>;
   setRoleEditor: React.Dispatch<React.SetStateAction<RoleEditorState>>;
   setRoleDirty: React.Dispatch<React.SetStateAction<boolean>>;
   setSkillEditor: React.Dispatch<React.SetStateAction<SkillEditorState>>;
@@ -231,16 +245,11 @@ export function createNavSwitch({
 }) {
   function requestNavSwitch(nextNav: WorkspaceNav) {
     if (nextNav === activeNav) {
-      if (activeNav === "roles" && roleEditor.open) {
+      if (roleEditor.open) {
         if (roleCloseHandlerRef.current) roleCloseHandlerRef.current();
         else closeRoleDetail();
-      } else if (activeNav === "roles" && roleReorder.active) {
-        if (roleReorder.publish.isRunning || roleReorder.dirty) {
-          // Stage-2 background sync is already running or user is still reordering on Roles:
-          // never pop a busy error toast or dirty switch banner when clicking the already-active Roles tab.
-          return;
-        }
-        roleReorder.cancel();
+      } else if (activeNav === "roles") {
+        handleSameTabRolesClick(roleReorder);
       } else if (activeNav === "skills" && skillEditor.open) {
         if (skillCloseHandlerRef.current) skillCloseHandlerRef.current();
         else closeSkillDetail();
@@ -258,7 +267,7 @@ export function createNavSwitch({
       roleDirty ||
       managedHostDirty ||
       skillDirty ||
-      roleReorder.dirty ||
+      roleReorder.orderModeActive && roleReorder.dirty ||
       mcpDirty ||
       upstreamDirty ||
       policySettingsDirty
@@ -270,7 +279,7 @@ export function createNavSwitch({
       setRoleEditor({ open: false });
       setRoleDirty(false);
     }
-    if (roleReorder.active && !roleReorder.publish.isRunning) roleReorder.cancel();
+    if (roleReorder.active && !roleReorder.publish.isRunning && !roleReorder.dirty) roleReorder.cancel();
     if (skillEditor.open) {
       setSkillEditor({ open: false, originalName: null });
       setSkillDirty(false);

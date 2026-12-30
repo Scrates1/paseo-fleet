@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { KitPublishErrorCode } from "../shared/contracts.ts";
 
@@ -36,7 +36,7 @@ export function isOriginUrlExactMatch(checkoutDir: string, repository: string): 
   }
 }
 
-function gitEnv(): NodeJS.ProcessEnv {
+function gitEnv(args: readonly string[]): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     GIT_TERMINAL_PROMPT: "0",
@@ -47,6 +47,11 @@ function gitEnv(): NodeJS.ProcessEnv {
     LANGUAGE: "C",
   };
   delete env.LC_ALL;
+  // A damaged mirror (e.g. invalid HEAD) must never fall back to a parent checkout.
+  if (args[0] === "-C" && args[1]) {
+    const parent = dirname(resolve(args[1]));
+    env.GIT_CEILING_DIRECTORIES = [parent, env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(delimiter);
+  }
   if (process.platform !== "win32" && !env.GIT_SSH_COMMAND) {
     env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes -o ConnectTimeout=10";
   }
@@ -58,7 +63,7 @@ export async function runGit(gitBin: string, args: string[], timeoutMs = 45000):
     gitBin,
     ["-c", "protocol.ext.allow=never", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=8", ...args],
     {
-      env: gitEnv(),
+      env: gitEnv(args),
       timeout: timeoutMs,
       maxBuffer: 4 * 1024 * 1024,
       windowsHide: true,

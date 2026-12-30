@@ -24,6 +24,10 @@ IGNORED_SKILL_DIRS = frozenset({"__pycache__"})
 IGNORED_SKILL_FILES = frozenset({".DS_Store"})
 IGNORED_SKILL_SUFFIXES = (".pyc", ".pyo")
 MANAGED_COPY_MARKER = ".paseo-fleet-managed"
+PERSONAL_AGENT_PLUGIN_ID = "paseo-personal-agents"
+HUB_PLUGIN_ID = "paseo-fleet"
+ALLOWED_PLUGIN_ROOT_FILES = frozenset({"paseo-plugin.json", "index.client.tsx", "index.server.ts"})
+ALLOWED_PLUGIN_SUBDIRS = frozenset({"client", "server", "shared"})
 SKILL_PLACEHOLDER_RE = re.compile(r"\{\{SKILL_PATH:([A-Za-z0-9][A-Za-z0-9._-]{0,63})\}\}")
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
@@ -36,10 +40,65 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
+def _auto_exclusions(intents):
+    pairs = intents.get("auto_exclusions", [])
+    if not isinstance(pairs, list) or not all(
+        isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) and v for v in pair)
+        for pair in pairs
+    ):
+        raise ValueError("Invalid automatic model exclusions")
+    return {tuple(pair) for pair in pairs}
+
+
+def _automatic_override(row, profile, exclusions=frozenset()):
+    """Exclude explicitly listed provider/model pairs from automatic overrides or patch bases."""
+    if not isinstance(row, dict):
+        return None
+    pair = tuple(row.get(key) or (profile or {}).get(key) for key in ("provider", "model"))
+    if not all(isinstance(v, str) and v for v in pair):
+        return None
+    if pair in exclusions:
+        return None
+    return row
+
+
+def _normalize_profile_system_prompt(raw):
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or "\0" in raw:
+        raise ValueError("Profile systemPrompt must be a string without NUL bytes")
+    normalized = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not normalized:
+        return None
+    if len(normalized) > 16384:
+        raise ValueError("Profile systemPrompt exceeds 16384 characters")
+    return normalized
+
+
+def _finalize_effective_profile(profile):
+    for key in ("id", "name", "provider", "model"):
+        if not isinstance(profile.get(key), str) or not profile[key].strip():
+            raise ValueError(f"Profile requires a nonempty {key}")
+    for opt_key in ("modeId", "thinkingOptionId"):
+        if opt_key in profile and (
+            not isinstance(profile[opt_key], str) or not profile[opt_key].strip()
+        ):
+            raise ValueError(f"Profile {opt_key} must be a nonempty string")
+    if "systemPrompt" in profile:
+        norm_prompt = _normalize_profile_system_prompt(profile.get("systemPrompt"))
+        if norm_prompt is None:
+            profile.pop("systemPrompt", None)
+        else:
+            profile["systemPrompt"] = norm_prompt
+
+
 def effective_profiles(bundle, host):
-    profiles = copy.deepcopy(bundle["profiles"])
-    if not profiles or not isinstance(profiles, list):
+    raw_profiles = copy.deepcopy(bundle["profiles"])
+    if not raw_profiles or not isinstance(raw_profiles, list):
         raise ValueError("profiles must be a nonempty list")
+    profiles = [p for p in raw_profiles if not (isinstance(p, dict) and p.get("enabled") is False)]
+    if not profiles:
+        raise ValueError("profiles must contain at least one enabled profile")
     ids = [p["id"] for p in profiles]
     if len(set(ids)) != len(ids):
         raise ValueError("Duplicate profile IDs")
@@ -51,6 +110,8 @@ def effective_profiles(bundle, host):
     if set(overrides) - set(ids):
         raise ValueError("Override refers to an unknown profile ID")
     for profile in profiles:
+        profile.pop("notes", None)
+        profile.pop("enabled", None)
         orig_provider = profile.get("provider")
         changes = overrides.get(profile["id"])
         if changes is None:
@@ -59,6 +120,9 @@ def effective_profiles(bundle, host):
             raise ValueError("A host override must be an object")
         if "id" in changes:
             raise ValueError("A host override cannot change a profile ID")
+        meta = host.get("profile_override_meta")
+        if isinstance(meta, dict) and _classify_stored_override(profile["id"], overrides, meta)[1] == "auto":
+            changes = _automatic_override(changes, profile) or {}
         if (
             isinstance(changes.get("provider"), str)
             and changes["provider"].strip()
@@ -75,14 +139,7 @@ def effective_profiles(bundle, host):
                 profile[key] = {**(profile.get(key) or {}), **value}
             else:
                 profile[key] = value
-        for key in ("id", "name", "provider", "model"):
-            if not isinstance(profile.get(key), str) or not profile[key].strip():
-                raise ValueError(f"Profile requires a nonempty {key}")
-        for opt_key in ("modeId", "thinkingOptionId"):
-            if opt_key in profile and (
-                not isinstance(profile[opt_key], str) or not profile[opt_key].strip()
-            ):
-                raise ValueError(f"Profile {opt_key} must be a nonempty string")
+        _finalize_effective_profile(profile)
     return profiles
 
 
@@ -158,11 +215,10 @@ def _make_suspended_meta(suspended, at_val):
     return {"source": "explicit", "suspended": dict(suspended), "at": at_val}
 
 
-def _resolve_implicit_override(rid, state, ctx):
+def _resolve_implicit_override(rid, state, ctx, auto_row):
     existing, source, prev_suspended, prev_at = state
     def_ok = ctx["default_ok"].get(rid)
     cur_ok = ctx["current_ok"].get(rid)
-    auto_row = ctx["auto_map"].get(rid)
     has_auto = isinstance(auto_row, dict)
     now = ctx["now"]
 
@@ -201,17 +257,25 @@ def _resolve_implicit_override(rid, state, ctx):
 
 
 def _resolve_role_override(rid, ctx):
+    profile = ctx["bundle_by_id"].get(rid)
+    state = _classify_stored_override(rid, ctx["cur_ov"], ctx["cur_meta"])
+    existing, source, suspended, at = state
+    exclusions = ctx["auto_exclusions"]
+    auto_row = _automatic_override(ctx["auto_map"].get(rid), profile, exclusions)
+    if source == "auto" and _automatic_override(existing, profile, exclusions) is None:
+        # Discard the old automatic selection without losing a suspended manual pin.
+        existing = None
+        state = (None, None, suspended, at)
     explicit = ctx["explicit"]
     if rid in explicit:
         patch = explicit[rid]
         if patch is None:
             return None, None
         if isinstance(patch, dict):
-            merge_base = ctx["cur_ov"].get(rid) or ctx["auto_map"].get(rid) or ctx["base_map"].get(rid)
+            merge_base = existing or auto_row or _automatic_override(ctx["base_map"].get(rid), profile, exclusions)
             row = _apply_override_patch(patch, merge_base)
             return row, {"source": "explicit", "fp": override_fingerprint(row), "at": ctx["now"]}
-    state = _classify_stored_override(rid, ctx["cur_ov"], ctx["cur_meta"])
-    return _resolve_implicit_override(rid, state, ctx)
+    return _resolve_implicit_override(rid, state, ctx, auto_row)
 
 
 def resolve_host_overrides(stored_host, payload, valid_ids):
@@ -223,6 +287,7 @@ def resolve_host_overrides(stored_host, payload, valid_ids):
     bundle = payload.get("bundle") if isinstance(payload, dict) and isinstance(payload.get("bundle"), dict) else {}
     bundle_by_id = {p["id"]: p for p in (bundle.get("profiles") or []) if isinstance(p, dict) and p.get("id")}
     ctx = {
+        "auto_exclusions": _auto_exclusions(intents),
         "cur_ov": cur_ov,
         "cur_meta": cur_meta,
         "explicit": intents.get("explicit") if isinstance(intents.get("explicit"), dict) else {},
@@ -330,19 +395,58 @@ def render_custom_prompt(template, release, skill_entries):
     return rendered.strip()
 
 
-def merge_prompt(prompt, skill_path=None, extra_skills=None, custom_prompt=None, prompt_locale=None):
+def _format_personal_agents_line(personal_agents, effective_locale):
+    if not personal_agents:
+        return ""
+    entries = []
+    seen_ids = set()
+    for item in personal_agents:
+        if not isinstance(item, dict) or item.get("enabled") is False:
+            continue
+        pid = item.get("id")
+        sp = item.get("systemPrompt")
+        if not isinstance(pid, str) or not pid.strip() or pid in seen_ids:
+            continue
+        if not isinstance(sp, str) or not sp.strip():
+            continue
+        seen_ids.add(pid)
+        raw_name = item.get("name")
+        label = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else pid.strip()
+        entries.append((pid.strip(), label))
+    if not entries:
+        return ""
+    if effective_locale == "en":
+        roster = "; ".join(f"&{label} (id: {pid})" for pid, label in entries)
+        return (
+            "Available personal agents (ONLY when the user explicitly summons one with &Name or &id, "
+            "call list_profiles to read its profile and call create_agent with provider='<provider>/<model>', "
+            "notifyOnFinish=true, and settings={modeId, thinkingOptionId, systemPrompt, features: options} "
+            f"to delegate in background and report back; never trigger without an explicit & mention): {roster}"
+        )
+    roster = "、".join(f"&{label} (id: {pid})" for pid, label in entries)
+    return (
+        "可用个人 Agent（仅当用户消息显式以 &名称 或 &ID 点名召唤时，调用 list_profiles 读取对应配置，并以 "
+        "provider='<provider>/<model>'、notifyOnFinish=true、settings={modeId, thinkingOptionId, systemPrompt, features: options} "
+        f"调用 create_agent 派生后台子 Agent 执行后回传；未以 & 点名时绝不自动触发）：{roster}"
+    )
+
+
+def merge_prompt(
+    prompt,
+    skill_path=None,
+    extra_skills=None,
+    custom_prompt=None,
+    prompt_locale=None,
+    *,
+    personal_agents=None,
+):
     if prompt.count(START) != prompt.count(END) or prompt.count(START) > 1:
         raise ValueError("Malformed paseo-shared prompt markers")
     if START in prompt:
         if prompt.index(START) > prompt.index(END):
             raise ValueError("Reversed paseo-shared prompt markers")
         prompt = prompt[:prompt.index(START)] + prompt[prompt.index(END) + len(END):]
-    # Clean up legacy standalone single-line entry if present on older hosts.
-    prompt = "\n".join(line for line in prompt.splitlines() if not (
-        line.startswith("Paseo 自动开发入口：")
-        and "/SKILL.md" in line
-        and line.endswith("被委派的子 Agent 仅执行收到的任务，不再次启动完整协调流程。")
-    )).strip()
+    prompt = prompt.strip()
     skills_list = []
     seen_paths = set()
     if skill_path is not None:
@@ -379,6 +483,9 @@ def merge_prompt(prompt, skill_path=None, extra_skills=None, custom_prompt=None,
         else:
             listed = "；".join(f"{name}: {path.as_posix()}" for name, path in skills_list)
             lines.append(f"可用共享技能（按需读取对应 SKILL.md）：{listed}")
+    roster_line = _format_personal_agents_line(personal_agents, effective_locale)
+    if roster_line:
+        lines.append(roster_line)
     block = f"{START}\n" + "\n".join(lines) + f"\n{END}"
     return f"{prompt}\n\n{block}" if prompt else block
 
@@ -422,6 +529,7 @@ def merge_config(
         extra_skills,
         custom_prompt=custom_prompt,
         prompt_locale=prompt_locale,
+        personal_agents=daemon["agentProfiles"] if enable_tools else None,
     )
     if enable_tools:
         if daemon.get("mcp") is None:
@@ -467,7 +575,44 @@ def call_cli(cli, home, *args):
         raise RuntimeError("Paseo returned non-JSON output; check CLI compatibility") from exc
 
 
-def check_runtime(cli, home, host, profiles):
+def _is_personal_agent_profile(profile):
+    return (
+        isinstance(profile, dict)
+        and profile.get("enabled") is not False
+        and isinstance(profile.get("systemPrompt"), str)
+        and bool(profile["systemPrompt"].strip())
+    )
+
+
+def _optional_preset_ids(bundle):
+    raw_profiles = bundle.get("profiles") if isinstance(bundle, dict) else None
+    if not isinstance(raw_profiles, list):
+        return frozenset()
+    active = [p for p in raw_profiles if isinstance(p, dict) and p.get("enabled") is not False]
+    if not any(_is_personal_agent_profile(p) for p in active):
+        return frozenset()
+    routed = set()
+    files = bundle.get("files") if isinstance(bundle.get("files"), dict) else {}
+    raw_routes = bundle.get("role_routes")
+    if raw_routes is None and isinstance(files.get(ROUTE_FILE), str):
+        try:
+            raw_routes = json.loads(files[ROUTE_FILE])
+        except ValueError:
+            raw_routes = None
+    if isinstance(raw_routes, dict) and isinstance(raw_routes.get("roles"), dict):
+        for ids in raw_routes["roles"].values():
+            if isinstance(ids, list):
+                routed.update(pid for pid in ids if isinstance(pid, str))
+    return frozenset(
+        p["id"]
+        for p in active
+        if isinstance(p.get("id"), str)
+        and not _is_personal_agent_profile(p)
+        and p["id"] not in routed
+    )
+
+
+def _check_runtime_and_filter(cli, home, host, profiles, *, optional_ids=frozenset()):
     status = call_cli(cli, home, "daemon", "status")
     if status.get("connectedDaemon") != "reachable":
         raise RuntimeError("Target daemon is not reachable")
@@ -486,18 +631,37 @@ def check_runtime(cli, home, host, profiles):
         and p.get("enabled") is not False
         and str(p.get("enabled", "")).lower() != "disabled"
     }
+    skipped_ids = set()
     for provider in sorted({p["provider"] for p in profiles}):
+        prov_profiles = [p for p in profiles if p["provider"] == provider]
         if provider not in available:
-            raise RuntimeError(f"Provider unavailable: {provider}")
+            if any(p["id"] not in optional_ids for p in prov_profiles):
+                raise RuntimeError(f"Provider unavailable: {provider}")
+            skipped_ids.update(p["id"] for p in prov_profiles)
+            continue
         models = {m["id"]: m for m in call_cli(cli, home, "provider", "models", provider)}
-        for profile in (p for p in profiles if p["provider"] == provider):
+        for profile in prov_profiles:
             model = models.get(profile["model"])
             if model is None:
+                if profile["id"] in optional_ids:
+                    skipped_ids.add(profile["id"])
+                    continue
                 raise RuntimeError(f"Model unavailable: {provider}/{profile['model']}")
             thinking = profile.get("thinkingOptionId")
             if thinking and thinking not in model.get("thinkingOptionIds", []):
+                if profile["id"] in optional_ids:
+                    skipped_ids.add(profile["id"])
+                    continue
                 raise RuntimeError(f"Thinking option unavailable for {profile['id']}: {thinking}")
-    return {"serverId": status.get("serverId"), "version": status.get("daemonVersion")}
+    kept = [p for p in profiles if p["id"] not in skipped_ids]
+    if profiles and not kept:
+        raise RuntimeError("No supported profiles available on target host")
+    return {"serverId": status.get("serverId"), "version": status.get("daemonVersion")}, kept
+
+
+def check_runtime(cli, home, host, profiles):
+    runtime, _ = _check_runtime_and_filter(cli, home, host, profiles)
+    return runtime
 
 
 def atomic_write(path, content, mode=None):
@@ -702,9 +866,13 @@ def load_config(home):
     return read_json(path)
 
 
-def plan_install(bundle, host):
+def _resolve_planned_profiles(bundle, host, profiles):
+    return effective_profiles(bundle, host) if profiles is None else copy.deepcopy(profiles)
+
+
+def plan_install(bundle, host, *, profiles=None):
     home = host_home(host)
-    profiles = effective_profiles(bundle, host)
+    profiles = _resolve_planned_profiles(bundle, host, profiles)
     if not isinstance(bundle.get("enable_paseo_tools"), bool):
         raise ValueError("enable_paseo_tools must be boolean")
     if not isinstance(bundle.get("files"), dict):
@@ -968,6 +1136,135 @@ def resume_transaction(cli, home, host, rollback=False, *, verified_runtime=None
             "digest": (installed.get("digest") if installed else None) if rolling_back else pending["record"]["digest"]}
 
 
+def _validate_personal_agent_plugin_files(raw_files):
+    if not isinstance(raw_files, dict) or not raw_files:
+        return None
+    cleaned = {}
+    for relative, content in raw_files.items():
+        if not isinstance(relative, str) or not isinstance(content, str) or "\0" in content:
+            raise ValueError("Invalid personal_agent_plugin entry")
+        rel = PurePosixPath(relative)
+        is_root = len(rel.parts) == 1 and rel.parts[0] in ALLOWED_PLUGIN_ROOT_FILES
+        is_sub = (
+            len(rel.parts) == 2
+            and rel.parts[0] in ALLOWED_PLUGIN_SUBDIRS
+            and rel.parts[1].endswith((".ts", ".tsx"))
+            and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", rel.parts[1]))
+        )
+        if (rel.is_absolute() or ".." in rel.parts or "\\" in relative or ":" in relative
+                or not (is_root or is_sub)):
+            raise ValueError(f"Disallowed personal_agent_plugin path: {relative}")
+        cleaned[relative] = content
+    if "paseo-plugin.json" not in cleaned:
+        raise ValueError("personal_agent_plugin missing paseo-plugin.json")
+    return cleaned, hashlib.sha256(json_bytes(cleaned)).hexdigest()
+
+
+def _stage_personal_agent_plugin_release(home, plugin_files, plugin_digest):
+    state_dir = home / "shared-config"
+    releases_root = state_dir / "personal-agents-plugin-releases"
+    if state_dir.is_symlink() or (releases_root.exists() and releases_root.is_symlink()):
+        raise ValueError("Refusing symlink shared-config directory for personal agent plugin")
+    version_dir = releases_root / plugin_digest
+    for relative, content in plugin_files.items():
+        target = version_dir / PurePosixPath(relative)
+        for parent in (target, *target.parents):
+            if parent == home:
+                break
+            if parent.is_symlink():
+                raise ValueError("Refusing symlink inside personal agent plugin release")
+        encoded = content.encode("utf-8")
+        if target.exists():
+            if target.read_bytes() != encoded:
+                raise RuntimeError("Immutable personal agent plugin release was modified")
+        else:
+            atomic_write(target, encoded, mode=0o600)
+
+    stable_dir = state_dir / "personal-agents-plugin"
+    in_sync = skill_target_in_sync(stable_dir, version_dir, plugin_digest)
+    if not in_sync:
+        if os.name != "nt":
+            tmp_link = state_dir / f".paseo-personal-plugin-link-{os.getpid()}"
+            tmp_link.unlink(missing_ok=True)
+            try:
+                tmp_link.symlink_to(version_dir, target_is_directory=True)
+                if stable_dir.is_dir() and not stable_dir.is_symlink():
+                    shutil.rmtree(stable_dir)
+                os.replace(tmp_link, stable_dir)
+                in_sync = True
+            except OSError:
+                tmp_link.unlink(missing_ok=True)
+        if not in_sync:
+            tmp_dir = Path(tempfile.mkdtemp(prefix=".paseo-personal-plugin-copy-", dir=state_dir))
+            try:
+                shutil.copytree(version_dir, tmp_dir, dirs_exist_ok=True)
+                (tmp_dir / MANAGED_COPY_MARKER).write_text(f"{plugin_digest}\n", encoding="utf-8")
+                if stable_dir.is_symlink() or stable_dir.is_file():
+                    stable_dir.unlink()
+                elif stable_dir.is_dir():
+                    shutil.rmtree(stable_dir)
+                os.replace(tmp_dir, stable_dir)
+            except Exception:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                raise
+        switched = True
+    else:
+        switched = False
+
+    if releases_root.is_dir():
+        for child in releases_root.iterdir():
+            if child.name == plugin_digest:
+                continue
+            if child.is_symlink() or child.is_file():
+                child.unlink()
+            elif child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+    return stable_dir, switched
+
+
+def reconcile_personal_agent_plugin(cli, home, bundle):
+    validated = _validate_personal_agent_plugin_files(
+        bundle.get("personal_agent_plugin") if isinstance(bundle, dict) else None
+    )
+    if validated is None:
+        return None
+    current_cfg = load_config(home)
+    if current_cfg.get("pluginsEnabled") is not True:
+        return "skipped_plugins_disabled"
+    raw_plugins = current_cfg.get("plugins") if isinstance(current_cfg.get("plugins"), dict) else {}
+    hub_cfg = raw_plugins.get(HUB_PLUGIN_ID)
+    if isinstance(hub_cfg, dict) and hub_cfg.get("enabled") is not False:
+        if PERSONAL_AGENT_PLUGIN_ID in raw_plugins:
+            call_cli(cli, home, "plugin", "remove", PERSONAL_AGENT_PLUGIN_ID)
+            return "removed_on_hub"
+        return "skipped_hub"
+
+    plugin_files, plugin_digest = validated
+    stable_dir, switched = _stage_personal_agent_plugin_release(home, plugin_files, plugin_digest)
+    listed = call_cli(cli, home, "plugin", "ls")
+    items = listed if isinstance(listed, list) else []
+    entry = next(
+        (it for it in items if isinstance(it, dict) and it.get("id") == PERSONAL_AGENT_PLUGIN_ID),
+        None,
+    )
+    expected_paths = {os.path.abspath(str(stable_dir)), str(stable_dir.resolve())}
+    if entry is None:
+        call_cli(cli, home, "plugin", "install", str(stable_dir), "--id", PERSONAL_AGENT_PLUGIN_ID)
+        return "installed"
+    if entry.get("path") not in expected_paths:
+        call_cli(cli, home, "plugin", "remove", PERSONAL_AGENT_PLUGIN_ID)
+        call_cli(cli, home, "plugin", "install", str(stable_dir), "--id", PERSONAL_AGENT_PLUGIN_ID)
+        return "reinstalled"
+    if entry.get("enabled") is False:
+        call_cli(cli, home, "plugin", "enable", PERSONAL_AGENT_PLUGIN_ID)
+        call_cli(cli, home, "plugin", "reload", PERSONAL_AGENT_PLUGIN_ID)
+        return "enabled"
+    if switched or entry.get("status") != "running":
+        call_cli(cli, home, "plugin", "reload", PERSONAL_AGENT_PLUGIN_ID)
+        return "reloaded"
+    return "unchanged"
+
+
 def recover(host, rollback=False):
     home = host_home(host)
     cli = get_cli(host)
@@ -979,11 +1276,17 @@ def install(bundle, host, apply=False):
     home = host_home(host)
     cli = get_cli(host)
     state = home / "shared-config"
+    raw_overrides = host.get("profile_overrides")
+    overridden_ids = set(raw_overrides) if isinstance(raw_overrides, dict) else set()
+    optional_ids = _optional_preset_ids(bundle) - overridden_ids
     if not apply:
         if (state / "pending.json").exists():
             return installation_status(host)
-        plan = plan_install(bundle, host)
-        runtime = check_runtime(cli, home, host, plan["profiles"])
+        profiles = effective_profiles(bundle, host)
+        runtime, supported = _check_runtime_and_filter(
+            cli, home, host, profiles, optional_ids=optional_ids
+        )
+        plan = plan_install(bundle, host, profiles=supported)
         marker = state / "installed.json"
         previous = read_json(marker) if marker.exists() else None
         changed = bool(plan["files"] or plan["entries"] or plan["needs_target_sync"] or previous != plan["record"])
@@ -996,9 +1299,11 @@ def install(bundle, host, apply=False):
         if (state / "pending.json").exists():
             recovery = resume_transaction(cli, home, host)
         profiles = effective_profiles(bundle, host)
-        runtime = check_runtime(cli, home, host, profiles)
+        runtime, supported = _check_runtime_and_filter(
+            cli, home, host, profiles, optional_ids=optional_ids
+        )
         # Re-plan after slow provider checks so concurrent UI edits are preserved cleanly without wedging pending.json.
-        plan = plan_install(bundle, host)
+        plan = plan_install(bundle, host, profiles=supported)
         marker = state / "installed.json"
         previous = read_json(marker) if marker.exists() else None
         report = {"status": "applied", "runtime": runtime,
@@ -1006,14 +1311,23 @@ def install(bundle, host, apply=False):
                   "config_fields": [e["path"] for e in plan["entries"]],
                   "files": [str(p) for p in plan["files"]]}
         if not plan["files"] and not plan["entries"] and not plan["needs_target_sync"] and previous == plan["record"]:
+            plugin_action = reconcile_personal_agent_plugin(cli, home, bundle)
+            extra = {"personal_agent_plugin": plugin_action} if plugin_action else {}
             if recovery is not None:
                 return {
                     **report,
                     **recovery,
+                    **extra,
                     "status": "recovered",
                     **({"recovery": "rolled_back"} if recovery.get("status") == "rolled_back" else {}),
                 }
-            return {**report, "status": "unchanged"}
+            unchanged_plugin = plugin_action in (
+                None,
+                "unchanged",
+                "skipped_hub",
+                "skipped_plugins_disabled",
+            )
+            return {**report, **extra, "status": "unchanged" if unchanged_plugin else "applied"}
         for path, content in plan["files"].items():
             atomic_write(path, content, mode=plan["file_modes"].get(path))
         pending = {"version": 2, "direction": "apply", "server_id": runtime["serverId"],
@@ -1024,19 +1338,116 @@ def install(bundle, host, apply=False):
                                    for p, s in bundle["files"].items()}}
         atomic_write(state / "pending.json", json_bytes(pending))
         resume_transaction(cli, home, host, verified_runtime=runtime)
+        plugin_action = reconcile_personal_agent_plugin(cli, home, bundle)
+        if plugin_action:
+            report["personal_agent_plugin"] = plugin_action
         return report
+
+
+ROUTE_FILE = "paseo-engineering/role-routes.json"
+ROUTE_ROLES = ("coordinator", "triage", "explorer", "redteam", "worker", "reviewer")
+
+
+def route_candidate(profile):
+    # Mirror the Hub's static model checks. Dispatch rechecks live device settings.
+    if not isinstance(profile, dict):
+        return False
+    if "id" in profile:
+        pid = profile["id"]
+        if (not isinstance(pid, str)
+                or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", pid, re.ASCII)
+                or pid in ("__proto__", "constructor", "prototype")):
+            return False
+    if profile.get("disabled", False) is not False:
+        return False
+    if profile.get("archivedAt") is not None or profile.get("archived", False) is not False:
+        return False
+    enabled = profile.get("enabled", True)
+    if not (enabled is True or (isinstance(enabled, str) and enabled.lower() in ("enabled", "true"))):
+        return False
+    if profile.get("status", "available") != "available":
+        return False
+    source, model = profile.get("provider"), profile.get("model")
+    if (not isinstance(source, str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", source, re.ASCII)
+            or source in ("acp", "__proto__", "constructor", "prototype")):
+        return False
+    if (not isinstance(model, str) or not 1 <= len(model) <= 256 or model == "-"
+            or model.startswith("/") or model.endswith("/") or "//" in model
+            or any(ch.isspace() or ord(ch) < 32 or 0x7f <= ord(ch) <= 0x9f or ch == "\ufeff" for ch in model)):
+        return False
+    tail = model.rsplit("/", 1)[-1]
+    return bool(re.split(r"[-:@\[]", tail, maxsplit=1)[0].strip("._"))
+
+
+def ordered_routes(raw):
+    if (not isinstance(raw, dict) or set(raw) != {"version", "roles"}
+            or type(raw["version"]) is not int or raw["version"] != 1
+            or not isinstance(raw["roles"], dict) or set(raw["roles"]) != set(ROUTE_ROLES)):
+        raise ValueError("Invalid engineering role routes")
+    roles = {name: raw["roles"][name] for name in ROUTE_ROLES}
+    for role, ids in roles.items():
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 50
+                or not all(isinstance(pid, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", pid)
+                           for pid in ids) or len(set(ids)) != len(ids)):
+            raise ValueError(f"Invalid candidate list for {role}")
+    return {"version": 1, "roles": roles}
+
+
+def compose_local_routes(bundle, files):
+    # A Hub --bundle is already composed. A standalone checkout must preserve the same priority order.
+    if ROUTE_FILE not in files:
+        if "role_routes" in bundle:
+            raise ValueError("No engineering role-routes.json in this checkout. Use the composed Hub bundle.")
+        return
+    defaults = ordered_routes(json.loads(files[ROUTE_FILE]))
+    if "role_routes" in bundle:
+        routes = ordered_routes(bundle.pop("role_routes"))
+        files[ROUTE_FILE] = json.dumps(routes, ensure_ascii=False, indent=2) + "\n"
+    else:
+        routes = defaults
+    profiles = {p["id"]: p for p in bundle["profiles"]}
+    if len(profiles) != len(bundle["profiles"]):
+        raise ValueError("Duplicate profile IDs")
+    for role, ids in routes["roles"].items():
+        for pid in ids:
+            if pid not in profiles or not route_candidate(profiles[pid]):
+                raise ValueError(f"Invalid candidate {pid} for {role}")
 
 
 def load_bundle(root):
     bundle = read_json(root / "profiles.json")
     if bundle.get("version") != 1 or not isinstance(bundle.get("enable_paseo_tools"), bool):
         raise ValueError("Unsupported profiles.json version or missing enable_paseo_tools")
+    disabled_skills_raw = bundle.pop("disabled_skills", None)
+    if disabled_skills_raw is not None and (
+        not isinstance(disabled_skills_raw, list) or not all(isinstance(s, str) for s in disabled_skills_raw)
+    ):
+        raise ValueError("Invalid disabled_skills in profiles.json")
+    disabled_skills = set(disabled_skills_raw or ())
+    if isinstance(bundle.get("profiles"), list):
+        active_profiles = []
+        for prof in bundle["profiles"]:
+            if isinstance(prof, dict) and prof.get("enabled") is False:
+                continue
+            if isinstance(prof, dict):
+                cleaned_prof = dict(prof)
+                cleaned_prof.pop("notes", None)
+                if cleaned_prof.get("enabled") is True:
+                    cleaned_prof.pop("enabled", None)
+                active_profiles.append(cleaned_prof)
+            else:
+                active_profiles.append(prof)
+        bundle["profiles"] = active_profiles
     skills_root = root / "skills"
     if not skills_root.is_dir() or skills_root.is_symlink():
         raise ValueError("Missing skills directory")
     files = {}
     for dirpath, dirnames, filenames in os.walk(skills_root):
-        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_SKILL_DIRS)
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in IGNORED_SKILL_DIRS and not (Path(dirpath) == skills_root and d in disabled_skills)
+        )
         filenames.sort()
         current = Path(dirpath)
         if current.is_symlink():
@@ -1052,13 +1463,13 @@ def load_bundle(root):
                 raise ValueError("Symlinks are not allowed in skills")
             rel = full.relative_to(skills_root).as_posix()
             files[rel] = full.read_text(encoding="utf-8")
+    compose_local_routes(bundle, files)
     bundle["files"] = files
     return bundle
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--local", action="store_true", help="Optional legacy alias; local mode is always used")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--apply", action="store_true", help="Write files and reload; default is preview only")
     action.add_argument("--dry-run", action="store_true", help="Explicit preview (the default)")

@@ -79,6 +79,21 @@ export interface KitStoreRefreshOptions {
   forceOverwrite?: boolean;
 }
 
+// A confirmed reload must leave the editor and its draft intact if there is
+// no fresh revision to replace the current one.
+function requireFreshReplacement(
+  opts: KitStoreRefreshOptions,
+  current: HubKitGetOutput | null,
+  next: HubKitGetOutput,
+  t: TranslateFn,
+) {
+  if (!opts.manual || !opts.forceOverwrite || !current?.baseRevision) return;
+  if (next.stale || next.fromCache || next.upstream?.stale) {
+    throw new Error(next.error || t("errors.kit.offlineUsingCache"));
+  }
+  if (!next.baseRevision) throw new Error(t("onboarding.missingKitTitle"));
+}
+
 export interface InitKitRepoOptions {
   mode?: "extends" | "minimal";
   locale?: "en" | "zh-CN";
@@ -226,9 +241,9 @@ export function useKitStore(options: UseKitStoreOptions): KitStoreState {
       }
 
       const prevKit = kitRef.current;
+      requireFreshReplacement(opts, prevKit, data, tr());
       const prevRev = effectiveKitRevision(prevKit);
       const nextRev = effectiveKitRevision(data);
-
       if (data.stale && prevKit) {
         const merged: HubKitGetOutput = {
           ...prevKit,

@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { Rpc } from "../shared/remote-ops.ts";
-import { useFleetTranslation } from "./i18n.ts";
+import type { TranslateFn } from "./i18n.ts";
 import { PluginUpdateCompactDot, PluginUpdateRailPill } from "./plugin-update-banner.tsx";
 import { ActionButton, StatusIndicator, type BadgeTone } from "./ui-primitives.tsx";
 
@@ -17,6 +17,7 @@ export interface WorkspaceNavItem {
   group: "workspace" | "config";
   count?: number;
   alertDot?: boolean;
+  spinning?: boolean;
 }
 
 export interface FleetHealthSummary {
@@ -27,6 +28,7 @@ export interface FleetHealthSummary {
 }
 
 export interface WorkspaceNavChromeProps {
+  t: TranslateFn;
   activeNav: WorkspaceNav;
   navItems: readonly WorkspaceNavItem[];
   fleetHealthSummary: FleetHealthSummary;
@@ -46,6 +48,7 @@ export interface WorkspaceNavChromeProps {
  * Stateless desktop left navigation rail (zero hooks).
  */
 export function WorkspaceNavRail({
+  t,
   activeNav,
   navItems,
   fleetHealthSummary,
@@ -60,7 +63,6 @@ export function WorkspaceNavRail({
   onRefreshAll,
   onBatchPush,
 }: WorkspaceNavChromeProps) {
-  const { t } = useFleetTranslation();
   return (
     <View
       style={{
@@ -94,7 +96,7 @@ export function WorkspaceNavRail({
               accessibilityLabel={t("nav.refreshAllA11y")}
               disabled={anyBusy || refreshing}
               onPress={onRefreshAll}
-              style={({ pressed, hovered }: any) => ({
+              style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
                 width: 26,
                 height: 26,
                 borderRadius: 6,
@@ -147,72 +149,7 @@ export function WorkspaceNavRail({
           {navItems
             .filter((item) => item.group === "workspace")
             .map((item) => {
-              const active = activeNav === item.id;
-              return (
-                <Pressable
-                  key={item.id}
-                  accessibilityRole="tab"
-                  accessibilityLabel={item.label}
-                  accessibilityState={{ selected: active }}
-                  onPress={() => onSelectNav(item.id)}
-                  style={({ pressed, hovered }: any) => ({
-                    minHeight: 34,
-                    paddingHorizontal: 10,
-                    paddingVertical: 7,
-                    borderRadius: 8,
-                    backgroundColor: active
-                      ? colors.surface2
-                      : hovered
-                        ? colors.surface0
-                        : "transparent",
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    opacity: pressed ? 0.82 : 1,
-                  })}
-                >
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
-                    <Icon
-                      name={item.icon}
-                      size={15}
-                      color={active ? colors.foreground : colors.foregroundMuted}
-                    />
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: active ? "600" : "500",
-                        color: active ? colors.foreground : colors.foregroundMuted,
-                      }}
-                    >
-                      {item.label}
-                    </Text>
-                  </View>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                    {item.alertDot && (
-                      <View
-                        style={{
-                          width: 6,
-                          height: 6,
-                          borderRadius: 999,
-                          backgroundColor: colors.statusDanger,
-                        }}
-                      />
-                    )}
-                    {item.count !== undefined && (
-                      <Text
-                        style={{
-                          fontSize: 11,
-                          fontWeight: "600",
-                          color: active ? colors.foreground : colors.foregroundMuted,
-                        }}
-                      >
-                        {String(item.count)}
-                      </Text>
-                    )}
-                  </View>
-                </Pressable>
-              );
+              return <WorkspaceTab key={item.id} item={item} activeNav={activeNav} colors={colors} onSelectNav={onSelectNav} />;
             })}
         </View>
 
@@ -240,7 +177,7 @@ export function WorkspaceNavRail({
                   accessibilityLabel={item.label}
                   accessibilityState={{ selected: active }}
                   onPress={() => onSelectNav(item.id)}
-                  style={({ pressed, hovered }: any) => ({
+                  style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
                     minHeight: 34,
                     paddingHorizontal: 10,
                     paddingVertical: 7,
@@ -329,6 +266,7 @@ export function WorkspaceNavRail({
  * Stateless mobile compact top navigation bar (zero hooks).
  */
 export function WorkspaceCompactBar({
+  t,
   activeNav,
   navItems,
   fleetHealthSummary,
@@ -339,7 +277,6 @@ export function WorkspaceCompactBar({
   onSelectNav,
   onRefreshAll,
 }: Omit<WorkspaceNavChromeProps, "syncableTargetsCount" | "batchPushUrgent" | "onBatchPush">) {
-  const { t } = useFleetTranslation();
   return (
     <View
       style={{
@@ -435,6 +372,7 @@ export function WorkspaceCompactBar({
               >
                 {item.compactLabel}
               </Text>
+              {item.spinning && <ActivityIndicator size="small" color={colors.accent} />}
               {item.alertDot && (
                 <View
                   style={{
@@ -453,5 +391,76 @@ export function WorkspaceCompactBar({
         })}
       </View>
     </View>
+  );
+}
+
+function WorkspaceTab({ item, activeNav, colors, onSelectNav }: {
+  item: WorkspaceNavItem;
+} & Pick<WorkspaceNavChromeProps, "activeNav" | "colors" | "onSelectNav">) {
+  const active = activeNav === item.id;
+  return (
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityLabel={item.label}
+      accessibilityState={{ selected: active }}
+      onPress={() => onSelectNav(item.id)}
+      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+        minHeight: 34,
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderRadius: 8,
+        backgroundColor: active
+          ? colors.surface2
+          : hovered
+            ? colors.surface0
+            : "transparent",
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 8,
+        opacity: pressed ? 0.82 : 1,
+      })}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+        <Icon
+          name={item.icon}
+          size={15}
+          color={active ? colors.foreground : colors.foregroundMuted}
+        />
+        <Text
+          style={{
+            fontSize: 13,
+            fontWeight: active ? "600" : "500",
+            color: active ? colors.foreground : colors.foregroundMuted,
+          }}
+        >
+          {item.label}
+        </Text>
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        {item.alertDot && (
+          <View
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: 999,
+              backgroundColor: colors.statusDanger,
+            }}
+          />
+        )}
+        {item.spinning && <ActivityIndicator size="small" color={colors.accent} />}
+        {item.count !== undefined && (
+          <Text
+            style={{
+              fontSize: 11,
+              fontWeight: "600",
+              color: active ? colors.foreground : colors.foregroundMuted,
+            }}
+          >
+            {String(item.count)}
+          </Text>
+        )}
+      </View>
+    </Pressable>
   );
 }

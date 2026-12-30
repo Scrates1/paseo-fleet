@@ -22,15 +22,18 @@ function minimizeProfileOrder({
   // Minimize profile_order: omit if standalone or identical to default merge order.
   let finalProfileOrder: string[] | undefined;
   if (nextExtends !== null && candidateOrder && candidateOrder.length > 0) {
-    const privateIdSet = new Set(nextPrivateProfilesArray.map((p) => p.id));
+    const privateById = new Map(nextPrivateProfilesArray.map((p) => [p.id, p]));
     const defaultMergeIds: string[] = [];
     for (const up of upstreamProfiles) {
-      if (privateIdSet.has(up.id) || !workingDisabledProfiles.has(up.id)) {
+      const override = privateById.get(up.id);
+      if (override) {
+        if (override.enabled !== false) defaultMergeIds.push(up.id);
+      } else if (!workingDisabledProfiles.has(up.id)) {
         defaultMergeIds.push(up.id);
       }
     }
     for (const pr of nextPrivateProfilesArray) {
-      if (!upstreamProfileMap.has(pr.id)) {
+      if (!upstreamProfileMap.has(pr.id) && pr.enabled !== false) {
         defaultMergeIds.push(pr.id);
       }
     }

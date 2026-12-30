@@ -118,7 +118,7 @@ async function cloneFreshMirrorAtomic(
         allowLocalForTesting: opts?.allowLocalForTesting,
       });
     }
-    const snapshot = composeLayeredSnapshot(repository, branch, privateLayer, upstreamResult);
+    const snapshot = composeLayeredSnapshot(repository, branch, privateLayer, upstreamResult, { readingExisting: true });
     await atomicSwapMirrorDir(key, mirrorRoot, slug, stagingDir, checkoutDir);
     return snapshot;
   } finally {
@@ -264,7 +264,7 @@ export async function readCachedMirrorSnapshot(
     if (!upstreamResult) return null;
   }
   try {
-    return composeLayeredSnapshot(repository, branch, privateLayer, upstreamResult);
+    return composeLayeredSnapshot(repository, branch, privateLayer, upstreamResult, { readingExisting: true });
   } catch {
     return null;
   }
@@ -285,6 +285,7 @@ export async function readCachedMirrorSummary(
       sourceRevision: cached.snapshot.sourceRevision,
       privateRevision: cached.snapshot.privateRevision ?? cached.snapshot.sourceRevision.split("+")[0],
       profiles: cached.snapshot.bundle.profiles,
+      ...(cached.snapshot.roleRoutes ? { roleRoutes: cached.snapshot.roleRoutes } : {}),
       skills: cached.snapshot.skills,
       enablePaseoTools: cached.snapshot.bundle.enable_paseo_tools,
       extends: cached.snapshot.extends ?? null,
@@ -297,6 +298,7 @@ export async function readCachedMirrorSummary(
       sourceRevision: snap.sourceRevision,
       privateRevision: snap.privateRevision ?? snap.sourceRevision.split("+")[0],
       profiles: snap.bundle.profiles,
+      ...(snap.roleRoutes ? { roleRoutes: snap.roleRoutes } : {}),
       skills: snap.skills,
       enablePaseoTools: snap.bundle.enable_paseo_tools,
       extends: snap.extends ?? null,
@@ -393,7 +395,7 @@ async function loadMirrorSnapshot({
           allowLocalForTesting,
         });
       }
-      snapshot = composeLayeredSnapshot(repository, branch, privateLayer, upstreamResult);
+      snapshot = composeLayeredSnapshot(repository, branch, privateLayer, upstreamResult, { readingExisting: true });
     } else {
       if (
         incrementalErr instanceof UpstreamFetchError ||

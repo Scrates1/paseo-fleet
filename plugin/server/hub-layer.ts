@@ -1,6 +1,6 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { PROFILE_ID_RE } from "../shared/contracts.ts";
+import { PROFILE_ID_RE, normalizeSystemPrompt } from "../shared/contracts.ts";
 import type { ExtendsConfig, ExtendsLocale } from "../shared/contracts.ts";
 import {
   canonicalRepoId,
@@ -12,6 +12,7 @@ import { EMBEDDED_SYNC_PY } from "./embedded-sync-py.ts";
 import { KitValidationError } from "./hub-types.ts";
 import type { HubProfile, RawLayerData } from "./hub-types.ts";
 import { GIT_REV_RE } from "./hub-cache.ts";
+import { parseRoleRoutes } from "./hub-role-routes.ts";
 import { SKILL_DIR_RE, readRegularUtf8, collectOptionalSkills, collectAllSkills } from "./hub-files.ts";
 
 const ALLOWED_SKILL_TARGETS = new Set(["paseo", "antigravity", "codex", "agents"]);
@@ -87,6 +88,28 @@ function parseOptionalStringIdList(raw: unknown, field: string, pattern: RegExp)
   return out;
 }
 
+function readLayerExclusions(parsedProfiles: Record<string, unknown>, role: LayerReadOptions["role"]) {
+  if (role !== "private") return {};
+  const profileOrder = parseOptionalStringIdList(parsedProfiles.profile_order, "profile_order", PROFILE_ID_RE);
+  const disabledSkills = parseOptionalStringIdList(parsedProfiles.disabled_skills, "disabled_skills", SKILL_DIR_RE);
+  const disabledUpstreamProfiles = parseOptionalStringIdList(
+    parsedProfiles.disabled_upstream_profiles,
+    "disabled_upstream_profiles",
+    PROFILE_ID_RE,
+  );
+  const disabledUpstreamSkills = parseOptionalStringIdList(
+    parsedProfiles.disabled_upstream_skills,
+    "disabled_upstream_skills",
+    SKILL_DIR_RE,
+  );
+  return {
+    ...(profileOrder ? { profileOrder } : {}),
+    ...(disabledSkills ? { disabledSkills } : {}),
+    ...(disabledUpstreamProfiles ? { disabledUpstreamProfiles } : {}),
+    ...(disabledUpstreamSkills ? { disabledUpstreamSkills } : {}),
+  };
+}
+
 export function validateLayerProfiles(profiles: unknown[], allowEmpty: boolean): HubProfile[] {
   if (!allowEmpty && profiles.length === 0) {
     throw Error("Invalid profiles.json in Hub snapshot");
@@ -97,7 +120,8 @@ export function validateLayerProfiles(profiles: unknown[], allowEmpty: boolean):
     if (!p || typeof p !== "object" || Array.isArray(p)) {
       throw new KitValidationError("Invalid profile entry in profiles.json");
     }
-    const rec = p as HubProfile;
+    const rec = { ...(p as HubProfile) };
+    delete rec.notes;
     for (const key of ["id", "name", "provider", "model"] as const) {
       if (typeof rec[key] !== "string" || !rec[key].trim()) {
         throw new KitValidationError(`Profile requires a nonempty ${key}`);
@@ -108,6 +132,23 @@ export function validateLayerProfiles(profiles: unknown[], allowEmpty: boolean):
     }
     if (seen.has(rec.id)) {
       throw new KitValidationError(`Duplicate profile id: ${rec.id}`);
+    }
+    if (rec.systemPrompt !== undefined) {
+      try {
+        const normalizedPrompt = normalizeSystemPrompt(rec.systemPrompt);
+        if (normalizedPrompt === undefined) delete rec.systemPrompt;
+        else rec.systemPrompt = normalizedPrompt;
+      } catch (err) {
+        throw new KitValidationError(err instanceof Error ? err.message : "Invalid profile systemPrompt");
+      }
+    }
+    if (rec.enabled !== undefined && rec.enabled !== null) {
+      if (typeof rec.enabled !== "boolean") {
+        throw new KitValidationError(`Invalid enabled flag on profile: ${rec.id}`);
+      }
+      if (rec.enabled) delete rec.enabled;
+    } else if (rec.enabled === null) {
+      delete rec.enabled;
     }
     seen.add(rec.id);
     out.push(rec);
@@ -159,26 +200,10 @@ export function readRawLayerFromCheckout(
   const syncPy = readLayerSyncScript(checkoutDir, opts);
 
   const { appendSystemPrompt, skillTargets } = readLayerSettings(parsedProfiles);
-
-  const profileOrder =
-    opts.role === "private"
-      ? parseOptionalStringIdList(parsedProfiles.profile_order, "profile_order", PROFILE_ID_RE)
-      : undefined;
-  const disabledUpstreamProfiles =
-    opts.role === "private"
-      ? parseOptionalStringIdList(
-          parsedProfiles.disabled_upstream_profiles,
-          "disabled_upstream_profiles",
-          PROFILE_ID_RE,
-        )
-      : undefined;
-  const disabledUpstreamSkills =
-    opts.role === "private"
-      ? parseOptionalStringIdList(parsedProfiles.disabled_upstream_skills, "disabled_upstream_skills", SKILL_DIR_RE)
-      : undefined;
+  const exclusions = readLayerExclusions(parsedProfiles, opts.role);
 
   const { files, skills } =
-    opts.role === "private" && !extendsConfig
+    opts.role === "private" && !extendsConfig && !exclusions.disabledSkills?.length
       ? collectAllSkills(join(checkoutDir, "skills"))
       : collectOptionalSkills(join(checkoutDir, "skills"));
 
@@ -193,9 +218,10 @@ export function readRawLayerFromCheckout(
     ...(appendSystemPrompt !== undefined ? { appendSystemPrompt } : {}),
     ...(skillTargets !== undefined ? { skillTargets } : {}),
     ...(extendsConfig ? { extends: extendsConfig } : {}),
-    ...(profileOrder ? { profileOrder } : {}),
-    ...(disabledUpstreamProfiles ? { disabledUpstreamProfiles } : {}),
-    ...(disabledUpstreamSkills ? { disabledUpstreamSkills } : {}),
+    ...exclusions,
+    ...(opts.role === "private" && parsedProfiles.role_routes !== undefined
+      ? { roleRoutes: parseRoleRoutes(parsedProfiles.role_routes) }
+      : {}),
     ...(opts.locale ? { requestedLocale: opts.locale } : {}),
     ...(localeFallbackWarning ? { localeFallbackWarning } : {}),
   };

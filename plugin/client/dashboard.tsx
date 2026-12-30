@@ -22,10 +22,18 @@ import { WorkspaceCompactBar, type WorkspaceNav, WorkspaceNavRail } from "./work
 
 export type { WorkspaceNav };
 
+export interface FlowReturn {
+  nav: "skills";
+  skillName: string;
+  modeId: string;
+  stageId: string;
+  sourceEpoch: number;
+}
+
 export type RoleEditorState =
   | { open: false }
-  | { open: true; mode: "edit"; roleId: string }
-  | { open: true; mode: "create"; instanceKey: string; initialDraft?: Partial<KitProfile> };
+  | { open: true; mode: "edit"; roleId: string; returnTo?: FlowReturn }
+  | { open: true; mode: "create"; intent: "personal" | "preset"; instanceKey: string; initialDraft?: Partial<KitProfile> };
 
 export type SkillEditorState =
   | { open: false; originalName: null }
@@ -102,6 +110,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
       {compact ? (
         <View style={{ flex: 1 }}>
           <WorkspaceCompactBar
+            t={t}
             activeNav={activeNav}
             navItems={navItems}
             fleetHealthSummary={fleetHealthSummary}
@@ -112,15 +121,11 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
             onSelectNav={requestNavSwitch}
             onRefreshAll={triggerRefreshAll}
           />
-          {isFullHeightDetail ? (
-            <View style={{ flex: 1 }}>
-              {pendingNavBanner && (
-                <View style={{ paddingHorizontal: 14, paddingTop: 10 }}>{pendingNavBanner}</View>
-              )}
-              {fullHeightDetailView}
-            </View>
-          ) : (
+          {pendingNavBanner && <View style={{ padding: 14 }}>{pendingNavBanner}</View>}
+          {isFullHeightDetail ? fullHeightDetailView : (
             <ScrollView
+              key={activeNav}
+              {...kitData.hiddenRestore.flow.ui.viewport.bind(activeNav)}
               style={{ flex: 1, backgroundColor: colors.surface0 }}
               contentContainerStyle={{ padding: 14, gap: 14 }}
             >
@@ -131,6 +136,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
       ) : (
         <View style={{ flex: 1, flexDirection: "row" }}>
           <WorkspaceNavRail
+            t={t}
             activeNav={activeNav}
             navItems={navItems}
             fleetHealthSummary={fleetHealthSummary}
@@ -154,17 +160,11 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
               }
             }}
           >
-            {isFullHeightDetail ? (
-              <View style={{ flex: 1 }}>
-                {pendingNavBanner && (
-                  <View style={{ paddingHorizontal: 28, paddingTop: 12 }}>
-                    <View style={{ width: "100%", maxWidth: 1280 }}>{pendingNavBanner}</View>
-                  </View>
-                )}
-                {fullHeightDetailView}
-              </View>
-            ) : (
+            {pendingNavBanner && <View style={{ paddingHorizontal: 28, paddingTop: 12 }}>{pendingNavBanner}</View>}
+            {isFullHeightDetail ? fullHeightDetailView : (
               <ScrollView
+                key={activeNav}
+                {...kitData.hiddenRestore.flow.ui.viewport.bind(activeNav)}
                 style={{ flex: 1, backgroundColor: colors.surface0 }}
                 contentContainerStyle={{
                   paddingHorizontal: 28,
@@ -182,6 +182,7 @@ export function Dashboard(props?: Partial<PluginScreenProps>) {
       )}
 
       <AnchorPromptModal
+        t={t}
         anchorPrompt={standaloneAnchorPrompt}
         busy={
           Boolean(standaloneAnchorPrompt && fleet.busyMap[standaloneAnchorPrompt.serverId]) ||

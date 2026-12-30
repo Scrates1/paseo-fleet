@@ -221,6 +221,15 @@ Paseo Fleet 会从 Hub 后台服务进程探测 Git 写入权限。只读模式�
 </details>
 
 <details>
+<summary><strong>如何查看单台设备的额度池与 DeepSeek 余额？</strong></summary>
+
+选择已联网、已安装受管 `paseo-engineering` 技能且已有工作区的设备，打开**同步设备 → 管理 → 设备额度池**。点击**查看缓存**读取该设备的额度快照，点击**联网刷新**由设备上的 `quota_status.py` 刷新各服务商额度池与可选的本机 DeepSeek 余额。DeepSeek 余额状态来自官方 `GET /user/balance` 的 `is_available` 字段。Fleet 只接收额度池状态和时间，不接收金额和账号信息。缺少凭证、旧脚本未提供该池、数据过期或读取失败时，显示**未知**。
+
+派单按六个角色的候选优先级在目标设备上所有已启用、可用且未归档的配置中选择，仅跳过**已耗尽**的额度池，**未知**不会阻塞选择。
+
+</details>
+
+<details>
 <summary><strong>目标机报错 <code>PYTHON_MISSING</code> 怎么处理？</strong></summary>
 
 目标机需要 Python 3.10+（Linux/macOS 的 `python3`，Windows 的 `py -3` 或 `python`）。Windows 下微软商店 `WindowsApps\python.exe` 空壳别名会被自动过滤，请通过 python.org 或 `winget install Python.Python.3.12` 安装标准版 Python。

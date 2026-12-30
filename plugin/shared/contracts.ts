@@ -1,20 +1,44 @@
 import type { KitProfile } from "./kit-profile.ts";
+import { RoleRoutesSchema, ROUTE_PROFILE_ID_RE } from "./role-routes.ts";
 import { ObservationRecordSchema, sanitizeObservationRecord } from "./contracts-observation.ts";
 import {
   contractIdSchema,
   SharedProfileSchema,
+  normalizeSystemPrompt,
   ExtendsLocaleSchema,
   ExtendsConfigSchema,
   UpstreamLayerInfoSchema,
   HubSourceSchema,
   HubInspectOutputSchema,
-  HubPushInputSchema,
-  HubPushOutputSchema,
 } from "./contracts-push-shared.ts";
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { GIT_BRANCH_INVALID_RE, validateExtendsRepositoryUrl } from "./settings.ts";
 
+import {
+  SkillWorkflowSchema,
+  parseSkillWorkflow,
+  pickWorkflowText,
+  resolveWorkflowEdges,
+  updateLocalizedWorkflowText,
+} from "./skill-workflow.ts";
+export {
+  SkillWorkflowSchema,
+  parseSkillWorkflow,
+  pickWorkflowText,
+  resolveWorkflowEdges,
+  updateLocalizedWorkflowText,
+};
+export type {
+  SkillWorkflow,
+  SkillWorkflowEdge,
+  SkillWorkflowEdgeKind,
+  SkillWorkflowRole,
+  SkillWorkflowMode,
+  SkillWorkflowStage,
+  LocalizedWorkflowText,
+} from "./skill-workflow.ts";
+export { normalizeSystemPrompt, MAX_SYSTEM_PROMPT_CHARS } from "./contracts-push-shared.ts";
 export { ObservationRecordSchema, sanitizeObservationRecord } from "./contracts-observation.ts";
 export type { ObservationRecord } from "./contracts-observation.ts";
 export {
@@ -32,7 +56,7 @@ export type {
   UpstreamLayerInfo,
 } from "./contracts-push-shared.ts";
 
-export const OperationSchema = z.enum(["hub_push"]);
+export const OperationSchema = z.enum(["hub_push", "quota"]);
 export type Operation = z.infer<typeof OperationSchema>;
 
 const id = contractIdSchema;
@@ -72,21 +96,38 @@ export const DisabledUpstreamProfileSchema = z
     model: z.string(),
     modeId: z.string().optional(),
     thinkingOptionId: z.string().nullable().optional(),
-    notes: z.string().optional(),
+    systemPrompt: z.string().optional(),
     missingFromUpstream: z.boolean().optional(),
   })
   .passthrough();
 export type DisabledUpstreamProfile = z.infer<typeof DisabledUpstreamProfileSchema>;
 
+export const DisabledProfileItemSchema = SharedProfileSchema.extend({
+  name: z.string(),
+  origin: KitItemOriginSchema.optional(),
+});
+export type DisabledProfileItem = z.infer<typeof DisabledProfileItemSchema>;
+
 export const DisabledUpstreamSkillSchema = z
   .object({
     name: z.string(),
+    skillMd: z.string().optional(),
     description: z.string().optional(),
     companionFiles: z.array(z.string()).default([]),
     missingFromUpstream: z.boolean().optional(),
   })
   .passthrough();
 export type DisabledUpstreamSkill = z.infer<typeof DisabledUpstreamSkillSchema>;
+
+export const DisabledSkillItemSchema = z.object({
+  name: z.string(),
+  skillMd: z.string(),
+  description: z.string().optional(),
+  companionFiles: z.array(z.string()).default([]),
+  sizeBytes: z.number().int().nonnegative(),
+  origin: KitItemOriginSchema.optional(),
+});
+export type DisabledSkillItem = z.infer<typeof DisabledSkillItemSchema>;
 
 export const KitReadOnlyCodeSchema = z.enum([
   "PROTECTED_BRANCH",
@@ -141,7 +182,7 @@ const HubHostRemoveOutputSchema = z
   .passthrough();
 
 export const SKILL_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-export const PROFILE_ID_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
+export const PROFILE_ID_RE = ROUTE_PROFILE_ID_RE;
 const GIT_REV_RE = /^[a-f0-9]{40,64}$/;
 export const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
 const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -193,7 +234,7 @@ function sanitizeJsonValue(value: unknown, depth = 0): unknown {
   throw Error("Unsupported value in profile");
 }
 
-export function sanitizeKitProfile(input: unknown): KitProfile & { name: string } {
+export function sanitizeKitProfile(input: unknown): KitProfile & { name: string; modeId?: string } {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("Profile must be an object");
   const cleaned = sanitizeJsonValue(input, 0) as Record<string, unknown>;
   const req = (key: string, maxLen: number): string => {
@@ -211,7 +252,7 @@ export function sanitizeKitProfile(input: unknown): KitProfile & { name: string 
   const provider = req("provider", 128);
   const model = req("model", 256);
 
-  const out: KitProfile & { name: string } = { id: pid, name, provider, model };
+  const out: KitProfile & { name: string; modeId?: string } = { id: pid, name, provider, model };
   for (const [k, v] of Object.entries(cleaned)) {
     if (k === "id" || k === "name" || k === "provider" || k === "model") continue;
     if (k === "modeId") {
@@ -229,12 +270,15 @@ export function sanitizeKitProfile(input: unknown): KitProfile & { name: string 
       if (t.length > 128) throw Error("Profile thinkingOptionId exceeds 128 characters");
       out.thinkingOptionId = t;
     } else if (k === "notes") {
-      if (v === null || v === undefined) continue;
-      if (typeof v !== "string") throw Error("Profile notes must be a string");
-      if (v.length > 16384) throw Error("Profile notes exceeds 16384 characters");
-      const normalized = v.replace(/\r\n?/g, "\n");
-      if (!normalized.trim()) continue;
-      out.notes = normalized;
+      // Legacy notes field is retired in favor of native systemPrompt.
+      continue;
+    } else if (k === "systemPrompt") {
+      const prompt = normalizeSystemPrompt(v);
+      if (prompt !== undefined) out.systemPrompt = prompt;
+    } else if (k === "enabled") {
+      if (v === null || v === undefined || v === true) continue;
+      if (v !== false) throw Error("Profile enabled must be a boolean");
+      out.enabled = false;
     } else {
       out[k] = v;
     }
@@ -276,12 +320,18 @@ export const HubKitGetOutputSchema = z
     fetchedAt: z.string().nullable(),
     enablePaseoTools: z.boolean(),
     profiles: z.array(SharedProfileSchema),
+    roleRoutes: RoleRoutesSchema.optional(),
+    roleRoutesOverridden: z.boolean().optional(),
     profileOrigins: z.record(z.string(), KitItemOriginSchema).optional(),
     skills: z.array(KitSkillItemSchema),
     extends: ExtendsConfigSchema.nullable().optional(),
     upstream: UpstreamLayerInfoSchema.nullable().optional(),
+    disabledProfiles: z.array(DisabledProfileItemSchema).optional(),
+    disabledSkills: z.array(DisabledSkillItemSchema).optional(),
     disabledUpstreamProfiles: z.array(DisabledUpstreamProfileSchema).optional(),
     disabledUpstreamSkills: z.array(DisabledUpstreamSkillSchema).optional(),
+    skillWorkflows: z.record(z.string(), SkillWorkflowSchema).optional(),
+    unmanagedProfiles: z.array(SharedProfileSchema).optional(),
     writable: z.boolean(),
     writableStatus: KitWritableStatusSchema.optional(),
     fromCache: z.boolean().optional(),
@@ -320,20 +370,32 @@ const KitProfileInputSchema = z.unknown().transform((value, ctx) => {
 const UpsertedSkillInputSchema = z
   .object({
     name: z.string().regex(SKILL_SLUG_RE, "Invalid skill slug"),
-    skillMd: z.string(),
+    skillMd: z.string().optional(),
+    workflow: SkillWorkflowSchema.optional(),
+    preserveDisabled: z.boolean().optional(),
   })
   .strict()
   .superRefine((item, ctx) => {
-    if (!item.skillMd.trim()) {
-      ctx.addIssue({ code: "custom", path: ["skillMd"], message: `Skill ${item.name} SKILL.md cannot be empty` });
+    if (item.skillMd === undefined && item.workflow === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["skillMd"],
+        message: `Skill ${item.name} upsert requires skillMd or workflow`,
+      });
       return;
     }
-    if (item.skillMd.includes("\0") || LONE_SURROGATE_RE.test(item.skillMd)) {
-      ctx.addIssue({ code: "custom", path: ["skillMd"], message: `Skill ${item.name} contains invalid characters` });
-      return;
-    }
-    if (utf8ByteLength(item.skillMd) > MAX_SKILL_MD_BYTES) {
-      ctx.addIssue({ code: "custom", path: ["skillMd"], message: `Skill ${item.name} SKILL.md exceeds 256KB limit` });
+    if (item.skillMd !== undefined) {
+      if (!item.skillMd.trim()) {
+        ctx.addIssue({ code: "custom", path: ["skillMd"], message: `Skill ${item.name} SKILL.md cannot be empty` });
+        return;
+      }
+      if (item.skillMd.includes("\0") || LONE_SURROGATE_RE.test(item.skillMd)) {
+        ctx.addIssue({ code: "custom", path: ["skillMd"], message: `Skill ${item.name} contains invalid characters` });
+        return;
+      }
+      if (utf8ByteLength(item.skillMd) > MAX_SKILL_MD_BYTES) {
+        ctx.addIssue({ code: "custom", path: ["skillMd"], message: `Skill ${item.name} SKILL.md exceeds 256KB limit` });
+      }
     }
   });
 
@@ -369,9 +431,12 @@ export const HubKitPublishInputSchema = z
     deletedProfiles: z.array(z.string().regex(PROFILE_ID_RE, "Invalid deleted profile id")).max(50).optional(),
     resetProfiles: z.array(z.string().regex(PROFILE_ID_RE, "Invalid reset profile id")).max(50).optional(),
     profileOrder: z.array(z.string().regex(PROFILE_ID_RE, "Invalid profile id in profileOrder")).max(64).nullable().optional(),
+    roleRoutes: RoleRoutesSchema.nullable().optional(),
+    roleRoutesBaseRevision: z.string().regex(/^[a-f0-9]{40,64}(\+[a-f0-9]{40,64})?$/).optional(),
     upsertedSkills: z.array(UpsertedSkillInputSchema).max(30).default([]),
     deletedSkills: z.array(z.string().regex(SKILL_SLUG_RE, "Invalid deleted skill slug")).max(30).default([]),
     resetSkills: z.array(z.string().regex(SKILL_SLUG_RE, "Invalid reset skill slug")).max(30).optional(),
+    disabledSkills: z.array(z.string().regex(SKILL_SLUG_RE, "Invalid disabled skill slug")).max(30).optional(),
     disabledUpstreamProfiles: z
       .array(z.string().regex(PROFILE_ID_RE, "Invalid disabled upstream profile id"))
       .max(50)
@@ -436,9 +501,13 @@ export const HubKitPublishInputSchema = z
       }
     }
 
+    if ((data.roleRoutes !== undefined) !== (data.roleRoutesBaseRevision !== undefined)) {
+      ctx.addIssue({ code: "custom", path: ["roleRoutesBaseRevision"], message: "候选变更必须绑定当前生效版本" });
+    }
     const deletedProfileIds = checkUniqueStrings(data.deletedProfiles, "deletedProfiles");
     checkUniqueStrings(data.resetProfiles, "resetProfiles");
     checkUniqueStrings(data.profileOrder, "profileOrder");
+    checkUniqueStrings(data.disabledSkills, "disabledSkills");
     checkUniqueStrings(data.disabledUpstreamProfiles, "disabledUpstreamProfiles");
     checkUniqueStrings(data.disabledUpstreamSkills, "disabledUpstreamSkills");
 
@@ -486,7 +555,10 @@ export const HubKitPublishInputSchema = z
         });
       }
       upsertedNames.add(item.name);
-      totalSkillBytes += utf8ByteLength(item.skillMd);
+      totalSkillBytes += utf8ByteLength(item.skillMd ?? "");
+      if (item.workflow) {
+        totalSkillBytes += utf8ByteLength(JSON.stringify(item.workflow));
+      }
     }
     if (totalSkillBytes > MAX_PUBLISH_SKILLS_BYTES) {
       ctx.addIssue({ code: "custom", path: ["upsertedSkills"], message: "Total skill payload exceeds 2MB limit" });
@@ -648,11 +720,6 @@ export const hubInspectRpc = defineRpc({
     refreshProviders: z.array(z.string().trim().min(1).max(128)).min(1).max(16).optional(),
   }),
   output: HubInspectOutputSchema,
-});
-export const hubPushRpc = defineRpc({
-  name: "paseoshared.hub.push",
-  input: HubPushInputSchema,
-  output: HubPushOutputSchema,
 });
 export const hubKitGetRpc = defineRpc({
   name: "paseoshared.hub.kit.get",

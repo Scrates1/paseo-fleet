@@ -6,20 +6,21 @@ import {
   SettingsRow,
 } from "@getpaseo/plugin/client/ui";
 import type { AnchorPromptState } from "./fleet-model.ts";
-import { useFleetTranslation } from "./i18n.ts";
+import type { TranslateFn } from "./i18n.ts";
 
 export function AnchorPromptModal({
+  t,
   anchorPrompt,
   busy,
   onConfirm,
   onCancel,
 }: {
+  t: TranslateFn;
   anchorPrompt: AnchorPromptState | null;
   busy: boolean;
   onConfirm: (target: AnchorPromptState) => void;
   onCancel: () => void;
 }) {
-  const { t } = useFleetTranslation();
   return (
     <Modal
       title={t("devices.anchorModalTitle")}

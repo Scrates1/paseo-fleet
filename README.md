@@ -221,6 +221,15 @@ Add same-provider candidates to `fallbackModels` on a role for automatic adaptat
 </details>
 
 <details>
+<summary><strong>How do I check quota pools and DeepSeek balance on one device?</strong></summary>
+
+Open **Devices → Manage → Device quota pools** on a connected device with the managed `paseo-engineering` skill and an existing workspace. **View cache** reads that device’s cached quota snapshot. **Refresh online** asks the installed `quota_status.py` to refresh provider quota pools and the optional local DeepSeek balance. The DeepSeek balance status comes from the official `GET /user/balance` field `is_available`. Fleet receives only the pool status and timestamps, without balance amounts or account details. Missing credentials, older scripts without a pool, expired data, and failed reads show **Unknown**.
+
+Dispatch follows the ordered role priority lists across any active, enabled, unarchived profile on the target device, skipping only **Exhausted** quota pools while **Unknown** never blocks selection.
+
+</details>
+
+<details>
 <summary><strong>Target host reports <code>PYTHON_MISSING</code></strong></summary>
 
 Target hosts need Python 3.10+ (`python3` on Linux/macOS, `py -3` or `python` on Windows). On Windows, Microsoft Store's empty `WindowsApps\python.exe` alias is automatically skipped — install standard Python from python.org or `winget install Python.Python.3.12`.

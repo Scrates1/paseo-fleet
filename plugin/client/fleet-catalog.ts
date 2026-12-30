@@ -308,6 +308,7 @@ export function computeRoleFleetSummary(
   let pendingCount = 0;
   let offlineCount = 0;
   let inspectedOnline = 0;
+  let skippedOnline = 0;
 
   for (const m of managed) {
     if (!m.online || !m.host.hasRealServerId) {
@@ -328,6 +329,10 @@ export function computeRoleFleetSummary(
         state: 'offline',
         detail: tr('roles.fleetSummary.pendingCheck'),
       });
+      continue;
+    }
+    if (rs.state === 'skipped') {
+      skippedOnline++;
       continue;
     }
     inspectedOnline++;
@@ -369,10 +374,19 @@ export function computeRoleFleetSummary(
     }
   }
 
+  const counts = { attentionHosts, adaptedCount, defaultCount, pendingCount, offlineCount, dots };
+  if (inspectedOnline === 0 && skippedOnline > 0 && offlineCount === 0) {
+    return {
+      tone: 'neutral',
+      summaryText: tr('roles.fleetSummary.noDevices'),
+      ...counts,
+    };
+  }
+
   return summarizeCounts(
-    { attentionHosts, adaptedCount, defaultCount, pendingCount, offlineCount, dots },
+    counts,
     inspectedOnline,
-    managed.length,
+    managed.length - skippedOnline,
     tr,
   );
 }

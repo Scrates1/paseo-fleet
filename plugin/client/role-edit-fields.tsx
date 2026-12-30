@@ -1,12 +1,13 @@
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text, View } from "react-native";
+import { formatSummonName } from "../shared/contracts-invoke.ts";
 import { formatProviderLabel } from "../shared/remote-ops.ts";
 import type { KitProfile } from "./kit-model.ts";
 import { clearCatalogRefresh, ModelCatalogHeaderBar, SelectedModelCoverageHint } from "./model-catalog-hints.tsx";
 import { ModelConfigForm } from "./model-config-form.tsx";
 import type { RoleEditorInputs } from "./role-edit-layout.tsx";
 import { initialHostDraftForRole, RoleHostsSection } from "./role-hosts-section.tsx";
-import { ActionButton, HairlineList, SectionHeader } from "./ui-primitives.tsx";
+import { ActionButton, HairlineList, NO_FOCUS_RING_STYLE, SectionHeader } from "./ui-primitives.tsx";
 
 interface RoleDefaultFieldsProps
   extends Pick<RoleEditorInputs, "draft" | "props" | "details" | "navigation"> {
@@ -14,7 +15,8 @@ interface RoleDefaultFieldsProps
 }
 
 export function RoleDefaultFields(inputs: RoleDefaultFieldsProps) {
-  const { t, roleForm, setRoleForm, setFormError } = inputs.draft;
+  const { t, roleForm, setRoleForm, setFormError, personal, isCreate, changeKind } = inputs.draft;
+  const nameLabel = t(personal ? "flow.summonName" : "roleEdit.nameSection");
   const { colors, writable, compact } = inputs.props;
   const { modelValue, showCoverageHint, selectedProvAvail, inspectedCount, selectedProvMeta } =
     inputs.details;
@@ -23,15 +25,16 @@ export function RoleDefaultFields(inputs: RoleDefaultFieldsProps) {
   return (
     <>
       <View style={{ gap: 6 }}>
-        <SectionHeader title={t("roleEdit.nameSection")} colors={colors} />
+        <SectionHeader title={`${nameLabel} *`} colors={colors} />
         <TextInput
+          accessibilityLabel={nameLabel}
           value={String(roleForm.name ?? "")}
           editable={writable}
           onChangeText={(text: string) => {
             setRoleForm((old) => ({ ...old, name: text }));
             setFormError(null);
           }}
-          placeholder={t("roleEdit.nameInputPlaceholder")}
+          placeholder={t(personal ? "flow.nameExample" : "roleEdit.nameInputPlaceholder")}
           placeholderTextColor={colors.foregroundMuted}
           style={{
             fontSize: 14,
@@ -44,9 +47,61 @@ export function RoleDefaultFields(inputs: RoleDefaultFieldsProps) {
             paddingHorizontal: 12,
             paddingVertical: 10,
             opacity: writable ? 1 : 0.65,
+            ...NO_FOCUS_RING_STYLE,
           }}
         />
+        {personal && (
+          <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>
+            {t("flow.preview", { name: formatSummonName(roleForm.name.trim() || nameLabel) })}
+          </Text>
+        )}
       </View>
+
+      {personal && (
+        <View style={{ gap: 6 }}>
+          <SectionHeader title={`${t("roleEdit.descriptionSection")} *`} colors={colors} />
+          <Text style={{ fontSize: 12, lineHeight: 17, color: colors.foregroundMuted }}>
+            {t("roleEdit.systemPromptHint")}
+          </Text>
+          <View
+            style={{
+              borderRadius: 10,
+              backgroundColor: colors.surface1,
+              borderWidth: 1,
+              borderColor: colors.border,
+              padding: 12,
+            }}
+          >
+            <TextInput
+              accessibilityLabel={t("roleEdit.descriptionSection")}
+              value={String(roleForm.systemPrompt ?? "")}
+              editable={writable}
+              onChangeText={(text: string) => {
+                setRoleForm((old) => ({ ...old, systemPrompt: text }));
+                setFormError(null);
+              }}
+              multiline
+              textAlignVertical="top"
+              placeholder={t("roleEdit.descriptionPlaceholder")}
+              placeholderTextColor={colors.foregroundMuted}
+              style={{
+                fontSize: 13,
+                lineHeight: 20,
+                color: colors.foreground,
+                minHeight: compact ? 96 : 132,
+                opacity: writable ? 1 : 0.7,
+                ...NO_FOCUS_RING_STYLE,
+              }}
+            />
+          </View>
+          {writable && !isCreate && !roleForm.systemPrompt?.trim() && (
+            <View style={{ gap: 6, alignItems: "flex-start" }}>
+              <Text style={{ color: colors.statusDanger, fontSize: 12 }}>{t("flow.needPrompt")}</Text>
+              <ActionButton label={t("flow.asPreset")} onPress={() => changeKind(false)} colors={colors} size="sm" />
+            </View>
+          )}
+        </View>
+      )}
 
       <View style={{ gap: 6 }}>
         <SectionHeader title={t("roleEdit.defaultConfigSection")} colors={colors} />
@@ -142,6 +197,7 @@ export function RoleHostOverrides(inputs: RoleHostOverridesProps) {
   const { existingRole } = inputs;
   return (
     <RoleHostsSection
+      t={inputs.draft.t}
       fleetCatalog={inputs.props.fleetCatalog}
       onRefreshHostModels={inputs.props.onRefreshHostModels}
       refresh={inputs.draft.refresh}
@@ -211,7 +267,7 @@ interface RoleAdvancedFieldsProps
 }
 
 export function RoleAdvancedFields(inputs: RoleAdvancedFieldsProps) {
-  const { t, roleForm, setRoleForm, setFormError, setShowAdvanced, showAdvanced, isCreate } =
+  const { t, roleForm, setRoleForm, setFormError, toggleAdvanced, showAdvanced, isCreate } =
     inputs.draft;
   const { colors, writable, compact } = inputs.props;
   const { effectiveRoleId } = inputs.navigation;
@@ -220,42 +276,9 @@ export function RoleAdvancedFields(inputs: RoleAdvancedFieldsProps) {
   return (
     <>
       <View style={{ gap: 6 }}>
-        <SectionHeader title={t("roleEdit.descriptionSection")} colors={colors} />
-        <View
-          style={{
-            borderRadius: 10,
-            backgroundColor: colors.surface1,
-            borderWidth: 1,
-            borderColor: colors.border,
-            padding: 12,
-          }}
-        >
-          <TextInput
-            value={String(roleForm.notes ?? "")}
-            editable={writable}
-            onChangeText={(text: string) => {
-              setRoleForm((old) => ({ ...old, notes: text }));
-              setFormError(null);
-            }}
-            multiline
-            textAlignVertical="top"
-            placeholder={t("roleEdit.descriptionPlaceholder")}
-            placeholderTextColor={colors.foregroundMuted}
-            style={{
-              fontSize: 13,
-              lineHeight: 20,
-              color: colors.foreground,
-              minHeight: compact ? 96 : 132,
-              opacity: writable ? 1 : 0.7,
-            }}
-          />
-        </View>
-      </View>
-
-      <View style={{ gap: 6 }}>
         <Pressable
           accessibilityRole="button"
-          onPress={() => setShowAdvanced((v) => !v)}
+          onPress={toggleAdvanced}
           style={{
             flexDirection: "row",
             alignItems: "center",
@@ -309,6 +332,7 @@ export function RoleAdvancedFields(inputs: RoleAdvancedFieldsProps) {
                     borderRadius: 7,
                     paddingHorizontal: 10,
                     paddingVertical: 7,
+                    ...NO_FOCUS_RING_STYLE,
                   }}
                 />
               </View>
@@ -334,9 +358,19 @@ export function RoleAdvancedFields(inputs: RoleAdvancedFieldsProps) {
                 />
               </View>
             )}
+            {isCreate && (
+              <ActionButton label={t("roleEdit.copyConfigJson")} onPress={handleCopyRoleBackup} colors={colors} size="sm" />
+            )}
           </View>
         )}
       </View>
+      {writable && !inputs.draft.personal && (
+        <Pressable accessibilityRole="button" onPress={() => inputs.draft.changeKind(true)}>
+          <Text style={{ fontSize: 12, color: colors.accent }}>
+            {t(isCreate ? "flow.createPersonal" : "flow.asPersonal")}
+          </Text>
+        </Pressable>
+      )}
     </>
   );
 }

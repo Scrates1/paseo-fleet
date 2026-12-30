@@ -31,7 +31,7 @@ const TEST_REPO = "https://example.invalid/acme/provenance-kit.git";
 
 interface HarnessCatalog {
   providers: Array<{ id: string; available: boolean; modes?: Array<{ id: string; label: string }> }>;
-  models: Record<string, Array<{ id: string; thinkingOptions?: string[] }>>;
+  models: Record<string, Array<{ id: string; label?: string; thinkingOptions?: string[] }>>;
 }
 
 interface RealTargetHarness {
@@ -123,6 +123,7 @@ function makeRealTargetHarness(serverId: string, initialCatalog: HarnessCatalog)
       listModels: async (prov: string) => ({
         models: (catalog.models[prov] ?? []).map((m) => ({
           id: m.id,
+          label: m.label,
           thinkingOptions: m.thinkingOptions ?? [],
         })),
       }),
@@ -398,44 +399,6 @@ test("G3, G6, Edge Case 3 & Edge Case 7 real E2E: unavailable new default record
     };
     assert.equal(hostAfterSusp.profile_override_meta?.worker?.suspended?.model, "gpt-6.1-sol");
     assert.equal(overrideStore.get(sid)?.roles.worker?.suspended?.model, "gpt-6.1-sol");
-
-    hub.dispose();
-    leases.clear();
-  } finally {
-    target.cleanup();
-  }
-});
-
-test("G8 real E2E: custom older sync.py without resolve_host_overrides falls back to merge_overrides cleanly", { skip: process.platform === "win32" }, async () => {
-  const sid = "srv_old_sync";
-  const target = makeRealTargetHarness(sid, {
-    providers: [{ id: "codex", available: true }],
-    models: {
-      codex: [
-        { id: "gpt-5.4", thinkingOptions: ["high"] },
-        { id: "gpt-5.2", thinkingOptions: ["high"] },
-      ],
-    },
-  });
-  try {
-    // Strip resolve_host_overrides from embedded sync.py to simulate an older custom private repo sync.py
-    const olderSyncPy = EMBEDDED_SYNC_PY.replace("def resolve_host_overrides(", "def _legacy_disabled_resolve(");
-    const snap = makeSnapshot(
-      "c".repeat(40),
-      [{ id: "r1", name: "Role 1", provider: "codex", model: "gpt-5.4", thinkingOptionId: "high" }],
-      olderSyncPy,
-    );
-    const { hub, paseo, overrideStore, leases } = makeHubContext(target, sid, () => snap);
-    const pushed = await hub.pushHost(paseo, {
-      targetServerId: sid,
-      clientInstanceId: "c1",
-      profileOverrides: { r1: { provider: "codex", model: "gpt-5.2", thinkingOptionId: "high" } },
-    });
-    assert.equal(pushed.observation.status, "applied");
-    assert.equal(target.readConfig().daemon.agentProfiles[0]?.model, "gpt-5.2");
-    // Older sync.py does not emit override_meta -> HostOverrideStore stays un-mirrored, inspection tags adapted row as "legacy" (Pre-A B5)!
-    assert.equal(overrideStore.get(sid), null);
-    assert.equal(pushed.inspection?.roleStatuses[0]?.overrideSource, "legacy");
 
     hub.dispose();
     leases.clear();
@@ -787,4 +750,210 @@ test("Review regression (Lens A): role IDs matching sensitive substrings (secret
     target.cleanup();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("an available DeepSeek installation is accepted for automatic overrides and manual pins",
+  { skip: process.platform === "win32" }, async () => {
+    const sid = "srv_pending";
+    const target = makeRealTargetHarness(sid, {
+      providers: [{ id: "openai", available: true }],
+      models: { openai: [{ id: "deepseek-flash", thinkingOptions: ["high"] }] },
+    });
+    const worker = { id: "worker", name: "Worker", provider: "openai", model: "gpt-5", thinkingOptionId: "high" };
+    const pin = { provider: "openai", model: "deepseek-flash", thinkingOptionId: "high" };
+    const snap = makeSnapshot("a".repeat(40), [worker]);
+    const { hub, paseo, overrideStore, leases } = makeHubContext(target, sid, () => snap);
+    const request = { targetServerId: sid, clientInstanceId: "fixture" };
+    try {
+      const auto = await hub.pushHost(paseo, request);
+      assert.equal(auto.appliedOverrides.worker?.model, "deepseek-flash");
+      assert.equal(target.readConfig().daemon.agentProfiles[0].model, "deepseek-flash");
+      assert.equal(overrideStore.get(sid)?.roles.worker?.source, "auto");
+
+      await hub.pushHost(paseo, { ...request, profileOverrides: { worker: pin } });
+      target.catalog.models.openai.push({ id: "gpt-5", thinkingOptions: ["high"] });
+      const next = await hub.pushHost(paseo, request);
+      assert.deepEqual(next.appliedOverrides, {});
+      assert.equal(next.inspection?.blockers.length, 0);
+      assert.equal(target.readConfig().daemon.agentProfiles[0].model, "deepseek-flash");
+      assert.equal(overrideStore.get(sid)?.roles.worker?.source, "explicit");
+    } finally {
+      hub.dispose();
+      leases.clear();
+      target.cleanup();
+    }
+  });
+
+test("DeepSeek-labeled catalog aliases remain valid automatic patch bases with empty auto_exclusions",
+  { skip: process.platform === "win32" }, async () => {
+    const sid = "srv_alias";
+    const target = makeRealTargetHarness(sid, {
+      providers: [{ id: "openai", available: true }],
+      models: { openai: [{ id: "flash", thinkingOptions: ["low", "high"] }] },
+    });
+    const provider = "openai";
+    const snap = makeSnapshot("b".repeat(40), ["worker", "manual", "fallback"].map(id => ({
+      id, name: id, provider, model: id === "fallback" ? "gpt-6" : "gpt-5", thinkingOptionId: "high",
+    })));
+    const { hub, paseo, overrideStore, leases } = makeHubContext(target, sid, () => snap);
+    const request = { targetServerId: sid, clientInstanceId: "fixture" };
+    try {
+      await hub.pushHost(paseo, {
+        ...request, profileOverrides: { manual: { provider, model: "flash", thinkingOptionId: "high" } },
+      });
+      assert.equal(overrideStore.get(sid)?.roles.worker.source, "auto");
+      assert.equal(overrideStore.get(sid)?.roles.worker.override?.model, "flash");
+      assert.equal(overrideStore.get(sid)?.roles.manual.source, "explicit");
+
+      target.catalog.models.openai[0].label = "DeepSeek Flash";
+      target.catalog.models.openai.push({ id: "gpt-5", thinkingOptions: ["low", "high"] });
+      const patch = { thinkingOptionId: "low" };
+      await hub.pushHost(paseo, { ...request, profileOverrides: { worker: patch, manual: patch } });
+      const installed = target.readConfig().daemon.agentProfiles;
+      const profile = (id: string) => installed.find(p => p.id === id);
+      assert.equal(profile("worker")?.model, "flash");
+      assert.equal(profile("worker")?.thinkingOptionId, "low");
+      assert.equal(profile("manual")?.model, "flash");
+      assert.equal(profile("manual")?.thinkingOptionId, "low");
+      assert.equal(profile("fallback")?.model, "flash");
+      assert.equal(overrideStore.get(sid)?.roles.fallback.source, "auto");
+      assert.equal(overrideStore.get(sid)?.roles.manual.source, "explicit");
+      assert.equal(overrideStore.get(sid)?.roles.worker.override?.model, "flash");
+    } finally {
+      hub.dispose();
+      leases.clear();
+      target.cleanup();
+    }
+  });
+
+test("override inspection and intent builders guard prototype keys without polluting Object.prototype", async () => {
+  const { inspectHostViaRpc } = await import("../shared/remote-ops.ts");
+  const { buildPushOverridePayloads, enrichInspectionWithOverrides } = await import("../server/override-intents.ts");
+  const {
+    validateRoleAvailability,
+    validateHostOverrides,
+    isMirroredPinResolvingBlocker,
+  } = await import("../server/hub-host-overrides.ts");
+  type OverrideMap = Record<string, import("../shared/kit-profile.ts").KitProfileOverride | null>;
+  type OverrideRecord = import("../shared/contracts-overrides.ts").HostOverrideRecord;
+
+  const assertSafeMap = (map: object, label: string) => {
+    assert.equal(Object.getPrototypeOf(map), Object.prototype, `${label}: prototype mutated`);
+    assert.equal(Object.hasOwn(map, "__proto__"), false, `${label}: own __proto__ key leaked`);
+    assert.equal("model" in map, false, `${label}: model leaked through prototype chain`);
+  };
+  const makeProtoApi = (agentProfiles: unknown[]) =>
+    ({
+      config: { get: async () => ({ config: { agentProfiles, appendSystemPrompt: "" } }) },
+      providers: {
+        listAvailable: async () => ({
+          providers: [{ provider: "codex", label: "Codex", available: true, enabled: true, status: "ready", modes: [] }],
+        }),
+        listModels: async (provider: string) => ({
+          models:
+            provider === "codex"
+              ? [{ id: "gpt-5", label: "GPT-5", isDefault: true, thinkingOptions: [] }]
+              : [],
+        }),
+      },
+      projects: { list: async () => ({ projects: [] }) },
+      workspaces: { list: async () => ({ entries: [] }), create: async () => ({}), open: async () => ({}) },
+      terminals: { create: async () => { throw Error("unused"); } },
+    }) as unknown as import("../shared/remote-api.ts").RemoteApi;
+
+  // 1. Unavailable expected model on id "__proto__" reaches autoMatchedOverrides[p.id] write guard.
+  const autoProfiles = [
+    { id: "constructor", name: "Constructor Role", provider: "constructor", model: "m1", thinkingOptionId: null },
+    { id: "__proto__", name: "Proto Role", provider: "codex", model: "gpt-4", thinkingOptionId: null },
+  ];
+  const autoInspection = await inspectHostViaRpc(makeProtoApi([]), autoProfiles);
+  assert.equal(autoInspection.roleStatuses[0].defaultAvailable, false);
+  assert.equal(autoInspection.roleStatuses[1].defaultAvailable, false);
+  assert.equal(autoInspection.roleStatuses[1].autoMatch?.model, "gpt-5");
+  assertSafeMap(autoInspection.autoMatchedOverrides, "autoInspection.autoMatchedOverrides");
+  assertSafeMap(autoInspection.detectedOverrides, "autoInspection.detectedOverrides");
+
+  // 2. Installed available non-default model on id "__proto__" reaches detectedOverrides[p.id] write guard.
+  const detectedInspection = await inspectHostViaRpc(
+    makeProtoApi([{ id: "__proto__", provider: "codex", model: "gpt-5", thinkingOptionId: null }]),
+    autoProfiles,
+  );
+  assert.equal(detectedInspection.roleStatuses[1].state, "adapted");
+  assertSafeMap(detectedInspection.detectedOverrides, "detectedInspection.detectedOverrides");
+  assertSafeMap(detectedInspection.autoMatchedOverrides, "detectedInspection.autoMatchedOverrides");
+
+  // 3. Synced "__proto__" role exercises legacyProfileOverrides[role.id] = null guard in buildPushOverridePayloads,
+  //    and JSON-parsed own "__proto__" explicit/mirrored overrides exercise buildExplicitOverrides & validateHostOverrides.
+  const syncedProfiles = [
+    { id: "constructor", name: "Constructor Role", provider: "constructor", model: "m1", thinkingOptionId: null },
+    { id: "__proto__", name: "Proto Role", provider: "codex", model: "gpt-5", thinkingOptionId: null },
+  ];
+  const syncedInspection = await inspectHostViaRpc(
+    makeProtoApi([{ id: "__proto__", provider: "codex", model: "gpt-5", thinkingOptionId: null }]),
+    syncedProfiles,
+  );
+  assert.equal(syncedInspection.roleStatuses[1].state, "synced");
+
+  const mirroredProto = {
+    authoritative: true,
+    roles: JSON.parse('{"__proto__":{"source":"explicit","override":{"provider":"codex","model":"gpt-5"}}}'),
+  } as unknown as OverrideRecord;
+  assert.equal(isMirroredPinResolvingBlocker("constructor", autoInspection, mirroredProto), false);
+  const enriched = enrichInspectionWithOverrides(autoInspection, mirroredProto);
+  assert.equal(enriched.roleStatuses[0].overrideSource, null);
+
+  const explicitProto = JSON.parse('{"__proto__":{"provider":"codex","model":"gpt-5"}}') as OverrideMap;
+  const partialProto = JSON.parse('{"__proto__":{"thinkingOptionId":null}}') as OverrideMap;
+  const protoOverridesJson = '{"__proto__":{"provider":"codex","model":"gpt-5","thinkingOptionId":null}}';
+  const snapshot = makeSnapshot("c".repeat(40), syncedProfiles);
+  const autoSnapshot = makeSnapshot("d".repeat(40), autoProfiles);
+  const runs = [
+    {
+      snap: snapshot,
+      insp: {
+        ...syncedInspection,
+        autoMatchedOverrides: JSON.parse(protoOverridesJson),
+        detectedOverrides: JSON.parse(protoOverridesJson),
+      },
+      explicit: explicitProto,
+    },
+    {
+      snap: autoSnapshot,
+      insp: {
+        ...autoInspection,
+        autoMatchedOverrides: JSON.parse(protoOverridesJson),
+        detectedOverrides: JSON.parse(protoOverridesJson),
+      },
+      explicit: partialProto,
+    },
+  ];
+  for (const run of runs) {
+    const built = buildPushOverridePayloads(run.snap, run.insp, run.explicit, true, mirroredProto);
+    assert.deepEqual(built.overrideIntents.auto_exclusions, []);
+    assertSafeMap(built.appliedOverrides, "built.appliedOverrides");
+    assertSafeMap(built.overrideIntents.explicit, "built.overrideIntents.explicit");
+    assertSafeMap(built.overrideIntents.auto, "built.overrideIntents.auto");
+    assertSafeMap(built.overrideIntents.base, "built.overrideIntents.base");
+    assertSafeMap(built.overrideIntents.default_ok, "built.overrideIntents.default_ok");
+    assertSafeMap(built.overrideIntents.current_ok, "built.overrideIntents.current_ok");
+  }
+
+  // 4. validateHostOverrides skips own "__proto__" key instead of validating/writing effectiveOverrides["__proto__"].
+  const effectiveProto = JSON.parse(
+    '{"__proto__":{"provider":"codex","model":"gpt-5","thinkingOptionId":"unsupported"}}',
+  ) as OverrideMap;
+  const origProtoEntry = Object.getOwnPropertyDescriptor(effectiveProto, "__proto__")?.value;
+  validateHostOverrides(snapshot, autoInspection, effectiveProto, {});
+  assert.equal(Object.getPrototypeOf(effectiveProto), Object.prototype);
+  assert.equal(Object.getOwnPropertyDescriptor(effectiveProto, "__proto__")?.value, origProtoEntry);
+  assert.equal(
+    (Object.getOwnPropertyDescriptor(effectiveProto, "__proto__")?.value as { thinkingOptionId?: string })
+      ?.thinkingOptionId,
+    "unsupported",
+  );
+  assert.equal(Object.prototype.hasOwnProperty.call(Object.prototype, "model"), false);
+  assert.throws(
+    () => validateRoleAvailability(autoInspection, {}, true, null),
+    /MODEL_OVERRIDE_REQUIRED|默认 Provider 不可用/,
+  );
 });

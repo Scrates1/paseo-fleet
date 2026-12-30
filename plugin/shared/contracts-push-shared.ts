@@ -1,8 +1,13 @@
 import { z } from "zod";
+import {
+  contractIdSchema,
+  MAX_SYSTEM_PROMPT_CHARS,
+  normalizeSystemPrompt,
+} from "./contracts-invoke.ts";
 import { ObservationRecordSchema } from "./contracts-observation.ts";
 import { OverrideSourceSchema, ProfileOverrideValueSchema } from "./contracts-overrides.ts";
 
-export const contractIdSchema = z.string().regex(/^[\w.-]{1,128}$/);
+export { contractIdSchema, MAX_SYSTEM_PROMPT_CHARS, normalizeSystemPrompt };
 
 export const profileOverridesSchema = z
   .record(contractIdSchema, ProfileOverrideValueSchema.nullable())
@@ -16,7 +21,8 @@ export const SharedProfileSchema = z
     model: z.string(),
     modeId: z.string().optional(),
     thinkingOptionId: z.string().nullable().optional(),
-    notes: z.string().optional(),
+    systemPrompt: z.string().optional(),
+    enabled: z.boolean().optional(),
   })
   .passthrough();
 
@@ -72,7 +78,8 @@ export const RoleInspectionSchema = z
     actualModel: z.string().nullable(),
     actualThinking: z.string().nullable(),
     actualModeId: z.string().nullable().optional(),
-    state: z.enum(["synced", "adapted", "drifted", "missing", "blocked"]),
+    state: z.enum(["synced", "adapted", "drifted", "missing", "blocked", "skipped"]),
+    optionalPreset: z.boolean().optional(),
     defaultAvailable: z.boolean().optional(),
     autoMatch: AutoModelMatchSchema.nullable().optional(),
     suggestedMatch: SuggestedModelMatchSchema.nullable().optional(),

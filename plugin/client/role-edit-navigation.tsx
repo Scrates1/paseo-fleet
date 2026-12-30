@@ -196,6 +196,7 @@ export function RoleFooter(inputs: RoleFooterProps) {
   const { colors, writable } = inputs.props;
   const { syncableHosts, isUpstreamRole, isOverrideRole, canRemoveOrHide, isPrivateRole } =
     inputs.details;
+  const removalHint = inputs.details.inPriority ? "routing.referenced" : "common.keepAtLeastOne";
   const { executeHideUpstream, executeDelete, executeSave } = inputs.commands;
   const { bothDirty, showSaveRepoOnlyBtn, isSavingAsOverride, canSubmit, primaryLabel } = inputs.options;
   const { dirtyHostServerIds, hasUnsaved, requestClose } = inputs.navigation;
@@ -312,7 +313,7 @@ export function RoleFooter(inputs: RoleFooterProps) {
               />
               {!canRemoveOrHide && (
                 <Text style={{ fontSize: 11, color: colors.foregroundMuted }}>
-                  {t("common.keepAtLeastOne")}
+                  {t(removalHint)}
                 </Text>
               )}
             </>
@@ -331,7 +332,7 @@ export function RoleFooter(inputs: RoleFooterProps) {
               />
               {!canRemoveOrHide && (
                 <Text style={{ fontSize: 11, color: colors.foregroundMuted }}>
-                  {t("common.keepAtLeastOne")}
+                  {t(removalHint)}
                 </Text>
               )}
             </>
@@ -355,6 +356,9 @@ export function RoleFooter(inputs: RoleFooterProps) {
               colors={colors}
             />
           )}
+          {inputs.draft.missing ? (
+            <Text style={{ fontSize: 12, color: colors.statusDanger }}>{inputs.draft.missing}</Text>
+          ) : null}
           {(writable || dirtyHostServerIds.length > 0) && (
             <ActionButton
               label={primaryLabel}

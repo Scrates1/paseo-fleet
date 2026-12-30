@@ -129,40 +129,6 @@ test("lightweight observations preserve confirmed fields, accept explicit false/
   assert.equal(store.list()[0].lastError, null);
 });
 
-test("ObservationStore upgrades legacy git_pull + retired blocker records on disk without corrupting store", () => {
-  const dir = mkdtempSync(join(tmpdir(), "paseo-upgrade-obs-"));
-  const file = join(dir, "observations.json");
-  try {
-    writeFileSync(
-      file,
-      JSON.stringify([
-        {
-          serverId: "srv_legacy",
-          label: "legacy-host",
-          online: true,
-          syncMode: "git_pull",
-          pending: false,
-          phase: "completed",
-          scheduleEnabled: true,
-          probeBlockers: ["REMOTE_OPERATION_FAILED", "GIT_MISSING"],
-          blockers: ["REMOTE_OPERATION_FAILED"],
-          sourceRevision: "a".repeat(40),
-        },
-      ]),
-    );
-    const store = new ObservationStore(file);
-    assert.equal(store.list().length, 1);
-    const rec: any = store.list()[0];
-    assert.equal(rec.serverId, "srv_legacy");
-    assert.equal(Object.hasOwn(rec, "syncMode"), false);
-    assert.equal(Object.hasOwn(rec, "pending"), false);
-    assert.deepEqual(rec.blockers, []);
-    assert.deepEqual(rec.probeBlockers, []);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test("domain-separated observations preserve remote blockers across lightweight RPC scans", () => {
   const store = new ObservationStore(null);
   store.record({

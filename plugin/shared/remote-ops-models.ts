@@ -16,7 +16,8 @@ export const KNOWN_PROVIDER_LABELS: Readonly<Record<string, string>> = {
 export function formatProviderLabel(providerId: string, explicitLabel?: unknown): string {
   const clean = typeof explicitLabel === "string" ? explicitLabel.trim() : "";
   if (clean && clean !== providerId) return clean;
-  return KNOWN_PROVIDER_LABELS[providerId] ?? (clean || providerId);
+  return (Object.hasOwn(KNOWN_PROVIDER_LABELS, providerId) ? KNOWN_PROVIDER_LABELS[providerId] : undefined) ??
+    (clean || providerId);
 }
 
 export function resolveModeIdForProvider(
@@ -84,7 +85,7 @@ export function pickAutoModel(
   if (!chosen) {
     const fallbackList: readonly string[] = [
       ...(Array.isArray(profile.fallbackModels) ? profile.fallbackModels : []),
-      ...(ROLE_FALLBACK_MODELS[profile.id] ?? []),
+      ...(Object.hasOwn(ROLE_FALLBACK_MODELS, profile.id) ? ROLE_FALLBACK_MODELS[profile.id] : []),
     ];
     const seen = new Set<string>();
     const fallbacks: ModelCandidate[] = [];
@@ -158,7 +159,7 @@ export function pickSuggestedModel(
   const seen = new Set<string>();
   for (const p of providers) {
     if (p.id === profile.provider || seen.has(p.id)) continue;
-    const models = catalog[p.id];
+    const models = Object.hasOwn(catalog, p.id) ? catalog[p.id] : undefined;
     if (models && models.length > 0) {
       seen.add(p.id);
       otherProviders.push({ id: p.id, models });
@@ -166,7 +167,7 @@ export function pickSuggestedModel(
   }
   for (const pid of Object.keys(catalog).sort()) {
     if (pid === profile.provider || seen.has(pid)) continue;
-    const models = catalog[pid];
+    const models = Object.hasOwn(catalog, pid) ? catalog[pid] : undefined;
     if (models && models.length > 0) {
       seen.add(pid);
       otherProviders.push({ id: pid, models });

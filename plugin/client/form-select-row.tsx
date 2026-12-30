@@ -3,7 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useFleetTranslation } from "./i18n.ts";
-import { ActionButton, QuietTag } from "./ui-primitives.tsx";
+import { ActionButton, NO_FOCUS_RING_STYLE, QuietTag } from "./ui-primitives.tsx";
 
 export interface FormSelectOption {
   value: string;
@@ -41,6 +41,8 @@ export interface FormSelectRowProps {
   colors: PluginTheme["colors"];
   accessibilityLabel?: string;
 }
+
+const selectInputStyle = { flex: 1, fontSize: 12, paddingVertical: 6 };
 
 export function FormSelectRow({
   label,
@@ -304,10 +306,9 @@ export function FormSelectRow({
                 autoCapitalize="none"
                 autoCorrect={false}
                 style={{
-                  flex: 1,
-                  fontSize: 12,
+                  ...selectInputStyle,
                   color: colors.foreground,
-                  paddingVertical: 6,
+                  ...NO_FOCUS_RING_STYLE,
                 }}
               />
               {search.length > 0 && (
@@ -546,15 +547,14 @@ export function FormSelectRow({
                     autoCapitalize="none"
                     autoCorrect={false}
                     style={{
-                      flex: 1,
-                      fontSize: 12,
+                      ...selectInputStyle,
                       color: colors.foreground,
                       backgroundColor: colors.surface0,
                       borderWidth: 1,
                       borderColor: colors.border,
                       borderRadius: 6,
                       paddingHorizontal: 8,
-                      paddingVertical: 6,
+                      ...NO_FOCUS_RING_STYLE,
                     }}
                   />
                   <ActionButton

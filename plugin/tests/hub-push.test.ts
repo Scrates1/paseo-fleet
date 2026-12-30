@@ -679,6 +679,21 @@ test('pauseAutoEnroll does NOT block Hub auto-push (4b), failed push records sta
   leases.clear();
 });
 
+test('A damaged mirror cannot resolve Git commands against an enclosing checkout', async (ctx) => {
+  const { runGit } = await import('../server/hub-git.ts');
+  const outer = mkdtempSync(join(tmpdir(), 'fleet-enclosing-checkout-'));
+  ctx.after(() => rmSync(outer, { recursive: true, force: true }));
+  const nested = join(outer, 'mirror');
+  for (const dir of [outer, nested]) {
+    execFileSync('git', ['init', '-q', dir]);
+  }
+  const probe = (path: string) => runGit('git', ['-C', path, 'rev-parse', '--show-prefix']);
+  assert.equal((await probe(nested)).trim(), '');
+  writeFileSync(join(nested, '.git', 'HEAD'), 'broken-head\n');
+  await assert.rejects(probe(nested), /not a git repository/i);
+  assert.equal((await probe(outer)).trim(), '');
+});
+
 test('real Git fetchHubSnapshot reads multi-skill repos, self-heals corrupt mirrors, and populates readCachedMirrorSummary', async () => {
   const { execFileSync } = await import('node:child_process');
   const { clearHubSnapshotCache, fetchHubSnapshot, readCachedMirrorSummary } = await import(
@@ -772,7 +787,7 @@ test('ObservationStore backs up corrupt JSON on startup and cleanly records hub_
   }
 });
 
-test('plugin/index.server.ts wires all 16 pure-Hub RPC handlers, lifecycle hooks, and clean disposal', async () => {
+test('plugin/index.server.ts wires all 18 pure-Hub RPC handlers, lifecycle hooks, and clean disposal', async () => {
   const isolatedHome = mkdtempSync(join(tmpdir(), 'qa-index-server-home-'));
   const prevHome = process.env.HOME;
   const prevUserProfile = process.env.USERPROFILE;
@@ -797,7 +812,10 @@ test('plugin/index.server.ts wires all 16 pure-Hub RPC handlers, lifecycle hooks
       },
     };
     const cleanup = contribute(mockServer);
-    assert.equal(handlers.size, 16);
+    assert.equal(handlers.size, 18);
+    assert.ok(handlers.has('paseoshared.hub.quota'));
+    assert.ok(handlers.has('paseoshared.personal.list'));
+    assert.ok(handlers.has('paseoshared.personal.invoke'));
     assert.ok(hooks.has('workspace.create.after'));
     assert.ok(hooks.has('agent.create.after'));
     assert.ok(handlers.has('paseoshared.hub.push.start'));
@@ -1377,10 +1395,8 @@ test('HubManager pushHost clears stale overrides for synced & missing (defaultAv
     false,
     'override_intents.explicit must NOT synthesize null for missing role',
   );
-  // Legacy fallback payload still clears synced/missing roles for older custom sync.py without resolve_host_overrides.
-  assert.equal(decodedPush.profile_overrides.paseo_auto_dev_coordinator, null);
-  assert.equal(decodedPush.profile_overrides.paseo_auto_dev_worker, null);
-  // Equal-strength target-side assertion: resolve_host_overrides clears stale auto/matching-legacy rows while keeping explicit pin!
+  assert.equal(Object.hasOwn(decodedPush, 'profile_overrides'), false);
+  // Target-side assertion: resolve_host_overrides clears stale auto/matching-legacy rows while keeping explicit pin!
   const pyOut = execFileSync(
     'python3',
     [
@@ -1667,16 +1683,16 @@ test('real bare Git remote E2E user flow: getKit, edit role+skill+create skill w
     assert.equal(kit1.writable, true);
     assert.equal(kit1.readOnlyReason, null);
     assert.equal(kit1.gitIdentityFallback, true);
-    assert.equal(kit1.profiles[0].notes, 'Initial coordinator notes.');
+    assert.equal("notes" in kit1.profiles[0], false);
     assert.deepEqual(kit1.profiles[0].featureValues, { fastMode: true, experimentalTier: 2 });
     assert.equal(kit1.skills.length, 1);
     assert.equal(kit1.skills[0].name, 'paseo-auto-dev');
     assert.deepEqual(kit1.skills[0].companionFiles, ['agents/openai.yaml']);
 
-    // 3. Edit role (preserving passthrough featureValues), update paseo-auto-dev/SKILL.md, create code-review + dotted v1..v2 (Bug #2 regression!)
+    // 3. Edit role (preserving passthrough featureValues & adding systemPrompt), update paseo-auto-dev/SKILL.md, create code-review + dotted v1..v2 (Bug #2 regression!)
     const editedProfiles = kit1.profiles.map((p: any) =>
       p.id === 'paseo_auto_dev_coordinator'
-        ? { ...p, notes: 'Updated coordinator instructions with 中文.' }
+        ? { ...p, systemPrompt: 'Updated coordinator instructions with 中文.' }
         : p,
     );
     const pub1 = await hub.publishKit(mockPaseo, {
@@ -1796,7 +1812,8 @@ test('real bare Git remote E2E user flow: getKit, edit role+skill+create skill w
       ['custom', 'paseo_auto_dev_coordinator', 'paseo_auto_dev_worker', 'paseo_auto_dev_reviewer'],
     );
     const targetCoord = targetCfg1.daemon.agentProfiles.find((p: any) => p.id === 'paseo_auto_dev_coordinator');
-    assert.equal(targetCoord.notes, 'Updated coordinator instructions with 中文.');
+    assert.equal(targetCoord.systemPrompt, 'Updated coordinator instructions with 中文.');
+    assert.equal("notes" in targetCoord, false);
     assert.deepEqual(targetCoord.featureValues, { fastMode: true, experimentalTier: 2 });
     assert.match(targetCfg1.daemon.appendSystemPrompt, /code-review\/SKILL\.md/);
     assert.match(targetCfg1.daemon.appendSystemPrompt, /v1\.\.v2\/SKILL\.md/);
@@ -2721,7 +2738,7 @@ else:
             modeId: 'auto-review',
             thinkingOptionId: 'high',
             featureValues: { codexFeature: true },
-            notes: `review${notesSuffix}`,
+            systemPrompt: `review${notesSuffix}`,
           },
         ],
       },
@@ -2826,7 +2843,7 @@ else:
     prof = cfg.daemon.agentProfiles.find((p: any) => p.id === 'paseo_auto_dev_reviewer');
     assert.equal(prof.provider, 'antigravity');
     assert.equal(prof.modeId, 'full-access');
-    assert.equal(prof.notes, 'review v2');
+    assert.equal(prof.systemPrompt, 'review v2');
 
     // Step 3: Switch back to codex/gpt-5.3-mini omitting modeId -> frame-codec merge_overrides MUST purge zombie modeId:'full-access' from host.json!
     await runRealPush(

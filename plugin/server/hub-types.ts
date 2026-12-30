@@ -1,4 +1,6 @@
 import type {
+  DisabledProfileItem,
+  DisabledSkillItem,
   DisabledUpstreamProfile,
   DisabledUpstreamSkill,
   ExtendsConfig,
@@ -6,10 +8,12 @@ import type {
   KitItemOrigin,
   KitPublishErrorCode,
   KitReadOnlyCode,
+  SkillWorkflow,
   UpstreamLayerInfo,
   UpstreamWarningCode,
 } from "../shared/contracts.ts";
 import type { KitProfile } from "../shared/kit-profile.ts";
+import type { RoleRoutes } from "../shared/role-routes.ts";
 
 export type HubInitKind = "empty_repo" | "missing_kit";
 
@@ -95,6 +99,7 @@ export interface HubSnapshotBundle {
   append_system_prompt?: string;
   skill_targets?: string[];
   prompt_locale?: ExtendsLocale;
+  personal_agent_plugin?: Readonly<Record<string, string>>;
 }
 
 export interface HubSnapshot {
@@ -108,18 +113,24 @@ export interface HubSnapshot {
   bundle: HubSnapshotBundle;
   skills: string[];
   payloadSha256: string;
+  roleRoutes?: RoleRoutes;
+  roleRoutesOverridden?: boolean;
   profileOrigins?: Record<string, KitItemOrigin>;
   skillOrigins?: Record<string, KitItemOrigin>;
   extends?: ExtendsConfig | null;
   upstream?: UpstreamLayerInfo | null;
+  disabledProfiles?: DisabledProfileItem[];
+  disabledSkills?: DisabledSkillItem[];
   disabledUpstreamProfiles?: DisabledUpstreamProfile[];
   disabledUpstreamSkills?: DisabledUpstreamSkill[];
+  skillWorkflows?: Record<string, SkillWorkflow>;
 }
 
 export interface CachedMirrorSummary {
   sourceRevision: string | null;
   privateRevision?: string | null;
   profiles?: HubProfile[];
+  roleRoutes?: RoleRoutes;
   skills?: string[];
   enablePaseoTools?: boolean;
   extends?: ExtendsConfig | null;
@@ -162,9 +173,17 @@ export interface PublishHubKitOptions {
   deletedProfiles?: string[];
   resetProfiles?: string[];
   profileOrder?: string[] | null;
-  upsertedSkills: Array<{ name: string; skillMd: string }>;
+  roleRoutes?: RoleRoutes | null;
+  roleRoutesBaseRevision?: string;
+  upsertedSkills: Array<{
+    name: string;
+    skillMd?: string;
+    workflow?: SkillWorkflow;
+    preserveDisabled?: boolean;
+  }>;
   deletedSkills: string[];
   resetSkills?: string[];
+  disabledSkills?: string[];
   disabledUpstreamProfiles?: string[];
   disabledUpstreamSkills?: string[];
   extends?: ExtendsConfig | null;
@@ -206,6 +225,8 @@ export interface RawLayerData {
   skillTargets?: string[];
   extends?: ExtendsConfig;
   profileOrder?: string[];
+  roleRoutes?: RoleRoutes;
+  disabledSkills?: string[];
   disabledUpstreamProfiles?: string[];
   disabledUpstreamSkills?: string[];
   requestedLocale?: ExtendsLocale;

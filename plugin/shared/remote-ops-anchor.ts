@@ -111,6 +111,7 @@ export async function withLeasedAnchorTerminal<T>(
     if (active) {
       anchor = { id: active.id, directory: active.workspaceDirectory };
     } else {
+      if (params.operation === "quota") throw Error("No existing anchor");
       const { projects } = await leased(() => api.projects.list());
       const project = projects.find((p) => {
         try {

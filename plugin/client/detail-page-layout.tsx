@@ -2,11 +2,10 @@ import React, { type ReactNode } from "react";
 import { Text, View } from "react-native";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
-import { useFleetTranslation } from "./i18n.ts";
 import { ActionButton } from "./ui-primitives.tsx";
 
 export interface DetailPageLayoutProps {
-  backLabel?: string;
+  backLabel: string;
   backTestLabel?: string;
   backDisabled?: boolean;
   onBack: () => void;
@@ -44,8 +43,6 @@ export function DetailPageLayout({
   colors,
   children,
 }: DetailPageLayoutProps) {
-  const { t } = useFleetTranslation();
-  const resolvedBackLabel = backLabel ?? `← ${t("common.back")}`;
   const hPad = compact ? 14 : 28;
   const contentMaxWidth = compact ? undefined : maxWidth;
 
@@ -82,8 +79,8 @@ export function DetailPageLayout({
               }}
             >
               <ActionButton
-                label={resolvedBackLabel}
-                testActionLabel={backTestLabel ?? resolvedBackLabel}
+                label={backLabel}
+                testActionLabel={backTestLabel ?? backLabel}
                 variant="ghost"
                 size="sm"
                 disabled={backDisabled}

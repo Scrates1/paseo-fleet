@@ -33,6 +33,8 @@ export interface KitPublishInvocation {
   onAllSucceeded?: (finalState: PublishRunState) => void;
   successToast?: string | ((finalState: PublishRunState) => string);
   retrySuccessToast?: string;
+  onlyNotifyOffscreen?: boolean;
+  onKitWritten?: (kit: HubKitGetOutput) => void;
 }
 
 export interface KitPublishController {
@@ -89,38 +91,11 @@ export function useKitPublishController({
     setState(next);
   };
 
-  const handleSuccessIfClean = (
-    gen: number,
-    finalState: PublishRunState,
-    invocation: KitPublishInvocation | null,
-    overrideToast?: string,
-  ) => {
+  function finish(gen: number, result: PublishRunState, invocation: KitPublishInvocation | null, retryToast?: string) {
     if (!isActiveRun(gen)) return;
-    const failedCount = finalState.hostResults.filter((h) => h.status === "failed").length;
-    const okCount = finalState.hostResults.filter((h) => h.status === "ok").length;
-    if (finalState.phase === "done" && failedCount === 0) {
-      const msg =
-        overrideToast ??
-        (typeof invocation?.successToast === "function"
-          ? invocation.successToast(finalState)
-          : invocation?.successToast);
-      if (msg) toast.show(msg);
-      if (mountedRef.current) {
-        invocation?.onAllSucceeded?.(finalState);
-      }
-    } else if (finalState.phase === "done" && failedCount > 0) {
-      const checkVisible = VISIBILITY_CALLBACKS.get(mountedRef);
-      const panelVisible = mountedRef.current && (checkVisible ? checkVisible() : true);
-      if (!panelVisible) {
-        toast.error(
-          tr("devices.batchPartialFailed", {
-            succeeded: okCount,
-            failed: failedCount,
-          }),
-        );
-      }
-    }
-  };
+    const visible = mountedRef.current && (VISIBILITY_CALLBACKS.get(mountedRef)?.() ?? true);
+    reportResult(result, invocation, { visible, toast, tr, retryToast, mounted: mountedRef.current });
+  }
 
   async function run(invocation: KitPublishInvocation): Promise<PublishRunState | null> {
     if (busyRef.current) return null;
@@ -146,7 +121,9 @@ export function useKitPublishController({
         onStateChange: commitStateForRun(gen),
         onGitPublished: (kit, hubSource) => {
           releaseGitBusy();
-          if (isActiveRun(gen)) onGitPublished(kit, hubSource);
+          if (!isActiveRun(gen)) return;
+          invocation.onKitWritten?.(kit);
+          onGitPublished(kit, hubSource);
         },
         onHostSucceeded: (sid) => {
           if (isActiveRun(gen)) invocation.onHostSucceeded?.(sid);
@@ -154,7 +131,7 @@ export function useKitPublishController({
         t: tr,
       });
       releaseGitBusy();
-      handleSuccessIfClean(gen, finalState, invocation);
+      finish(gen, finalState, invocation);
       return finalState;
     } finally {
       releaseGitBusy();
@@ -182,11 +159,11 @@ export function useKitPublishController({
         },
         t: tr,
       });
-      handleSuccessIfClean(
+      finish(
         gen,
         finalState,
         inv,
-        inv?.retrySuccessToast ?? tr("publish.retryHostSuccessToast"),
+        inv?.onlyNotifyOffscreen ? undefined : inv?.retrySuccessToast ?? tr("publish.retryHostSuccessToast"),
       );
       return finalState;
     } finally {
@@ -194,49 +171,13 @@ export function useKitPublishController({
     }
   }
 
-  async function retryGit(): Promise<PublishRunState | null> {
-    const inv = lastInvocationRef.current;
-    if (!inv || busyRef.current) return null;
-    const gen = ++runGenRef.current;
-    busyRef.current = true;
-    let gitBusyHeld = Boolean(inv.publishInput);
-    if (gitBusyHeld) {
-      onPublishBusyChange(true);
-    }
-    const releaseGitBusy = () => {
-      if (gitBusyHeld) {
-        gitBusyHeld = false;
-        onPublishBusyChange(false);
-      }
-    };
-    try {
-      const finalState = await runKitPublishFlow({
-        rpc,
-        publishInput: inv.publishInput,
-        targets: inv.targets,
-        onPushHost: (serverId, opts) => onPushHostRef.current(serverId, opts),
-        onStateChange: commitStateForRun(gen),
-        onGitPublished: (kit, hubSource) => {
-          releaseGitBusy();
-          if (isActiveRun(gen)) onGitPublished(kit, hubSource);
-        },
-        onHostSucceeded: (sid) => {
-          if (isActiveRun(gen)) inv.onHostSucceeded?.(sid);
-        },
-        t: tr,
-      });
-      releaseGitBusy();
-      handleSuccessIfClean(
-        gen,
-        finalState,
-        inv,
-        inv.retrySuccessToast ?? tr("publish.retryGitSuccessToast"),
-      );
-      return finalState;
-    } finally {
-      releaseGitBusy();
-      busyRef.current = false;
-    }
+  function retryGit() {
+    const invocation = lastInvocationRef.current;
+    if (!invocation) return Promise.resolve(null);
+    const successToast = invocation.onlyNotifyOffscreen
+      ? invocation.successToast
+      : invocation.retrySuccessToast ?? tr("publish.retryGitSuccessToast");
+    return run({ ...invocation, successToast });
   }
 
   function reset() {
@@ -256,4 +197,29 @@ export function useKitPublishController({
     retryGit,
     reset,
   };
+}
+
+function reportResult(
+  result: PublishRunState,
+  invocation: KitPublishInvocation | null,
+  options: {
+    visible: boolean;
+    mounted: boolean;
+    toast: UseKitPublishOptions["toast"];
+    tr: TranslateFn;
+    retryToast?: string;
+  },
+) {
+  const { visible, mounted, toast, tr, retryToast } = options;
+  if (result.phase === "error" && !visible && result.gitError) toast.error(result.gitError.message);
+  if (result.phase !== "done") return;
+  const failed = result.hostResults.filter((h) => h.status === "failed").length;
+  if (failed) {
+    if (!visible) toast.error(tr("devices.batchPartialFailed", { succeeded: result.hostResults.length - failed, failed }));
+    return;
+  }
+  const success = invocation?.successToast;
+  const message = retryToast ?? (typeof success === "function" ? success(result) : success);
+  if (message && (!invocation?.onlyNotifyOffscreen || !visible)) toast.show(message);
+  if (mounted) invocation?.onAllSucceeded?.(result);
 }

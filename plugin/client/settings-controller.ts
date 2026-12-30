@@ -20,6 +20,7 @@ import type { KitPublishInputDraft, PushTargetSpec } from "./kit-publish-runner.
 import type { InitKitRepoOptions } from "./kit-store.ts";
 import { countKitOrigins } from "./settings-view-model.ts";
 import type { SettingsViewProps } from "./settings-view.tsx";
+import { NO_FOCUS_RING_STYLE } from "./ui-primitives.tsx";
 import { useKitPublishController } from "./use-kit-publish.ts";
 import { usePolicyDraft } from "./use-policy-draft.ts";
 
@@ -407,6 +408,7 @@ export function useSettingsCardModel(
     paddingHorizontal: 11,
     paddingVertical: 8,
     opacity: disabled ? 0.55 : 1,
+    ...NO_FOCUS_RING_STYLE,
   });
 
   const isTrialMode = kit?.readOnlyCode === "TRIAL_UPSTREAM_ONLY";

@@ -102,3 +102,11 @@ export const policySettings = defineSettings({
 });
 
 export type EnrollmentPolicy = z.infer<typeof PolicySchema>;
+
+// UI preference only. This schema is independent of policy, profiles and published role routes.
+export const workerTargetSettings = defineSettings({
+  id: "worker-target",
+  scope: "host",
+  version: 1,
+  schema: z.strictObject({ preferDeepSeekFlashHigh: z.boolean().default(true) }),
+});
